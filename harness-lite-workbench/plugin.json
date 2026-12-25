@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "boundlss",
+  "version": "1.0.0",
+  "description": "boundlss 是一个轻量白色 UI 的个人 AI 工作台：不内置模型，用户填写自己的 API Key 直连模型服务商；支持工作区与会话、GitHub 检索、子智能体并行协作、技能、快捷任务、上下文自动压缩，以及备份导入导出。",
+  "extensions": {
+    "com.doubao": {
+      "icon": "./com.doubao/assets/icon.png",
+      "displayName": {
+        "zh": "boundlss",
+        "en": "boundlss"
+      },
+      "displayDescription": {
+        "zh": "轻量 AI 工作台：自带 Key 接入模型，支持 GitHub 检索、子智能体协作、技能与上下文自动压缩。",
+        "en": "A lightweight AI workbench with bring-your-own-key models, GitHub search, subagents and automatic context compression."
+      }
+    }
+  }
+}

@@ -1,0 +1,282 @@
+// Local filesystem / command tools backed by the boundlss desktop bridge.
+// Tool exposure is permission-driven; native endpoints re-check mode and path boundaries.
+import { checkToolPermission, permissionCapabilities, normalizePermissionMode } from './permissions.js';
+
+export function localBridgeAvailable() {
+  try {
+    if (typeof window === 'undefined') return false;
+    if (window.__BOUNDLSS_DESKTOP__ === true) return true;
+    const host = String(window.location?.hostname || '');
+    return host === '127.0.0.1' || host === 'localhost';
+  } catch {
+    return false;
+  }
+}
+
+async function callLocalBridge(endpoint, payload) {
+  if (!localBridgeAvailable()) {
+    throw new Error('本地文件与命令工具仅在 boundlss 桌面版可用。');
+  }
+  let res;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Boundlss-Local': '1' },
+      body: JSON.stringify(payload || {}),
+    });
+  } catch (err) {
+    throw new Error(`本地服务连接失败：${err?.message || '无法访问本机接口'}`);
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok || !data || data.ok === false) {
+    throw new Error(data?.error || `本地服务返回错误（HTTP ${res.status}）`);
+  }
+  return data;
+}
+
+export function localFsToolDefs(mode) {
+  const m = normalizePermissionMode(mode);
+  const caps = permissionCapabilities(m);
+  if (!caps.fsRead) return [];
+  const defs = [
+    {
+      type: 'function',
+      function: {
+        name: 'fs_list',
+        description:
+          '列出本地目录中的文件与子目录（仅一层，最多 200 项），返回类型、大小与修改时间。path 省略时使用当前工作区文件夹；也可传绝对路径或相对工作区文件夹的路径。',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: '要列出的目录路径；省略则使用工作区文件夹' },
+          },
+          required: [],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'fs_read',
+        description:
+          '读取本地文本文件内容（UTF-8，自动识别 BOM）。可用 start_line / end_line 指定行范围，max_chars 控制最多返回字符数（默认 12000，最大 60000）。二进制文件与超大文件会被拒绝。',
+        parameters: {
+          type: 'object',
+          properties: {
+            path: { type: 'string', description: '文件绝对路径，或相对工作区文件夹的路径' },
+            start_line: { type: 'integer', description: '起始行号（从 1 开始，可选）' },
+            end_line: { type: 'integer', description: '结束行号（包含，可选）' },
+            max_chars: { type: 'integer', description: '最多返回字符数，默认 12000，最大 60000' },
+          },
+          required: ['path'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'fs_search',
+        description:
+          '在目录中递归搜索文件名与文本内容（跳过 .git、node_modules、dist 等目录，单文件最多检查 512KB，最多返回 40 条）。path 省略时使用当前工作区文件夹。',
+        parameters: {
+          type: 'object',
+          properties: {
+            query: { type: 'string', description: '要搜索的文件名片段或文本内容' },
+            path: { type: 'string', description: '搜索起始目录；省略则使用工作区文件夹' },
+            max_results: { type: 'integer', description: '最多返回条数，1–60，默认 40' },
+          },
+          required: ['query'],
+        },
+      },
+    },
+  ];
+  if (caps.fsWrite) {
+    const scopeNote = caps.fsWriteScope === 'workspace' ? '仅允许修改当前工作区文件夹内的文件。' : '当前为完全权限，可写入任意本地路径。';
+    defs.push(
+      {
+        type: 'function',
+        function: {
+          name: 'fs_write',
+          description: `创建或写入 UTF-8 文本文件，自动创建父目录。${scopeNote}若目标文件已存在，必须显式传 overwrite:true 才会覆盖；append:true 表示追加内容。单次内容上限 50 万字符。`,
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: '文件路径；相对路径以工作区文件夹为基准' },
+              content: { type: 'string', description: '要写入的文本内容' },
+              overwrite: { type: 'boolean', description: '文件已存在时是否覆盖，默认 false' },
+              append: { type: 'boolean', description: '是否追加到文件末尾，默认 false' },
+            },
+            required: ['path', 'content'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'fs_edit',
+          description: `对现有文本文件做精确替换：old_text 必须至少命中一次；默认要求唯一匹配，传 replace_all:true 可替换全部匹配。${scopeNote}`,
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: '要编辑的文件路径' },
+              old_text: { type: 'string', description: '要查找的原文本（区分大小写，必须匹配）' },
+              new_text: { type: 'string', description: '替换后的新文本' },
+              replace_all: { type: 'boolean', description: '是否替换全部匹配，默认 false' },
+            },
+            required: ['path', 'old_text', 'new_text'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'fs_delete',
+          description: `删除本地文件；删除目录必须显式传 recursive:true。禁止删除磁盘根目录、工作区根目录、用户主目录等关键位置。${scopeNote}`,
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: '要删除的文件或目录路径' },
+              recursive: { type: 'boolean', description: '删除目录时是否递归，默认 false' },
+            },
+            required: ['path'],
+          },
+        },
+      },
+    );
+  }
+  if (caps.command) {
+    defs.push({
+      type: 'function',
+      function: {
+        name: 'run_command',
+        description:
+          '在本机执行一条 PowerShell 命令并返回退出码、stdout 与 stderr（最长 60 秒，超时自动终止）。cwd 省略时使用当前工作区文件夹，未设置工作区文件夹则使用应用目录。仅完全权限与自动审查可用。',
+        parameters: {
+          type: 'object',
+          properties: {
+            command: { type: 'string', description: '要执行的 PowerShell 命令文本' },
+            cwd: { type: 'string', description: '工作目录（可选）' },
+            timeout_ms: { type: 'integer', description: '超时毫秒数，1000–60000，默认 20000' },
+          },
+          required: ['command'],
+        },
+      },
+    });
+  }
+  return defs;
+}
+
+function fail(message, code = 'LOCAL_TOOL_ERROR') {
+  return { ok: false, error: message, code, modelText: `工具执行失败：${message}`, ui: { kind: 'error', message } };
+}
+
+function fmtBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export async function executeLocalFsTool(name, args, { mode, workspaceFolder = '', signal } = {}) {
+  const curMode = normalizePermissionMode(mode);
+  const a = args && typeof args === 'object' ? args : {};
+  const gate = checkToolPermission(curMode, name, a, workspaceFolder);
+  if (!gate.allowed) return fail(gate.message, gate.code);
+  const root = String(workspaceFolder || '').trim();
+  if (signal?.aborted) return fail('已手动停止', 'ABORTED');
+
+  try {
+    if (name === 'fs_list') {
+      const data = await callLocalBridge('/api/fs/list', { path: String(a.path || '').trim(), mode: curMode, workspaceRoot: root });
+      const entries = Array.isArray(data.entries) ? data.entries : [];
+      const lines = entries.map((e) => `${e.type === 'dir' ? '[DIR] ' : '[FILE]'} ${e.name}${e.type === 'file' ? `  (${fmtBytes(e.size)})` : ''}  ${e.modifiedAt || ''}`);
+      const header = `目录：${data.path}\n共 ${entries.length} 项${data.truncated ? '（已截断，仅显示前 200 项）' : ''}`;
+      const text = `${header}\n${lines.length ? lines.join('\n') : '（空目录）'}`;
+      return { ok: true, modelText: text.slice(0, 12000), ui: { kind: 'plain', path: data.path, count: entries.length } };
+    }
+    if (name === 'fs_read') {
+      const data = await callLocalBridge('/api/fs/read', {
+        path: String(a.path || '').trim(),
+        mode: curMode,
+        workspaceRoot: root,
+        startLine: Number(a.start_line) || 0,
+        endLine: Number(a.end_line) || 0,
+        maxChars: Number(a.max_chars) || 0,
+      });
+      const meta = `文件：${data.path}\n共 ${data.totalLines} 行，已读取 ${data.startLine}–${data.endLine} 行（${data.content.length} 字符）${data.truncated ? '；内容已截断，可增大 max_chars 或分段读取' : ''}`;
+      const text = `${meta}\n\n${data.content}`;
+      return { ok: true, modelText: text.slice(0, 16000), ui: { kind: 'plain', path: data.path, totalLines: data.totalLines, truncated: !!data.truncated } };
+    }
+    if (name === 'fs_search') {
+      const data = await callLocalBridge('/api/fs/search', {
+        query: String(a.query || '').trim(),
+        path: String(a.path || '').trim(),
+        mode: curMode,
+        workspaceRoot: root,
+        maxResults: Number(a.max_results) || 0,
+      });
+      const items = Array.isArray(data.results) ? data.results : [];
+      const lines = items.map((r) => (r.kind === 'name' ? `[文件] ${r.path}` : `[内容] ${r.path}:${r.line}: ${r.text}`));
+      const text = `在 ${data.root} 搜索「${data.query}」：${items.length} 条结果${data.truncated ? '（结果已截断）' : ''}\n${lines.length ? lines.join('\n') : '（无匹配）'}`;
+      return { ok: true, modelText: text.slice(0, 12000), ui: { kind: 'plain', root: data.root, query: data.query } };
+    }
+    if (name === 'fs_write') {
+      const data = await callLocalBridge('/api/fs/write', {
+        path: String(a.path || '').trim(),
+        content: String(a.content ?? ''),
+        mode: curMode,
+        workspaceRoot: root,
+        overwrite: a.overwrite === true,
+        append: a.append === true,
+      });
+      const action = data.appended ? '已追加' : data.existed ? '已覆盖' : '已创建';
+      const text = `${action}文件：${data.path}（写入 ${fmtBytes(data.bytes)}，UTF-8）`;
+      return { ok: true, modelText: text, ui: { kind: 'plain', path: data.path } };
+    }
+    if (name === 'fs_edit') {
+      const data = await callLocalBridge('/api/fs/edit', {
+        path: String(a.path || '').trim(),
+        oldText: String(a.old_text ?? ''),
+        newText: String(a.new_text ?? ''),
+        replaceAll: a.replace_all === true,
+        mode: curMode,
+        workspaceRoot: root,
+      });
+      const text = `已修改文件：${data.path}（替换 ${data.replaced} 处，当前 ${data.totalLines} 行）`;
+      return { ok: true, modelText: text, ui: { kind: 'plain', path: data.path } };
+    }
+    if (name === 'fs_delete') {
+      const data = await callLocalBridge('/api/fs/delete', {
+        path: String(a.path || '').trim(),
+        recursive: a.recursive === true,
+        mode: curMode,
+        workspaceRoot: root,
+      });
+      const text = `已删除${data.type === 'dir' ? '目录' : '文件'}：${data.path}`;
+      return { ok: true, modelText: text, ui: { kind: 'plain', path: data.path } };
+    }
+    if (name === 'run_command') {
+      const data = await callLocalBridge('/api/exec', {
+        command: String(a.command || '').trim(),
+        cwd: String(a.cwd || '').trim(),
+        mode: curMode,
+        workspaceRoot: root,
+        timeoutMs: Number(a.timeout_ms) || 0,
+      });
+      const parts = [`退出码：${data.exitCode}${data.timedOut ? '（超时终止）' : ''}`, `工作目录：${data.cwd}`];
+      if (data.stdout) parts.push(`stdout:\n${data.stdout}`);
+      if (data.stderr) parts.push(`stderr:\n${data.stderr}`);
+      if (!data.stdout && !data.stderr) parts.push('（无输出）');
+      const text = parts.join('\n');
+      return { ok: true, modelText: text.slice(0, 16000), ui: { kind: 'plain', exitCode: data.exitCode, timedOut: !!data.timedOut } };
+    }
+    return fail(`未知工具：${name}`);
+  } catch (err) {
+    return fail(err?.message || String(err));
+  }
+}

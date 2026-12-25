@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" role="img" aria-labelledby="ptitle pdesc">
+  <title id="ptitle">boundlss 插件子系统流程</title>
+  <desc id="pdesc">从插件来源、后端植入与兼容预检、前端插件运行时到主智能体工具表、提示词和钩子的完整链路</desc>
+  <defs>
+    <linearGradient id="pbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFFDFB"/><stop offset="1" stop-color="#FFF4E8"/>
+    </linearGradient>
+    <marker id="parrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#B45309"/>
+    </marker>
+    <filter id="pshadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#B45309" flood-opacity="0.10"/>
+    </filter>
+    <style>
+      text { font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; fill: #2B2118; }
+      .ptitle { font-size: 27px; font-weight: 700; }
+      .psub { font-size: 13px; fill: #7A6A5D; }
+      .ph { font-size: 15px; font-weight: 700; }
+      .pbody { font-size: 12px; fill: #5C4D42; }
+      .psmall { font-size: 11px; fill: #7A6A5D; }
+      .pstep { font-size: 12px; font-weight: 700; fill: #9A4510; }
+      .pbox { fill: #FFFFFF; stroke: #F3D4BA; stroke-width: 1.6; }
+      .plink { stroke: #B45309; stroke-width: 2.2; fill: none; marker-end: url(#parrow); }
+    </style>
+  </defs>
+  <rect width="1200" height="700" rx="28" fill="url(#pbg)"/>
+  <text x="48" y="56" class="ptitle">boundlss 插件子系统 · 从植入到进入智能体</text>
+  <text x="48" y="80" class="psub">参考 DeepSeek Harness / Cordis 插件形态，按“把能力像插槽一样插进工作台”的思路实现，但界面、加载链与兼容层均为 boundlss 独立设计</text>
+
+  <!-- Row 1: sources -->
+  <g filter="url(#pshadow)"><rect x="48" y="116" width="328" height="142" rx="18" class="pbox"/></g>
+  <text x="70" y="148" class="ph">① 插件来源</text>
+  <text x="70" y="174" class="pbody">• 本地文件夹：含 package.json 或 plugin.json</text>
+  <text x="70" y="196" class="pbody">• 扫描本机 DSH 插件目录（只读预检）</text>
+  <text x="70" y="218" class="pbody">• 内置示例 boundlss-text-kit 一键安装</text>
+  <text x="70" y="240" class="psmall">入口默认 index.js，ESM 模块</text>
+
+  <g filter="url(#pshadow)"><rect x="436" y="116" width="328" height="142" rx="18" class="pbox"/></g>
+  <text x="458" y="148" class="ph">② 后端植入校验 plugins.rs</text>
+  <text x="458" y="174" class="pbody">• 校验清单 JSON 与入口存在</text>
+  <text x="458" y="196" class="pbody">• 上限 2400 文件 / 80 MB</text>
+  <text x="458" y="218" class="pbody">• 先写临时目录再原子重命名</text>
+  <text x="458" y="240" class="psmall">同 id 已存在 → 提示覆盖 / 取消</text>
+
+  <g filter="url(#pshadow)"><rect x="824" y="116" width="328" height="142" rx="18" class="pbox"/></g>
+  <text x="846" y="148" class="ph">③ 兼容预检与垫片</text>
+  <text x="846" y="174" class="pbody">• 解析 ESM import / require 静态依赖</text>
+  <text x="846" y="196" class="pbody">• 8 个纯 JS 垫片：dsh-tools / schemastery</text>
+  <text x="846" y="218" class="pbody">  node:fs/path/os/crypto/url/perf_hooks</text>
+  <text x="846" y="240" class="psmall">node:child_process 等明确不支持并标阻塞</text>
+
+  <path d="M 376 188 L 432 188" class="plink"/>
+  <path d="M 764 188 L 820 188" class="plink"/>
+
+  <!-- Row 2: frontend runtime -->
+  <g filter="url(#pshadow)"><rect x="48" y="304" width="512" height="166" rx="18" class="pbox"/></g>
+  <text x="70" y="336" class="ph">④ 前端插件运行时 plugins.js（WebView2 内）</text>
+  <text x="70" y="363" class="pbody">activate(ctx, config) 生命周期：启用 / 停用 / 重载 / 移除</text>
+  <text x="70" y="386" class="pbody">ctx.tools.register(defineTool(...))  → 工具表（含 JSON Schema）</text>
+  <text x="70" y="409" class="pbody">ctx.systemPrompt.section(...) → “插件扩展”系统提示词段</text>
+  <text x="70" y="432" class="pbody">ctx.on('tools/post-execute') / ctx.on('agent/pre-step') → 事件钩子</text>
+  <text x="70" y="455" class="psmall">ctx: logger / effect / inject / get / storage / config / paths / proxy fetch</text>
+
+  <g filter="url(#pshadow)"><rect x="620" y="304" width="240" height="166" rx="18" class="pbox"/></g>
+  <text x="640" y="336" class="ph">⑤ 配置与持久化</text>
+  <text x="640" y="363" class="pbody">Config = z.object({...})</text>
+  <text x="640" y="386" class="pbody">Config.toUI() 自动生成表单</text>
+  <text x="640" y="409" class="pbody">保存 → 热重载 → 写 pluginPrefs</text>
+  <text x="640" y="432" class="psmall">配置字段结构缓存，下次启动</text>
+  <text x="640" y="451" class="psmall">直接渲染，无需插件先执行</text>
+
+  <g filter="url(#pshadow)"><rect x="920" y="304" width="232" height="166" rx="18" class="pbox"/></g>
+  <text x="940" y="336" class="ph">⑥ 五档权限门控</text>
+  <text x="940" y="363" class="pbody">仅对话：拒绝全部插件工具</text>
+  <text x="940" y="386" class="pbody">仅可查看 / 工作区内修改</text>
+  <text x="940" y="409" class="pbody">完全权限 / 自动审查</text>
+  <text x="940" y="432" class="pbody">→ 允许执行并标记插件工具</text>
+  <text x="940" y="455" class="psmall">无读取权限时不暴露给模型</text>
+
+  <path d="M 560 372 L 616 372" class="plink" style="display:none"/>
+  <path d="M 560 400 L 616 400" class="plink"/>
+
+  <!-- Row 3: integration results -->
+  <g filter="url(#pshadow)"><rect x="48" y="528" width="1104" height="134" rx="18" fill="#FFF9F3" stroke="#FB923C" stroke-width="1.8"/></g>
+  <text x="70" y="558" class="ph">⑦ 真实进入智能体执行链</text>
+  <text x="70" y="584" class="pbody">主智能体 / 子智能体：插件工具与内置工具共同暴露给模型；子智能体继承当前五档权限与插件工具表。</text>
+  <text x="70" y="608" class="pbody">对话前：系统提示词注入插件扩展段；每步前：agent/pre-step 可追加或调整消息；工具返回后：tools/post-execute 链式改写 / 拒绝（5 秒超时保护）。</text>
+  <text x="70" y="632" class="pbody">文件类插件 API（node:fs 垫片）只能经 /api/plugins/sandbox/fs 读写 &lt;数据根&gt;\plugin-sandbox；拒绝 ..、绝对路径越界与符号链接 / 目录联接逃逸。</text>
+  <text x="70" y="654" class="psmall">退出、停用、覆盖或移除插件时自动清理已注册工具、提示词段、钩子与热重载监听。</text>
+
+  <path d="M 304 470 L 304 524" class="plink"/>
+  <path d="M 740 470 L 740 524" class="plink" style="display:none"/>
+  <path d="M 304 470 L 304 524" class="plink" style="display:none"/>
+</svg>

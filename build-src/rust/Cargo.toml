@@ -1,0 +1,25 @@
+[package]
+name = "boundlss-rust"
+version = "1.0.0"
+edition = "2021"
+build = "build.rs"
+description = "boundlss desktop workbench - native Rust 64-bit port"
+
+[lib]
+name = "boundlss_rust"
+path = "src/lib.rs"
+
+[[bin]]
+name = "boundlss"
+path = "src/bin/boundlss.rs"
+
+[[bin]]
+name = "boundlss-self-extract"
+path = "src/bin/boundlss-self-extract.rs"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

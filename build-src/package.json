@@ -1,0 +1,19 @@
+{
+  "name": "boundlss-build",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:desktop": "node run-ps.mjs build-desktop.ps1",
+    "build:sfx": "node run-ps.mjs build-self-extract.ps1",
+    "icon": "node run-ps.mjs make-icon.ps1",
+    "test": "node --test --test-concurrency=1 test/core.test.mjs test/ui-local.test.mjs test/ui-workbench.test.mjs test/desktop.test.mjs test/static.test.mjs test/plugins.test.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0"
+  }
+}

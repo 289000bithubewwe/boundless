@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "additionalContext": "boundlss 是一个轻量白色 UI 的个人 AI 工作台：不内置模型，由用户填写自己的 API Key；支持工作区与会话、GitHub 检索、子智能体并行协作、技能、快捷任务、上下文自动压缩以及 JSON 备份导入导出。",
+  "appearance": { "themeId": "blue", "codeThemeId": "github" },
+  "reconfig": {
+    "home": {
+      "mode": "takeover",
+      "entrypoint": {
+        "type": "global",
+        "target": {
+          "type": "html",
+          "html": {
+            "path": "web/home.html",
+            "permissions": { "clipboardWrite": {} },
+            "csp": {
+              "connectDomains": [
+                "https://api.deepseek.com",
+                "https://openrouter.ai",
+                "https://api.siliconflow.cn",
+                "https://api.moonshot.cn",
+                "https://open.bigmodel.cn",
+                "https://dashscope.aliyuncs.com",
+                "https://api.openai.com",
+                "https://api.github.com"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
