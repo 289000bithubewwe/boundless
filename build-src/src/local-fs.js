@@ -13,18 +13,27 @@ export function localBridgeAvailable() {
   }
 }
 
-async function callLocalBridge(endpoint, payload) {
+async function callToolHost(name, args, mode, workspaceRoot, sessionId, signal, reviewed = false) {
   if (!localBridgeAvailable()) {
     throw new Error('本地文件与命令工具仅在 boundlss 桌面版可用。');
   }
   let res;
   try {
-    res = await fetch(endpoint, {
+    res = await fetch('/api/tools/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Boundlss-Local': '1' },
-      body: JSON.stringify(payload || {}),
+      body: JSON.stringify({
+        tool: name,
+        args: args && typeof args === 'object' ? args : {},
+        mode,
+        workspaceRoot,
+        sessionId: sessionId || '',
+        reviewed: reviewed === true,
+      }),
+      signal,
     });
   } catch (err) {
+    if (err?.name === 'AbortError') throw err;
     throw new Error(`本地服务连接失败：${err?.message || '无法访问本机接口'}`);
   }
   let data = null;
@@ -33,8 +42,11 @@ async function callLocalBridge(endpoint, payload) {
   } catch {
     data = null;
   }
-  if (!res.ok || !data || data.ok === false) {
-    throw new Error(data?.error || `本地服务返回错误（HTTP ${res.status}）`);
+  if (!data || typeof data !== 'object') {
+    throw new Error(`本地服务返回错误（HTTP ${res.status}）`);
+  }
+  if (!res.ok && res.status !== 202) {
+    throw new Error(data.error || `本地服务返回错误（HTTP ${res.status}）`);
   }
   return data;
 }
@@ -182,7 +194,7 @@ function fmtBytes(n) {
   return `${(v / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export async function executeLocalFsTool(name, args, { mode, workspaceFolder = '', signal } = {}) {
+export async function executeLocalFsTool(name, args, { mode, workspaceFolder = '', signal, sessionId = '', reviewed = false } = {}) {
   const curMode = normalizePermissionMode(mode);
   const a = args && typeof args === 'object' ? args : {};
   const gate = checkToolPermission(curMode, name, a, workspaceFolder);
@@ -191,8 +203,28 @@ export async function executeLocalFsTool(name, args, { mode, workspaceFolder = '
   if (signal?.aborted) return fail('已手动停止', 'ABORTED');
 
   try {
+    // Every native tool call goes through the ToolHost pipeline
+    // (validate → policy → autoReview gate → approval → execute → envelope → audit).
+    const envelope = await callToolHost(name, a, curMode, root, sessionId, signal, reviewed === true);
+    if (signal?.aborted) return fail('已手动停止', 'ABORTED');
+    if (envelope.state === 'waiting_approval') {
+      const msg = envelope.message || '该工具调用等待人工审批';
+      return {
+        ok: false,
+        error: msg,
+        code: 'WAITING_APPROVAL',
+        jobId: envelope.jobId || '',
+        modelText: `工具调用 ${name} 已暂停：${msg}。请到「运行中心」批准或拒绝（任务 ${envelope.jobId || ''}）。`,
+        ui: { kind: 'error', message: msg, jobId: envelope.jobId || '' },
+      };
+    }
+    const rawResult = envelope.result && typeof envelope.result === 'object' ? envelope.result : {};
+    if (envelope.ok === false || rawResult.ok === false) {
+      return fail(rawResult.error || envelope.error || '工具执行失败', rawResult.code || envelope.code || 'LOCAL_TOOL_ERROR');
+    }
+    const data = rawResult;
+    if (envelope.state === 'cancelled' || data.cancelled) return fail('已手动停止', 'ABORTED');
     if (name === 'fs_list') {
-      const data = await callLocalBridge('/api/fs/list', { path: String(a.path || '').trim(), mode: curMode, workspaceRoot: root });
       const entries = Array.isArray(data.entries) ? data.entries : [];
       const lines = entries.map((e) => `${e.type === 'dir' ? '[DIR] ' : '[FILE]'} ${e.name}${e.type === 'file' ? `  (${fmtBytes(e.size)})` : ''}  ${e.modifiedAt || ''}`);
       const header = `目录：${data.path}\n共 ${entries.length} 项${data.truncated ? '（已截断，仅显示前 200 项）' : ''}`;
@@ -200,83 +232,41 @@ export async function executeLocalFsTool(name, args, { mode, workspaceFolder = '
       return { ok: true, modelText: text.slice(0, 12000), ui: { kind: 'plain', path: data.path, count: entries.length } };
     }
     if (name === 'fs_read') {
-      const data = await callLocalBridge('/api/fs/read', {
-        path: String(a.path || '').trim(),
-        mode: curMode,
-        workspaceRoot: root,
-        startLine: Number(a.start_line) || 0,
-        endLine: Number(a.end_line) || 0,
-        maxChars: Number(a.max_chars) || 0,
-      });
-      const meta = `文件：${data.path}\n共 ${data.totalLines} 行，已读取 ${data.startLine}–${data.endLine} 行（${data.content.length} 字符）${data.truncated ? '；内容已截断，可增大 max_chars 或分段读取' : ''}`;
-      const text = `${meta}\n\n${data.content}`;
+      const content = String(data.content ?? '');
+      const meta = `文件：${data.path}\n共 ${data.totalLines} 行，已读取 ${data.startLine}–${data.endLine} 行（${content.length} 字符）${data.truncated ? '；内容已截断，可增大 max_chars 或分段读取' : ''}`;
+      const text = `${meta}\n\n${content}`;
       return { ok: true, modelText: text.slice(0, 16000), ui: { kind: 'plain', path: data.path, totalLines: data.totalLines, truncated: !!data.truncated } };
     }
     if (name === 'fs_search') {
-      const data = await callLocalBridge('/api/fs/search', {
-        query: String(a.query || '').trim(),
-        path: String(a.path || '').trim(),
-        mode: curMode,
-        workspaceRoot: root,
-        maxResults: Number(a.max_results) || 0,
-      });
       const items = Array.isArray(data.results) ? data.results : [];
       const lines = items.map((r) => (r.kind === 'name' ? `[文件] ${r.path}` : `[内容] ${r.path}:${r.line}: ${r.text}`));
       const text = `在 ${data.root} 搜索「${data.query}」：${items.length} 条结果${data.truncated ? '（结果已截断）' : ''}\n${lines.length ? lines.join('\n') : '（无匹配）'}`;
       return { ok: true, modelText: text.slice(0, 12000), ui: { kind: 'plain', root: data.root, query: data.query } };
     }
     if (name === 'fs_write') {
-      const data = await callLocalBridge('/api/fs/write', {
-        path: String(a.path || '').trim(),
-        content: String(a.content ?? ''),
-        mode: curMode,
-        workspaceRoot: root,
-        overwrite: a.overwrite === true,
-        append: a.append === true,
-      });
       const action = data.appended ? '已追加' : data.existed ? '已覆盖' : '已创建';
       const text = `${action}文件：${data.path}（写入 ${fmtBytes(data.bytes)}，UTF-8）`;
       return { ok: true, modelText: text, ui: { kind: 'plain', path: data.path } };
     }
     if (name === 'fs_edit') {
-      const data = await callLocalBridge('/api/fs/edit', {
-        path: String(a.path || '').trim(),
-        oldText: String(a.old_text ?? ''),
-        newText: String(a.new_text ?? ''),
-        replaceAll: a.replace_all === true,
-        mode: curMode,
-        workspaceRoot: root,
-      });
       const text = `已修改文件：${data.path}（替换 ${data.replaced} 处，当前 ${data.totalLines} 行）`;
       return { ok: true, modelText: text, ui: { kind: 'plain', path: data.path } };
     }
     if (name === 'fs_delete') {
-      const data = await callLocalBridge('/api/fs/delete', {
-        path: String(a.path || '').trim(),
-        recursive: a.recursive === true,
-        mode: curMode,
-        workspaceRoot: root,
-      });
       const text = `已删除${data.type === 'dir' ? '目录' : '文件'}：${data.path}`;
       return { ok: true, modelText: text, ui: { kind: 'plain', path: data.path } };
     }
     if (name === 'run_command') {
-      const data = await callLocalBridge('/api/exec', {
-        command: String(a.command || '').trim(),
-        cwd: String(a.cwd || '').trim(),
-        mode: curMode,
-        workspaceRoot: root,
-        timeoutMs: Number(a.timeout_ms) || 0,
-      });
-      const parts = [`退出码：${data.exitCode}${data.timedOut ? '（超时终止）' : ''}`, `工作目录：${data.cwd}`];
+      const parts = [`退出码：${data.exitCode}${data.timedOut ? '（超时终止）' : ''}${data.cancelled ? '（已取消）' : ''}`, `工作目录：${data.cwd}`];
       if (data.stdout) parts.push(`stdout:\n${data.stdout}`);
       if (data.stderr) parts.push(`stderr:\n${data.stderr}`);
       if (!data.stdout && !data.stderr) parts.push('（无输出）');
       const text = parts.join('\n');
-      return { ok: true, modelText: text.slice(0, 16000), ui: { kind: 'plain', exitCode: data.exitCode, timedOut: !!data.timedOut } };
+      return { ok: true, modelText: text.slice(0, 16000), ui: { kind: 'plain', exitCode: data.exitCode, timedOut: !!data.timedOut, cancelled: !!data.cancelled } };
     }
     return fail(`未知工具：${name}`);
   } catch (err) {
+    if (err?.name === 'AbortError' || signal?.aborted) return fail('已手动停止', 'ABORTED');
     return fail(err?.message || String(err));
   }
 }

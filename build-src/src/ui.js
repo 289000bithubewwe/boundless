@@ -30,7 +30,6 @@ import {
   todayLabel,
   getSessionPermissionMode,
   APP_NAME,
-  APP_VERSION,
 } from './state.js';
 import { runtime, isLocal } from './bridge.js';
 import { icon, brandMark } from './icons.js';
@@ -56,6 +55,7 @@ import {
   findBgPreset,
   normalizeBgColor,
 } from './theme.js';
+import { renderRunCenterView, runCenterActiveCount, runCenterJobCount } from './run-center.js';
 
 const mdCache = new Map();
 
@@ -104,10 +104,12 @@ function renderSidebar() {
   const ui = state.ui;
   const settings = state.settings;
   const view = state.view;
+  const activeRc = runCenterActiveCount();
   const navItems = [
     { view: 'skills', icon: 'sparkles', label: '技能', count: state.skills.filter((s) => s.enabled).length },
     { view: 'plugins', icon: 'puzzle', label: '插件', count: activePluginCount() },
     { view: 'subagents', icon: 'bot', label: '子智能体', count: runningSubagentCount() || state.subagents.length, live: runningSubagentCount() > 0 },
+    { view: 'runCenter', icon: 'terminal', label: '运行中心', count: activeRc > 0 ? activeRc : runCenterJobCount(), live: activeRc > 0 },
     { view: 'github', icon: 'github', label: 'GitHub 探索' },
     { view: 'tasks', icon: 'bolt', label: '快捷任务' },
   ];
@@ -685,7 +687,7 @@ function renderHome() {
       ${renderHeroComposer()}
       ${banner}
     </div>
-    <footer class="home-foot">${APP_NAME} v${APP_VERSION} · 不内置模型 · 数据与密钥仅保存在你的设备</footer>
+    <footer class="home-foot">${APP_NAME} · 不内置模型 · 数据与密钥仅保存在你的设备</footer>
   </section>`;
 }
 
@@ -1962,7 +1964,7 @@ function settingsDataPanel(d) {
 
 function settingsAboutPanel() {
   return `<div class="settings-section about-panel">
-    <div class="about-brand">${brandMark(48)}<div><h3>${APP_NAME} <span class="about-ver">v${APP_VERSION}</span></h3><p>轻量、白色 UI、自带 Key 的本地智能工作台。</p></div></div>
+    <div class="about-brand">${brandMark(48)}<div><h3>${APP_NAME}</h3><p>轻量、白色 UI、自带 Key 的本地智能工作台。</p></div></div>
     <div class="about-grid">
       <div class="about-item"><strong>${icon('layers', 15)} 双端同源</strong><p>${isLocal() ? '当前运行在 boundlss 桌面版：独立桌面窗口（WebView2 内核）+ 内置本地服务，数据保存在本机应用数据，可经本机代理转发自定义接口。' : '当前运行在豆包工作台版：Takeover 首页单页应用，状态仅保存在当前页面内存，刷新即清空，请用 JSON 备份保存进度。'}</p></div>
       <div class="about-item"><strong>${icon('key', 15)} 不内置模型</strong><p>所有推理均使用你填写的 API Key 直连所选服务商；请求内容会发送给该服务商，请遵守其隐私与计费条款。</p></div>
@@ -2351,6 +2353,7 @@ export function renderApp() {
   else if (view === 'chat') main = renderChatView(session);
   else if (view === 'skills') main = renderSkillsView();
   else if (view === 'plugins') main = renderPluginsView();
+  else if (view === 'runCenter') main = renderRunCenterView();
   else if (view === 'github') main = renderGithubView();
   else if (view === 'subagents') main = renderSubagentsView();
   else if (view === 'tasks') main = renderTasksView();

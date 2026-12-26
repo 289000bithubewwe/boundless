@@ -205,7 +205,7 @@ test('desktop server: embedded static assets, health, guards, 4MB cap, HTTPS pro
   const health = await healthRes.json();
   assert.equal(health.ok, true);
   assert.equal(health.app, 'boundlss');
-  assert.equal(health.version, '1.0.0');
+  assert.equal(health.version, '1.1.0');
   assert.equal(health.proxy, 'https-only');
   assert.ok(!Number.isNaN(Date.parse(health.time)));
 
@@ -418,9 +418,13 @@ test('desktop local bridge: five-tier permissions, workspace sandbox, fs tools a
   assert.match(r.data.stdout, /bridge-ok/);
   assert.match(r.data.stderr, /oops/);
   assert.equal(path.resolve(r.data.cwd), path.resolve(ws));
-  r = await postJson('/api/exec', { mode: 'autoReview', command: 'Write-Output review-path', cwd: ws, timeoutMs: 15000 });
+  r = await postJson('/api/exec', { mode: 'autoReview', reviewed: true, command: 'Write-Output review-path', cwd: ws, timeoutMs: 15000 });
   assert.equal(r.data.ok, true, JSON.stringify(r.data));
   assert.match(r.data.stdout, /review-path/);
+  // autoReview without reviewed=true is blocked even through the legacy compatibility endpoint.
+  r = await postJson('/api/exec', { mode: 'autoReview', command: 'Write-Output review-bypass', cwd: ws, timeoutMs: 15000 });
+  assert.equal(r.data.ok, false, JSON.stringify(r.data));
+  assert.match(r.data.error, /自动审查尚未通过/);
   r = await postJson('/api/fs/read', { mode: 'unknown-mode', path: path.join(ws, 'note.txt') });
   assert.equal(r.data.ok, false);
   assert.match(r.data.error, /未知权限模式/);

@@ -1740,3 +1740,391 @@ test('local UI: five-tier permission picker, confirmations, tool chip blocking a
     app.dom.window.close();
   }
 });
+test('local UI: run center lists jobs, logs, approve/cancel, artifacts and audit JSONL export', async () => {
+  const now = Date.now();
+  const mkJob = (over) => ({
+    tool: 'fs_read',
+    source: 'native',
+    title: '任务',
+    state: 'succeeded',
+    mode: 'readOnly',
+    sessionId: 's-run',
+    argsSummary: '',
+    summary: '',
+    createdAt: now - 4000,
+    startedAt: now - 3900,
+    endedAt: now - 3800,
+    updatedAt: now - 3800,
+    durationMs: 100,
+    progress: -1,
+    logs: [],
+    artifacts: [],
+    error: '',
+    code: '',
+    resultSummary: '',
+    cancelRequested: false,
+    reviewed: false,
+    approval: { mode: 'auto', state: 'auto', note: '' },
+    hasResult: false,
+    ...over,
+  });
+  const jobs = [
+    mkJob({
+      id: 'job-wait',
+      tool: 'fs_write',
+      title: '等待审批任务',
+      state: 'waiting_approval',
+      mode: 'workspaceWrite',
+      argsSummary: '写入 approval.txt',
+      logs: [
+        { at: now - 3000, level: 'info', message: '参数校验通过' },
+        { at: now - 2900, level: 'warn', message: '等待人工审批' },
+      ],
+      approval: { mode: 'required', state: 'pending', note: '' },
+    }),
+    mkJob({
+      id: 'job-ok',
+      tool: 'fs_read',
+      title: '成功任务',
+      argsSummary: '读取 README.md',
+      logs: [{ at: now - 3800, level: 'info', message: '读取完成' }],
+      artifacts: [
+        { kind: 'file', label: 'README.md', path: 'C:\\Work\\README.md', action: 'read' },
+        { kind: 'text', label: 'stdout', text: 'line1\nline2' },
+      ],
+      result: { ok: true, content: 'hello' },
+      hasResult: true,
+    }),
+    mkJob({
+      id: 'job-fail',
+      tool: 'run_command',
+      title: '失败任务',
+      state: 'failed',
+      mode: 'fullAccess',
+      code: 'TOOL_ERROR',
+      error: '退出码 1',
+      logs: [{ at: now - 2800, level: 'error', message: '命令退出码 1' }],
+    }),
+    mkJob({
+      id: 'job-run',
+      tool: 'run_command',
+      title: '运行中任务',
+      state: 'running',
+      mode: 'fullAccess',
+      progress: 40,
+      argsSummary: 'Start-Sleep -Seconds 20',
+      summary: '执行中',
+      startedAt: now - 1000,
+      endedAt: 0,
+      durationMs: 0,
+      logs: [{ at: now - 900, level: 'info', message: '开始执行' }],
+    }),
+  ];
+  let seq = 10;
+  const approveCalls = [];
+  const cancelCalls = [];
+  const artifactCalls = [];
+  const clearCalls = [];
+  const auditEntry = {
+    at: new Date(now - 3500).toISOString(),
+    atMs: now - 3500,
+    jobId: 'job-fail',
+    tool: 'fs_write',
+    source: 'native',
+    mode: 'workspaceWrite',
+    argsSummary: '写入 C:\\secret\\x.txt',
+    approval: 'auto',
+    allowed: false,
+    ok: false,
+    state: 'failed',
+    code: 'WORKSPACE_SCOPE_DENIED',
+    error: '目标路径不在工作区内',
+    durationMs: 2,
+  };
+  const snapshot = (j) => {
+    const copy = { ...j };
+    delete copy.result;
+    return copy;
+  };
+  const detail = (j) => ({ ...j });
+  const recompute = () => {
+    const count = (st) => jobs.filter((j) => j.state === st).length;
+    const activeCount = jobs.filter((j) => ['queued', 'running', 'waiting_approval'].includes(j.state)).length;
+    return {
+      activeCount,
+      runningCount: count('running') + count('queued'),
+      queuedCount: count('queued'),
+      waitingApprovalCount: count('waiting_approval'),
+      succeededCount: count('succeeded'),
+      failedCount: count('failed'),
+      cancelledCount: count('cancelled'),
+      totalCount: jobs.length,
+      lastFinishedCounter: 0,
+      lastFinished: null,
+    };
+  };
+  const router = makeRouter();
+  router.add(async (url, init) => {
+    if (url === '/api/plugins/list') return json({ ok: true, plugins: [], sandboxHome: 'C:\\sandbox', sandboxRoot: 'C:\\sandbox' });
+    if (url.startsWith('/api/jobs/list')) return json({ ok: true, jobs: jobs.map(snapshot), metrics: recompute(), latestSeq: seq, nowMs: Date.now() });
+    if (url.startsWith('/api/jobs/get')) {
+      const id = new URLSearchParams(url.split('?')[1] || '').get('id');
+      const job = jobs.find((j) => j.id === id);
+      return job ? json({ ok: true, job: detail(job) }) : json({ ok: false, code: 'JOB_NOT_FOUND', error: '任务不存在' });
+    }
+    if (url === '/api/jobs/approve') {
+      const body = JSON.parse(init.body || '{}');
+      approveCalls.push(body);
+      const job = jobs.find((j) => j.id === body.jobId);
+      if (!job) return json({ ok: false, code: 'JOB_NOT_FOUND' });
+      seq += 1;
+      if (body.approved) {
+        job.state = 'succeeded';
+        job.approval = { mode: 'required', state: 'approved', note: '人工批准' };
+        job.startedAt = now;
+        job.endedAt = now + 10;
+        job.result = { ok: true };
+        job.hasResult = true;
+        job.artifacts = [{ kind: 'file', label: 'approval.txt', path: 'C:\\Work\\approval.txt', action: 'created' }];
+        job.logs.push({ at: now, level: 'info', message: '人工审批通过，执行完成' });
+        return json({ ok: true, jobId: job.id, state: 'running', approval: job.approval });
+      }
+      job.state = 'cancelled';
+      job.code = 'APPROVAL_DENIED';
+      job.error = '审批被拒绝';
+      job.approval = { mode: 'required', state: 'rejected', note: '' };
+      return json({ ok: true, jobId: job.id, state: 'cancelled', code: 'APPROVAL_DENIED' });
+    }
+    if (url === '/api/jobs/cancel') {
+      const body = JSON.parse(init.body || '{}');
+      cancelCalls.push(body);
+      const job = jobs.find((j) => j.id === body.jobId);
+      if (!job) return json({ ok: false, code: 'JOB_NOT_FOUND' });
+      seq += 1;
+      job.state = 'cancelled';
+      job.code = 'CANCELLED';
+      job.error = '已手动停止';
+      job.cancelRequested = true;
+      job.endedAt = Date.now();
+      return json({ ok: true, jobId: job.id, state: 'cancelled', job: snapshot(job) });
+    }
+    if (url === '/api/jobs/clear') {
+      clearCalls.push(true);
+      const keep = jobs.filter((j) => ['queued', 'running', 'waiting_approval'].includes(j.state));
+      const removed = jobs.length - keep.length;
+      jobs.length = 0;
+      jobs.push(...keep);
+      seq += 1;
+      return json({ ok: true, removed, jobs: jobs.map(snapshot), metrics: recompute() });
+    }
+    if (url.startsWith('/api/audit/tail')) {
+      return json({ ok: true, entries: [auditEntry], total: 1, file: 'C:\\data\\boundlss\\audit\\tool-audit.jsonl' });
+    }
+    if (url === '/api/audit/export') {
+      const line = JSON.stringify(auditEntry);
+      return new NodeResponse(`${line}\n`, {
+        status: 200,
+        headers: {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'content-disposition': 'attachment; filename="boundlss-tool-audit.jsonl"',
+        },
+      });
+    }
+    if (url === '/api/tools/artifact/open') {
+      const body = JSON.parse(init.body || '{}');
+      artifactCalls.push(body);
+      return json({ ok: true, jobId: body.jobId, path: body.path });
+    }
+    return null;
+  });
+  const app = await bootLocal({ fetchHandler: router.fn });
+  try {
+    await app.wait(() => app.q('.side-nav [data-action="go-view"][data-view="runCenter"]'), 'run center nav item');
+    const nav = app.q('.side-nav [data-action="go-view"][data-view="runCenter"]');
+    assert.ok(nav.textContent.includes('运行中心'));
+    await app.wait(() => app.q('.side-nav [data-action="go-view"][data-view="runCenter"] .side-count')?.textContent.trim() === '2', 'sidebar shows active running task count badge');
+    assert.ok(app.q('.side-nav [data-action="go-view"][data-view="runCenter"] .side-count').classList.contains('live'), 'active badge uses live style');
+    app.click('.side-nav [data-action="go-view"][data-view="runCenter"]');
+    await app.wait(() => app.q('.view.rc-view') && app.qa('.rc-job').length === 4, 'run center view with 4 jobs');
+    assert.equal(app.q('.rc-head h1').textContent.replace(/\s+/g, ' ').trim(), '运行中心');
+    assert.ok(app.text().includes('平台工具内核 ·'));
+    assert.equal(app.text().includes('平台工具内核 v1.1'), false, 'run center subtitle carries no version number');
+    assert.equal(/\bv\d+\.\d+(\.\d+)?\b/.test(app.q('.rc-head').textContent), false, 'run center header exposes no version');
+    assert.match(app.q('.rc-job[data-job-id="job-wait"] .rc-approval-chip').textContent, /人工审批：待审批/);
+    assert.match(app.q('.rc-job[data-job-id="job-ok"] .rc-approval-chip').textContent, /无需审核/);
+    assert.match(app.q('.rc-job[data-job-id="job-run"] .rc-approval-chip').textContent, /完全权限：无需审核/);
+    assert.equal(app.qa('.rc-job .rc-approval-chip').length, 4, 'every job card carries an approval/review chip');
+    assert.equal(app.qa('.rc-stats .rc-stat').length, 6);
+    assert.equal(app.q('.rc-stat-running .rc-stat-value').textContent.trim(), '2');
+    assert.equal(app.q('.rc-stat-waiting .rc-stat-value').textContent.trim(), '1');
+    assert.equal(app.q('.rc-stat-succeeded .rc-stat-value').textContent.trim(), '1');
+    assert.equal(app.q('.rc-stat-failed .rc-stat-value').textContent.trim(), '1');
+    assert.equal(app.q('.rc-stat-total .rc-stat-value').textContent.trim(), '4');
+
+    // Cards: approve/reject only on waiting, cancel only on running, numeric progress renders a bar.
+    assert.ok(app.q('.rc-job[data-job-id="job-wait"] [data-action="rc-approve"]'));
+    assert.ok(app.q('.rc-job[data-job-id="job-wait"] [data-action="rc-reject"]'));
+    assert.ok(!app.q('.rc-job[data-job-id="job-wait"] [data-action="rc-cancel"]'));
+    assert.ok(app.q('.rc-job[data-job-id="job-run"] [data-action="rc-cancel"]'));
+    assert.ok(!app.q('.rc-job[data-job-id="job-run"] [data-action="rc-approve"]'));
+    const bar = app.q('.rc-job[data-job-id="job-run"] .rc-progress-bar');
+    assert.ok(bar, 'numeric job progress renders as progress bar');
+    assert.ok(bar.getAttribute('style').includes('width:40%'));
+    assert.ok(app.q('.rc-job[data-job-id="job-ok"] .rc-artifact-chip[data-action="rc-open-artifact"]'));
+    assert.ok(app.q('.rc-job[data-job-id="job-ok"] .rc-artifact-chip[data-action="rc-open-text"]'));
+
+    // Filter tabs.
+    app.click('.rc-filter[data-filter="waiting"]');
+    await app.wait(() => app.qa('.rc-job').length === 1 && app.q('.rc-job').dataset.jobId === 'job-wait', 'waiting filter');
+    app.click('.rc-filter[data-filter="failed"]');
+    await app.wait(() => app.qa('.rc-job').length === 1 && app.q('.rc-job').dataset.jobId === 'job-fail', 'failed filter');
+    app.click('.rc-filter[data-filter="all"]');
+    await app.wait(() => app.qa('.rc-job').length === 4, 'all filter');
+
+    // Detail: logs, result envelope, artifact open, text artifact overlay.
+    app.click('.rc-job[data-job-id="job-ok"] [data-action="rc-detail"]');
+    await app.wait(() => app.q('.rc-detail h3')?.textContent.includes('成功任务'), 'detail panel shows selected job');
+    assert.ok(app.q('.rc-detail .rc-logs').textContent.includes('读取完成'));
+    assert.ok(app.q('.rc-detail .rc-result-pre').textContent.includes('"ok": true'));
+    app.click('.rc-detail .rc-artifact-chip[data-action="rc-open-artifact"]');
+    await app.wait(() => artifactCalls.length === 1, 'artifact open request');
+    assert.deepEqual(artifactCalls[0], { jobId: 'job-ok', path: 'C:\\Work\\README.md' });
+    await app.wait(() => app.text().includes('已在资源管理器中定位产物'), 'artifact toast');
+    app.click('.rc-detail .rc-artifact-chip[data-action="rc-open-text"]');
+    await app.wait(() => app.q('.rc-artifact-overlay') && app.q('.rc-artifact-pre').textContent.includes('line2'), 'text artifact overlay');
+    app.click('.rc-artifact-overlay [data-action="rc-close-artifact"]');
+    await app.wait(() => !app.q('.rc-artifact-overlay'), 'text artifact overlay closes');
+
+    // Approve waiting job.
+    app.click('.rc-job[data-job-id="job-wait"] [data-action="rc-approve"]');
+    await app.wait(() => approveCalls.length === 1, 'approve request sent');
+    assert.deepEqual(approveCalls[0], { jobId: 'job-wait', approved: true });
+    await app.wait(() => app.q('.rc-job[data-job-id="job-wait"] .rc-badge')?.textContent.includes('成功'), 'waiting job becomes succeeded after approval');
+    assert.ok(app.text().includes('已批准，开始执行'));
+    await app.wait(() => app.q('.rc-stat-succeeded .rc-stat-value').textContent.trim() === '2', 'stats updated after approval');
+
+    // Cancel running job.
+    app.click('.rc-job[data-job-id="job-run"] [data-action="rc-cancel"]');
+    await app.wait(() => cancelCalls.length === 1, 'cancel request sent');
+    assert.deepEqual(cancelCalls[0], { jobId: 'job-run' });
+    await app.wait(() => app.q('.rc-job[data-job-id="job-run"] .rc-badge')?.textContent.includes('已取消'), 'running job becomes cancelled');
+    assert.ok(app.text().includes('已发送取消请求'));
+    await app.wait(() => app.q('.rc-stat-cancelled .rc-stat-value').textContent.trim() === '1', 'stats updated after cancel');
+
+    // Audit panel + JSONL export.
+    app.click('[data-action="rc-audit-toggle"]');
+    await app.wait(() => app.q('.rc-audit-panel'), 'audit panel opens');
+    app.click('.rc-audit-panel [data-action="rc-audit-refresh"]');
+    await app.wait(() => app.qa('.rc-audit-table tbody tr').length === 1, 'audit table row');
+    const auditText = app.q('.rc-audit-table tbody tr').textContent;
+    assert.ok(auditText.includes('fs_write'));
+    assert.ok(auditText.includes('拒绝'));
+    assert.ok(auditText.includes('WORKSPACE_SCOPE_DENIED'));
+    app.click('.rc-audit-panel [data-action="rc-export-audit"]');
+    await app.wait(() => app.fetchLog.some((f) => f.url === '/api/audit/export'), 'audit export fetched');
+    await app.wait(() => app.downloads.length >= 1, 'audit JSONL download triggered');
+    assert.equal(app.downloads[app.downloads.length - 1].download, 'boundlss-tool-audit.jsonl');
+
+    // Clear finished: all jobs became terminal → list becomes empty.
+    app.click('[data-action="rc-clear"]');
+    await app.wait(() => clearCalls.length === 1, 'clear request sent');
+    await app.wait(() => app.qa('.rc-job').length === 0 && app.q('.rc-empty-card'), 'empty state after clear');
+    assert.ok(app.q('.rc-empty-card').textContent.includes('暂无任务'));
+    assert.equal(app.q('.rc-stat-total .rc-stat-value').textContent.trim(), '0');
+    assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
+  } finally {
+    app.dom.window.close();
+  }
+});
+
+test('local UI: run center links autoReview states and marks fullAccess as no-review', async () => {
+  const now = Date.now();
+  const mk = (over) => ({
+    id: 'job',
+    tool: 'fs_write',
+    source: 'native',
+    title: '任务',
+    state: 'succeeded',
+    mode: 'autoReview',
+    sessionId: 's-review',
+    argsSummary: '',
+    summary: '',
+    createdAt: now,
+    startedAt: now,
+    endedAt: now,
+    updatedAt: now,
+    durationMs: 12,
+    progress: -1,
+    logs: [],
+    artifacts: [],
+    error: '',
+    code: '',
+    resultSummary: '',
+    cancelRequested: false,
+    reviewed: false,
+    approval: { mode: 'auto', state: 'auto', note: '' },
+    hasResult: false,
+    ...over,
+  });
+  const jobs = [
+    mk({ id: 'job-reviewed', title: '自动审查通过', reviewed: true, approval: { mode: 'auto', state: 'reviewed', note: '自动审查通过，已复核' } }),
+    mk({ id: 'job-denied', title: '自动审查拒绝', state: 'failed', code: 'AUTO_REVIEW_DENIED', error: '自动审查拒绝 fs_write：高风险写入', approval: { mode: 'auto', state: 'denied', note: '风险 high · 高风险写入' } }),
+    mk({ id: 'job-review-failed', title: '审查器失败', state: 'failed', code: 'AUTO_REVIEW_FAILED', error: '自动审查失败（审查模型超时），该工具未执行。', approval: { mode: 'auto', state: 'review_failed', note: '审查器错误：审查模型超时' } }),
+    mk({ id: 'job-full', title: '完全权限任务', mode: 'fullAccess', tool: 'fs_read', approval: { mode: 'auto', state: 'auto', note: '完全权限，无需审核' } }),
+  ];
+  const auditEntries = [
+    { at: new Date(now).toISOString(), atMs: now, jobId: 'job-reviewed', tool: 'fs_write', source: 'native', mode: 'autoReview', approval: 'reviewed', reviewed: true, allowed: true, ok: true, state: 'succeeded', code: '', error: '', argsSummary: '', durationMs: 5 },
+    { at: new Date(now).toISOString(), atMs: now, jobId: 'job-denied', tool: 'fs_write', source: 'native', mode: 'autoReview', approval: 'denied', reviewed: false, allowed: false, ok: false, state: 'failed', code: 'AUTO_REVIEW_DENIED', error: '自动审查拒绝', argsSummary: '', durationMs: 3 },
+    { at: new Date(now).toISOString(), atMs: now, jobId: 'job-full', tool: 'fs_read', source: 'native', mode: 'fullAccess', approval: 'auto', reviewed: false, allowed: true, ok: true, state: 'succeeded', code: '', error: '', argsSummary: '', durationMs: 2 },
+  ];
+  const router = makeRouter();
+  router.add(async (url) => {
+    if (url === '/api/plugins/list') return json({ ok: true, plugins: [], sandboxHome: 'C:\\sandbox', sandboxRoot: 'C:\\sandbox' });
+    if (url.startsWith('/api/jobs/list')) {
+      return json({
+        ok: true,
+        jobs,
+        metrics: { activeCount: 0, runningCount: 0, queuedCount: 0, waitingApprovalCount: 0, succeededCount: 2, failedCount: 2, cancelledCount: 0, totalCount: 4, lastFinishedCounter: 0, lastFinished: null },
+        latestSeq: 1,
+        nowMs: Date.now(),
+      });
+    }
+    if (url.startsWith('/api/jobs/get')) {
+      const id = new URLSearchParams(url.split('?')[1] || '').get('id');
+      const job = jobs.find((j) => j.id === id);
+      return job ? json({ ok: true, job }) : json({ ok: false, code: 'JOB_NOT_FOUND', error: '任务不存在' });
+    }
+    if (url.startsWith('/api/audit/tail')) return json({ ok: true, entries: auditEntries, total: auditEntries.length });
+    return null;
+  });
+  const app = await bootLocal({ fetchHandler: router.fn });
+  try {
+    await app.wait(() => app.q('.side-nav [data-action="go-view"][data-view="runCenter"]'), 'run center nav item');
+    app.click('.side-nav [data-action="go-view"][data-view="runCenter"]');
+    await app.wait(() => app.qa('.rc-job').length === 4, 'auto review jobs rendered');
+    const chip = (id) => app.q(`.rc-job[data-job-id="${id}"] .rc-approval-chip`)?.textContent.replace(/\s+/g, ' ').trim() || '';
+    assert.match(chip('job-reviewed'), /自动审查：已复核/);
+    assert.match(chip('job-denied'), /自动审查：已拒绝/);
+    assert.match(chip('job-review-failed'), /自动审查：审核失败/);
+    assert.match(chip('job-full'), /完全权限：无需审核/);
+    assert.ok(app.q('.rc-job[data-job-id="job-reviewed"] .rc-approval-chip').classList.contains('rc-approval-reviewed'));
+
+    // Detail exposes the approval/review note (e.g. why auto review denied the call).
+    app.click('.rc-job[data-job-id="job-denied"] [data-action="rc-detail"]');
+    await app.wait(() => app.q('.rc-detail h3')?.textContent.includes('自动审查拒绝'), 'denied job detail opens');
+    assert.ok(app.q('.rc-detail .rc-approval-line')?.textContent.includes('风险 high'));
+
+    // Audit table adds the 审核 column and maps reviewed/denied/fullAccess labels.
+    app.click('[data-action="rc-audit-toggle"]');
+    await app.wait(() => app.qa('.rc-audit-table tbody tr').length === 3, 'audit rows render');
+    const heads = app.qa('.rc-audit-table thead th').map((x) => x.textContent.trim());
+    assert.ok(heads.includes('审核'), 'audit table has 审核 column');
+    const auditText = app.q('.rc-audit-table').textContent;
+    assert.ok(auditText.includes('已复核'));
+    assert.ok(auditText.includes('已拒绝'));
+    assert.ok(auditText.includes('无需审核（完全权限）'));
+    assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
+  } finally {
+    app.dom.window.close();
+  }
+});

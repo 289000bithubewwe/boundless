@@ -184,7 +184,7 @@ function setupPluginGlobals() {
       platform: 'win32',
       arch: 'x64',
       env: {},
-      versions: { node: '20.0.0-boundlss', boundlss: '1.0.0' },
+      versions: { node: '20.0.0-boundlss', boundlss: '1.1.0' },
       cwd: () => {
         const e = g.__BOUNDLSS_PLUGIN_ENV__ || {};
         return e.cwd || e.sandboxHome || 'C:\\';
@@ -1097,6 +1097,6 @@ export function _pluginRuntimeSnapshot() {
   }));
 }
 
-export const PLUGIN_RUNTIME_VERSION = '1.0.0';
+export const PLUGIN_RUNTIME_VERSION = '1.1.0';
 export const PLUGIN_SHIMS = ['@deepseek-ai/dsh-tools', '@deepseek-ai/schemastery', 'node:fs', 'node:path', 'node:os', 'node:crypto', 'node:url', 'node:perf_hooks'];
 export const _runtime = { runtime };

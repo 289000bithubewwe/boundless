@@ -9,7 +9,7 @@ import {
 import { DEFAULT_CHAT_MODE, normalizeChatMode } from './modes.js';
 
 export const APP_NAME = 'boundlss';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 export const MAX_STEPS = 8;
 export const MAX_SUBAGENT_STEPS = 6;
 
@@ -947,6 +947,23 @@ export function createInitialState() {
       pluginsLoaded: false,
       pluginsError: '',
       pluginsDir: '',
+      runCenter: {
+        jobs: [],
+        loading: false,
+        loaded: false,
+        error: '',
+        selectedJobId: '',
+        detail: null,
+        detailLoading: false,
+        filter: 'all',
+        metrics: null,
+        auditEntries: [],
+        auditTotal: 0,
+        auditOpen: false,
+        auditLoading: false,
+        sseConnected: false,
+        artifactView: null,
+      },
     },
     drafts: {
       settings: null,

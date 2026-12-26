@@ -219,6 +219,8 @@ const tool = defineTool({
 
 > 权限：插件工具与内置工具共享五档权限门控。在“仅对话”模式下，built-in 钩子不会把插件工具暴露给模型；直接调用会得到“当前权限不允许执行插件工具”的拒绝。需要本地文件操作的插件应使用 `node:fs` 垫片，它被限制在插件沙箱内，与用户所选工作区无关。
 
+> v1.1 工具内核：插件工具作为外部工具（`source: "plugin"`）接入平台内核。前端执行插件工具前调用 `POST /api/tools/track`（`phase:"begin"`）登记任务，Rust 侧 PermissionBroker 再次判定权限（`chat` 拒绝，其余档位允许）；`autoReview` 权限下必须由自动审查器放行并传 `reviewed:true`，拒绝/失败时改为 `phase:"review"` 记录失败任务（`AUTO_REVIEW_DENIED` / `AUTO_REVIEW_FAILED`）且不执行插件。执行期间可追加 `log / progress / artifact`，结束后 `finish` 写入标准结果并自动写入 `%LOCALAPPDATA%\boundlss\audit\tool-audit.jsonl`；任务会出现在「运行中心」，并联动托盘任务数与完成气泡。插件不再单独绕过审计或任务体系。
+
 ### 4.2 `tools/post-execute` 钩子
 
 签名：`(exec, result, next) => Promise<Decision | void> | Decision | void`
@@ -344,6 +346,6 @@ npm test -- --test-name-pattern="plugins"
 ## 8. 限制与路线
 
 - 不支持子进程、原生模块、CommonJS 与未声明的 npm 包依赖；这类 DSH 插件会显示阻塞原因而不是半加载。
-- 插件工具在前端执行（与页面同源），因此插件代码可以访问页面 DOM 与当前工作区的 `localStorage`；**只植入你信任来源的插件**。需要严格隔离的代码请改造成独立后端能力。
+- 插件工具在前端执行（与页面同源），因此插件代码可以访问页面 DOM 与当前工作区的 `localStorage`；**只植入你信任来源的插件**。需要严格隔离的代码请改造成独立后端能力。执行链路（权限判定、任务状态、结果封套与审计）已由 v1.1 ToolHost 统一记录，但代码隔离边界仍在前端沙箱垫片与 CSP。
 - 前端文件 API 仅暴露沙箱目录；若需要操作用户工作区，请调用内置文件工具或在对话中让模型完成，不要绕过权限模型。
-- 后续可扩展方向：在前端注册画布/设置面板等 UI 槽位、插件级 CSP 与静态扫描告警、配置项敏感字段存储、DSH `ctx.inject` 依赖声明校验。欢迎通过 Issue / PR 讨论。
+- 后续可扩展方向：在前端注册画布/设置面板等 UI 槽位、插件级 CSP 与静态扫描告警、配置项敏感字段存储、DSH `ctx.inject` 依赖声明校验、插件声明 v1.1 ToolDescriptor 元数据（`sideEffect / timeout / cancellable / parallelSafe / renderer`）并在运行中心展示。欢迎通过 Issue / PR 讨论。

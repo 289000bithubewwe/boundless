@@ -22,6 +22,7 @@ import {
   isLocalFsTool,
 } from './permissions.js';
 import { localFsToolDefs, executeLocalFsTool } from './local-fs.js';
+import { runTrackedTool, trackAutoReviewBlocked } from './run-center.js';
 import {
   pluginToolDefs,
   pluginSystemSections,
@@ -43,6 +44,16 @@ import {
 function clip(text, n) {
   const s = String(text ?? '');
   return s.length > n ? `${s.slice(0, n)}…（已截断）` : s;
+}
+
+/** Tool source used by the ToolHost tracking channel. */
+function toolSourceFor(name) {
+  const n = String(name || '');
+  if (n.startsWith('github_')) return 'github';
+  if (n === 'spawn_subagent' || n === 'spawn_subagents') return 'subagent';
+  if (isPluginTool(n)) return 'plugin';
+  if (isLocalFsTool(n) || n === 'run_command') return 'native';
+  return 'builtin';
 }
 
 function dateLabel() {
@@ -648,6 +659,7 @@ export async function runMainTurn({ session, userText, signal, onUpdate, quote =
           assistant.toolEvents.push(ev);
           update();
           let out;
+          let reviewed = false;
           try {
             if (!isToolAllowedInChatMode(turnChatMode, call.name)) {
               out = permissionDeniedResult(call.name, `当前模式「${modeInfo(turnChatMode).label}」不允许调用该工具。`, 'TOOL_DISABLED');
@@ -657,7 +669,20 @@ export async function runMainTurn({ session, userText, signal, onUpdate, quote =
               if (review.usage) addReviewUsage(session, review.usage);
               ev.review = review.failed ? { failed: true, error: review.error } : { risk: review.risk, decision: review.decision, reason: review.reason, allow: review.allow };
               update();
-              if (!review.allow) out = autoReviewBlockedResult(call.name, review);
+              if (!review.allow) {
+                out = autoReviewBlockedResult(call.name, review);
+                // 联动运行中心 + 审计：自动审查拒绝/失败也留下可追踪的失败任务。
+                void trackAutoReviewBlocked({
+                  tool: call.name,
+                  source: toolSourceFor(call.name),
+                  mode: turnPermissionMode,
+                  sessionId: session.id,
+                  args,
+                  review,
+                });
+              } else {
+                reviewed = true;
+              }
             }
             if (!out) {
               const gate = checkToolPermission(turnPermissionMode, call.name, args, workspaceFolder);
@@ -667,30 +692,37 @@ export async function runMainTurn({ session, userText, signal, onUpdate, quote =
                 if (!githubAllowed(session)) {
                   out = permissionDeniedResult(call.name, 'GitHub 工具在当前会话未启用。', 'TOOL_DISABLED');
                 } else {
-                  out = await executeGithubTool(call.name, args, { signal });
+                  out = await runTrackedTool(
+                    { tool: call.name, source: 'github', mode: turnPermissionMode, sessionId: session.id, args, reviewed },
+                    (trackedSignal) => executeGithubTool(call.name, args, { signal: trackedSignal }),
+                  );
                 }
               } else if (isLocalFsTool(call.name) || call.name === 'run_command') {
-                out = await executeLocalFsTool(call.name, args, { mode: turnPermissionMode, workspaceFolder, signal });
+                out = await executeLocalFsTool(call.name, args, { mode: turnPermissionMode, workspaceFolder, signal, sessionId: session.id, reviewed });
               } else if (call.name === 'spawn_subagent' || call.name === 'spawn_subagents') {
                 if (!subagentsAllowed(session)) {
                   out = permissionDeniedResult(call.name, '子智能体功能在当前会话未启用。', 'TOOL_DISABLED');
                 } else {
-                  out = await executeSpawnTool(call.name, args, {
-                    depth: 0,
-                    parentSessionId: session.id,
-                    parentToolEventId: ev.id,
-                    parentSubagentId: null,
-                    permissionMode: turnPermissionMode,
-                    workspaceFolder,
-                    signal,
-                    onUpdate: update,
-                    workspaceContext: buildWorkspaceContext(workspace, session, { compact: true }),
-                    onRunsCreated: (created) => {
-                      ev.subagentId = created[0]?.id || null;
-                      ev.result = { kind: 'subagents', runs: created.map(snapshotSubagentRun) };
-                      update();
-                    },
-                  });
+                  out = await runTrackedTool(
+                    { tool: call.name, source: 'subagent', mode: turnPermissionMode, sessionId: session.id, args, reviewed },
+                    (trackedSignal) =>
+                      executeSpawnTool(call.name, args, {
+                        depth: 0,
+                        parentSessionId: session.id,
+                        parentToolEventId: ev.id,
+                        parentSubagentId: null,
+                        permissionMode: turnPermissionMode,
+                        workspaceFolder,
+                        signal: trackedSignal,
+                        onUpdate: update,
+                        workspaceContext: buildWorkspaceContext(workspace, session, { compact: true }),
+                        onRunsCreated: (created) => {
+                          ev.subagentId = created[0]?.id || null;
+                          ev.result = { kind: 'subagents', runs: created.map(snapshotSubagentRun) };
+                          update();
+                        },
+                      }),
+                  );
                   if (out.ui?.runs?.length) {
                     ev.subagentId = out.ui.runs[0].id;
                     for (const r of out.ui.runs) {
@@ -700,12 +732,16 @@ export async function runMainTurn({ session, userText, signal, onUpdate, quote =
                   }
                 }
               } else if (isPluginTool(call.name)) {
-                out = await executePluginTool(call.name, args, {
-                  sessionId: session.id,
-                  workspaceFolder,
-                  permissionMode: turnPermissionMode,
-                  signal,
-                });
+                out = await runTrackedTool(
+                  { tool: call.name, source: 'plugin', mode: turnPermissionMode, sessionId: session.id, args, reviewed },
+                  (trackedSignal) =>
+                    executePluginTool(call.name, args, {
+                      sessionId: session.id,
+                      workspaceFolder,
+                      permissionMode: turnPermissionMode,
+                      signal: trackedSignal,
+                    }),
+                );
               } else {
                 out = { ok: false, modelText: `未知工具：${call.name}`, ui: { kind: 'error', message: `未知工具：${call.name}` } };
               }

@@ -110,10 +110,10 @@ npm test
 `package.json` 的 `test` 脚本等价于：
 
 ```text
-node --test --test-concurrency=1 test/core.test.mjs test/ui-local.test.mjs test/ui-workbench.test.mjs test/desktop.test.mjs test/static.test.mjs test/plugins.test.mjs
+node --test --test-concurrency=1 test/core.test.mjs test/ui-local.test.mjs test/ui-workbench.test.mjs test/desktop.test.mjs test/static.test.mjs test/plugins.test.mjs test/kernel.test.mjs
 ```
 
-`--test-concurrency=1` 表示按文件串行；每个文件内部测试用例逐个执行。全套约 77 秒，当前基线 **46 项全部通过**。测试全程不驱动真实浏览器，不修改用户的真实桌面快捷方式（临时桌面目录通过环境变量隔离），但会真实启动 `boundlss.exe --server-only` / `--smoke-test` 与安装器窗口，因此请在无残留 `boundlss.exe` 进程时运行。
+`--test-concurrency=1` 表示按文件串行；每个文件内部测试用例逐个执行。全套约 55 秒，当前基线 **58 项全部通过**（49 个顶层测试 / 58 个测试点，其中 `kernel.test.mjs` 9 项 v1.1 内核验收、`ui-local.test.mjs` 2 项运行中心 UI 集成测试）。测试全程不驱动真实浏览器，不修改用户的真实桌面快捷方式（临时桌面目录通过环境变量隔离），但会真实启动 `boundlss.exe --server-only` / `--smoke-test` 与安装器窗口，因此请在无残留 `boundlss.exe` 进程时运行。v1.1 内核测试使用临时 `--server-only` 实例，数据目录自动隔离，不会污染 `%LOCALAPPDATA%\boundlss\audit`。
 
 > 建议在低 CPU 环境让测试以较低优先级运行，例如：
 
@@ -129,18 +129,21 @@ Get-Content test-out.log -Tail 30
 | 文件 | 类型 | 覆盖内容 |
 | --- | --- | --- |
 | `core.test.mjs` | Node 单元测试 | 状态清理与备份、Markdown 安全、SSE 流式解析、工具调用、GitHub、子智能体、上下文压缩、权限与工作区上下文等核心逻辑 |
-| `ui-local.test.mjs` | jsdom UI 测试 | 加载真实的 `build-src/desktop/web/index.html` 与 `app.js`，走通设置/模型连接/流式对话/技能/快捷任务/工作区/文件上传/GitHub 搜索与引用/手动压缩/子智能体/备份导出导入/停止与重新生成/持久化与重置，以及布局与插件页交互 |
+| `ui-local.test.mjs` | jsdom UI 测试 | 加载真实的 `build-src/desktop/web/index.html` 与 `app.js`，走通设置/模型连接/流式对话/技能/快捷任务/工作区/文件上传/GitHub 搜索与引用/手动压缩/子智能体/备份导出导入/停止与重新生成/持久化与重置，以及布局与插件页交互；运行中心测试校验副标题无版本号、任务审核标记（人工审批 / 无需审核 / 完全权限：无需审核）与审计「审核」列 |
 | `ui-workbench.test.mjs` | jsdom 冒烟 | 豆包工作台版宿主 `postMessage` 握手与 RPC，工作台清单/CSP 约束 |
 | `desktop.test.mjs` | 真实进程集成 | PE 头检查（x64、GUI 子系统、无控制台）、源码与体积约束、`--server-only` HTTP 契约（静态资源、404/405/413、HTTPS-only 代理、真实 GitHub API 代理）、`--smoke-test` 真实 WebView2 冒烟、最小化/还原/最大化、托盘后台运行（关闭窗口后进程存活、服务健康、二次启动唤醒、托盘退出）、SFX `--extract-only` 幂等/覆盖/越界拒绝与 GUI 安装器打开关闭、默认端口 `47913` |
 | `static.test.mjs` | 静态不变量 | 工作台清单/CSP/图标；桌面内嵌前端无外链/内联脚本，CSS 无 `url()`/`@import`；Rust 源码安全不变量（HTTPS-only、4 MB 上限、TLS 校验未关闭、右键过滤、文件夹选择、无 `cmd.exe`/外部浏览器）；旧 C# 源码与托管 DLL 已移除 |
 | `plugins.test.mjs` | 后端 + 运行时集成 | 临时 `--server-only` 实例的本地头/同源守卫、示例插件安装/冲突/覆盖/移除、DSH 扫描过滤与兼容预检、沙箱文件 API 与越界拒绝、插件静态资源与 8 个垫片；esbuild + Node 中加载 `plugins.js` 验证工具/提示词/钩子/热重载/清理/权限门控；jsdom 走通插件页卡片、配置、启停、植入、扫描与移除确认 |
+| `kernel.test.mjs` | v1.1 内核集成验收 | 真实 `--server-only` 实例：本地头/Origin 守卫；`/api/tools/catalog` 版本/六段流水线/7 个原生描述符/必填字段/5 档权限/5 种来源；五档权限 ×（7 原生 + 4 外部）= 55 格矩阵与磁盘未改动校验（`autoReview` 格携带 `reviewed:true`）；`autoReview` 联动验收：缺失 `reviewed` 返回 `AUTO_REVIEW_REQUIRED` 且不落盘、`reviewed:true` 记为 `reviewed`、`fullAccess` 记为 `auto`（无需审核）、`phase:"review"` 记录 `AUTO_REVIEW_DENIED / AUTO_REVIEW_FAILED` 失败任务与审计 `allowed:false`；`INVALID_ARGS / UNKNOWN_TOOL / UNKNOWN_MODE / WORKSPACE_SCOPE_DENIED`；审批 202 → 拒绝/批准 → 异步执行、封套、日志、产物；外部工具注册与 `track` 全生命周期（重复 finish 幂等、progress 100、摘要覆盖）；长命令刷新恢复、取消 API < 500 ms、执行器 1 秒内感知、Job Object 杀掉进程树、事件序列；SSE `text/event-stream` 与 `Last-Event-ID` 重连不重放旧事件；审计 tail/export（NDJSON 完整字段、各类结果均有记录、产物打开只接受任务产物）；旧 `/api/fs/*`、`/api/exec` 兼容并写入 `sessionId:"legacy"` 审计 |
 
 ### 4.2 常用定向运行
 
 ```powershell
 cd build-src
 node --test --test-concurrency=1 test/core.test.mjs
+node --test --test-concurrency=1 test/kernel.test.mjs
 node --test --test-concurrency=1 test/plugins.test.mjs
+node --test --test-name-pattern="run center" test/ui-local.test.mjs
 node --test --test-name-pattern="tray" test/desktop.test.mjs
 ```
 
@@ -157,6 +160,15 @@ Get-Content "$env:TEMP\boundlss-smoke.json"
 .\boundlss-desktop\boundlss.exe --server-only "$env:TEMP\boundlss-port.txt"
 $port = Get-Content "$env:TEMP\boundlss-port.txt"
 Invoke-RestMethod "http://127.0.0.1:$port/api/health"
+Invoke-RestMethod "http://127.0.0.1:$port/api/tools/catalog" -Headers @{ 'X-Boundlss-Local' = '1' }
+Invoke-RestMethod "http://127.0.0.1:$port/api/jobs/list" -Headers @{ 'X-Boundlss-Local' = '1' }
+
+# 经 ToolHost 执行一次原生工具（标准结果封套）
+$body = @{ tool='fs_read'; args=@{ path='README.md' }; mode='readOnly'; workspaceRoot=(Get-Location).Path } | ConvertTo-Json -Depth 5
+Invoke-RestMethod "http://127.0.0.1:$port/api/tools/execute" -Method Post -ContentType 'application/json' -Headers @{ 'X-Boundlss-Local' = '1' } -Body $body
+
+# 导出工具审计 JSONL（需本地头）
+Invoke-WebRequest "http://127.0.0.1:$port/api/audit/export" -Headers @{ 'X-Boundlss-Local' = '1' } -OutFile "$env:TEMP\boundlss-audit.jsonl"
 
 # 安装器只解压
 .\boundlss-self-extract.exe --extract-only "$env:TEMP\bls-extract-check"
@@ -170,18 +182,21 @@ Invoke-RestMethod "http://127.0.0.1:$port/api/health"
 2. `npm run build:sfx`（内部会先构建桌面版，把 README 与二进制同步到 `boundlss-desktop/`、仓库根与桌面）。
 3. 运行全套 `npm test` 并保留通过记录。
 4. 更新 `README.md` / `docs/` 中与版本相关的数字（不要写入二进制自身的 SHA256，因为重新打包会改变二进制）。
-5. 提交并打标签（如 `v1.0.0`），推送仓库；在 GitHub Releases 创建同名 Release，上传仓库根的 `boundlss-self-extract.exe` 作为资产，并把 SHA256 写入 Release 说明：
+5. 提交并打标签（如 `v1.1.0`），推送仓库；在 GitHub Releases 创建同名 Release，上传仓库根的 `boundlss-self-extract.exe` 作为资产，并把 `SHA256` 写入 Release 说明与仓库根 `SHA256SUMS.txt`：
 
 ```powershell
-Get-FileHash .\boundlss-self-extract.exe -Algorithm SHA256
+Get-FileHash .\boundlss-self-extract.exe, .\boundlss-desktop\boundlss.exe -Algorithm SHA256
 ```
+
+> v1.1.0 的本地发布流程与 GitHub 推送解耦：先在本地完成构建、测试与 `SHA256SUMS.txt`，确认后再手动推送/发布；若在本地重新构建了 `boundlss-desktop` 或 README，必须重新运行 `npm run build:sfx`，确保 SFX 内嵌载荷与 `boundlss-desktop/`、`SHA256SUMS.txt` 一致。
 
 6. 用另一台干净的 Windows x64 机器下载 Release 资产，双击安装并确认：
    - 原生安装器界面正常、可选择安装目录、可创建桌面快捷方式；
    - 首次启动显示白色 UI 与蜜桃默认外观；
    - 关闭窗口后托盘保留图标，再次启动可唤醒，托盘菜单可退出；
    - 设置中可填写 API Key 并连接模型；
-   - 插件页可安装示例插件并调用其工具。
+   - 插件页可安装示例插件并调用其工具；
+   - 运行中心可列出任务、审批/取消、打开产物并导出审计 JSONL；任务卡显示「人工审批 / 自动审查（已复核、已拒绝、审核失败、未复核）/ 完全权限：无需审核」；界面不显示版本号；托盘提示显示运行中任务数并在任务完成时弹出气泡。
 
 ## 6. 故障排查
 

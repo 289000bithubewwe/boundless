@@ -12,6 +12,7 @@ import {
 import { localFsToolDefs, executeLocalFsTool } from './local-fs.js';
 import { pluginToolDefs, pluginSystemSections, isPluginTool, executePluginTool, runPluginPostExecute } from './plugins.js';
 import { runAutoReview, addReviewUsage, permissionDeniedResult, autoReviewBlockedResult } from './auto-review.js';
+import { trackAutoReviewBlocked } from './run-center.js';
 
 const pool = { active: 0, queue: [] };
 const standaloneControllers = new Map();
@@ -29,6 +30,15 @@ function emitUpdate() {
       /* ignore render errors */
     }
   }
+}
+
+function subagentToolSource(name) {
+  const n = String(name || '');
+  if (n.startsWith('github_')) return 'github';
+  if (n === 'spawn_subagent' || n === 'spawn_subagents') return 'subagent';
+  if (isPluginTool(n)) return 'plugin';
+  if (isLocalFsTool(n) || n === 'run_command') return 'native';
+  return 'builtin';
 }
 
 export function snapshotSubagentRun(r) {
@@ -410,13 +420,26 @@ async function executeSubagentRun(run, { signal, onUpdate, workspaceContext = ''
           step.toolEvents.push(ev);
           pushUpdate();
           let out;
+          let reviewed = false;
           try {
             if (runCaps.autoReview) {
               const review = await runAutoReview({ settings: runSettings, toolName: call.name, args, workspaceFolder: rootFolder, userRequest: subagentUserReq, signal });
               if (review.usage) addReviewUsage(run, review.usage);
               ev.review = review.failed ? { failed: true, error: review.error } : { risk: review.risk, decision: review.decision, reason: review.reason, allow: review.allow };
               pushUpdate();
-              if (!review.allow) out = autoReviewBlockedResult(call.name, review);
+              if (!review.allow) {
+                out = autoReviewBlockedResult(call.name, review);
+                void trackAutoReviewBlocked({
+                  tool: call.name,
+                  source: subagentToolSource(call.name),
+                  mode: runMode,
+                  sessionId: run.parentSessionId || '',
+                  args,
+                  review,
+                });
+              } else {
+                reviewed = true;
+              }
             }
             if (!out) {
               const gate = checkToolPermission(runMode, call.name, args, rootFolder);
@@ -426,7 +449,7 @@ async function executeSubagentRun(run, { signal, onUpdate, workspaceContext = ''
                 if (!run.useGithub) out = permissionDeniedResult(call.name, 'GitHub 工具在当前子智能体未启用。', 'TOOL_DISABLED');
                 else out = await executeGithubTool(call.name, args, { signal });
               } else if (isLocalFsTool(call.name) || call.name === 'run_command') {
-                out = await executeLocalFsTool(call.name, args, { mode: runMode, workspaceFolder: rootFolder, signal });
+                out = await executeLocalFsTool(call.name, args, { mode: runMode, workspaceFolder: rootFolder, signal, sessionId: run.parentSessionId || '', reviewed });
               } else if (isPluginTool(call.name)) {
                 out = await executePluginTool(call.name, args, {
                   sessionId: run.parentSessionId || '',

@@ -2,13 +2,27 @@
 
 **boundlss** 是一个轻量、白色 UI、完全本地部署的个人 AI 工作台：不内置模型，填写自己的 API Key 接入任意 OpenAI 兼容模型；支持上下文自动压缩、GitHub 查询、子智能体、技能、快捷任务、工作区资料、五档本地文件/命令权限、蜜桃主题与色盘背景调色器、DSH 兼容插件子系统、系统托盘后台运行与 JSON 备份导入导出。
 
-桌面壳、本地 HTTP 服务、HTTPS 流式代理、WebView2 宿主与单文件自解压安装器全部使用 **Rust x64 原生程序**实现，不依赖 .NET / Electron / 运行时 Node.js。
+从 **v1.1.0** 起，boundlss 增加了 Rust 原生「平台工具内核」：所有工具（原生文件/命令工具与插件、GitHub、子智能体等外部工具）统一注册进 **ToolHost**，按固定链路执行并写入 JSONL 审计；**JobCenter** 管理任务全生命周期，**EventBus** 通过 `/api/events` SSE 推送进度；前端新增「运行中心」，支持查看任务、审批、取消、打开产物与导出审计日志。
+
+> ### ✨ v1.1.0 新功能亮点（当前最新版）
+>
+> - **ToolHost 统一工具内核**：7 个原生工具 + 插件 / GitHub / 子智能体 / 内置 4 类外部工具统一注册，固定链路「参数校验 → 权限判定 → 自动审查/审批 → 执行 → 标准结果封套 → 审计」。
+> - **五档权限 × 工具矩阵**：`chat / readOnly / workspaceWrite / fullAccess / autoReview` 五档权限由 Rust 侧 PermissionBroker 最终裁决，55 格权限矩阵全部验收。
+> - **JobCenter 任务中心**：`queued / running / waiting_approval / succeeded / failed / cancelled` 六态任务、进度、日志、产物、超时、人工审批与恢复；刷新页面自动接回未完成任务，取消请求 1 秒内终止执行器与进程树。
+> - **EventBus + SSE 实时同步**：`/api/events` 推送任务创建、进度、审批、结束与工具变更事件，断线按 `Last-Event-ID` 续传不重放。
+> - **运行中心**：侧栏新增任务面板，支持状态筛选、查看日志与标准结果封套、批准/拒绝、取消、打开产物、一键导出 JSONL 审计；托盘同步显示运行中任务数并在完成时弹出气泡。
+> - **自动审查真正联动**：`autoReview` 必须由自动审查器复核放行（未复核会被后端拒绝）；拒绝 / 失败 / 未复核都生成失败任务并写入审计；`fullAccess` 明确标注「完全权限：无需审核」。
+> - **审计日志**：每次工具调用追加写入本地 JSONL，运行中心可查看「审核」列与导出。
+>
+> 👉 [查看 v1.1.0 Release 更新说明](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.1.0) · 🎓 [v1.0.0 学习版 Release](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.0.0) · [learning-edition 分支](https://github.com/289000bithubewwe/boundlss/tree/learning-edition)
+
+桌面壳、本地 HTTP 服务、工具内核、HTTPS 流式代理、WebView2 宿主与单文件自解压安装器全部使用 **Rust x64 原生程序**实现，不依赖 .NET / Electron / 运行时 Node.js。
 
 [![Release](https://img.shields.io/github/v/release/289000bithubewwe/boundlss?color=FB923C&label=release)](https://github.com/289000bithubewwe/boundlss/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-FB923C.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2B2118.svg)](#下载与安装)
 [![Rust](https://img.shields.io/badge/Rust-x64%20native-FB923C.svg)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/tests-46%20passing-2F855A.svg)](docs/BUILD_AND_TEST.md)
+[![Tests](https://img.shields.io/badge/tests-58%20passing-2F855A.svg)](docs/BUILD_AND_TEST.md)
 
 <p align="center">
   <img src="docs/assets/logo.png" width="120" alt="boundlss 图标">
@@ -20,6 +34,12 @@
 
 <p align="center"><sub>主界面：白色 UI、蜜桃基础默认主题（#FB923C · 氛围 50% · 对话框底色 100% · 用户气泡 100%）、侧栏停靠条与两行紧凑输入区。</sub></p>
 
+<p align="center">
+  <img src="docs/assets/screenshot-run-center.png" alt="boundlss 运行中心截图" width="1020">
+</p>
+
+<p align="center"><sub>运行中心：任务统计、状态筛选、审核/审批标记、标准结果封套、执行日志与产物按钮；支持审批、取消与审计导出。</sub></p>
+
 ---
 
 ## 目录
@@ -27,6 +47,7 @@
 - [下载与安装](#下载与安装)
 - [界面预览](#界面预览)
 - [核心功能](#核心功能)
+- [v1.1 平台工具内核与运行中心](#v11-平台工具内核与运行中心)
 - [系统托盘与后台运行](#系统托盘与后台运行)
 - [插件子系统（插件插槽）](#插件子系统插件插槽)
 - [架构总览](#架构总览)
@@ -39,6 +60,8 @@
 - [参与贡献与开源许可](#参与贡献与开源许可)
 
 ## 下载与安装
+
+> **版本选择**：当前最新版为 **v1.1.0**（平台工具内核 + 运行中心）；**v1.0.0 保留为学习版**，适合对照学习基础桌面壳、五档权限与插件插槽：[Release v1.0.0（学习版）](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.0.0) · [learning-edition 源码分支](https://github.com/289000bithubewwe/boundlss/tree/learning-edition)。
 
 ### 方式一：单文件自解压安装包（推荐）
 
@@ -89,7 +112,7 @@ cd build-src
 npm ci
 npm run build:desktop    # 前端构建 → rc 资源 → cargo release → 组装 boundlss-desktop
 npm run build:sfx        # 先构建桌面版 → 打包 BLSF → 编译单文件安装器
-npm test                 # 46 项自动化测试
+npm test                 # 58 项自动化测试
 ```
 
 构建脚本会自动查找 `BOUNDLSS_RUST_TC`、PATH 中的 `cargo.exe` 或默认 rustup 目录，以及 MSVC / Windows SDK，不依赖特定电脑的用户名路径；`npm run` 通过 `build-src/run-ps.mjs` 自动选择 `pwsh` 或 `powershell`（也可用 `BOUNDLSS_PWSH` 指定）。
@@ -113,12 +136,18 @@ npm test                 # 46 项自动化测试
 | --- | --- |
 | ![插件插槽](docs/assets/screenshot-plugins.png) | ![插件配置](docs/assets/screenshot-plugin-config.png) |
 
+| 运行中心（v1.1） | 工具调用审计（v1.1） |
+| --- | --- |
+| ![运行中心](docs/assets/screenshot-run-center.png) | ![审计面板](docs/assets/screenshot-run-center-audit.png) |
+
 图示说明：
 
 - **主页**：左侧工作区/会话侧栏，底部为合并后的连接状态与色盘入口停靠条；主区居中光学校准，两行输入区包含工作区、模式、权限、GitHub、子智能体快捷入口。
 - **安装器**：暖白 Canvas、墨色标题、红色主按钮、148×44 胶囊主按钮；品牌副标题“本地智能工作台 · 安装程序”。
 - **插件插槽**：暖桃色总览横幅 + 插件卡独立状态灯、兼容徽章与能力芯片；示例插件“文本工具箱”显示 2 个工具、1 段提示词、2 个兼容垫片。
 - **插件配置**：表单由插件导出的 `Config.toUI()` 自动生成，保存后立即热重载并持久化。
+- **运行中心**：统计卡、状态筛选、任务卡、运行中任务的取消按钮、等待审批任务的批准/拒绝、右侧标准结果封套、执行日志与产物按钮。
+- **审计面板**：每次工具调用的时间、工具名与来源、权限模式、判定结果、状态、参数摘要、错误码与耗时；右上角可导出标准 JSONL。
 
 更多架构与流程图：[`docs/assets/architecture.svg`](docs/assets/architecture.svg)、[`docs/assets/plugin-flow.svg`](docs/assets/plugin-flow.svg)。
 
@@ -139,11 +168,82 @@ npm test                 # 46 项自动化测试
 - **备份与迁移**：导出 JSON 备份（不含 API Key / GitHub Token）、粘贴 JSON 导入、清空全部数据；插件开关、配置与表单结构随备份一起保存。
 - **默认密钥保护**：可选择“在本机记住 API Key / GitHub Token”；关闭后立即从快照移除，导出备份永远不含 Key/Token。
 - **插件插槽（DSH / Cordis 兼容）**：侧栏“插件”页把外部能力像插槽一样插进工作台——可自由植入本地插件文件夹、扫描并一键植入本机 DeepSeek Harness 插件、启用/停用、配置热更新、热重载、覆盖与移除；插件工具、系统提示词扩展与事件钩子真实接入主智能体、子智能体与五档权限。
+- **平台工具内核（v1.1）**：原生工具与插件 / GitHub / 子智能体 / 内置外部工具统一走 ToolHost 六段流水线，JobCenter 记录任务状态、日志、进度、产物与失败原因，SSE 实时推送，审计日志按 JSONL 保存并可一键导出；前端“运行中心”集中查看、审批、取消任务与打开产物。
+
+## v1.1 平台工具内核与运行中心
+
+v1.1 的重点是把“工具如何在平台里安全运行”做扎实，界面保持白色 UI 与原有布局，只新增一个侧栏「运行中心」入口。
+
+### Rust 内核模块
+
+| 模块 | 职责 |
+| --- | --- |
+| `rust/src/tools.rs`（ToolHost） | 统一工具注册表 `catalog()`；7 个原生工具描述符；外部工具注册与 `track` 生命周期（`begin / log / progress / artifact / finish / cancel / review`）；固定执行流水线 `validate → policy → autoReview 复核/approval → execute → envelope → audit`；`autoReview` 权限强制要求 `reviewed:true`，否则以 `AUTO_REVIEW_REQUIRED` 拒绝；`phase:"review"` 记录自动审查拒绝/失败；旧 `/api/fs/*`、`/api/exec` 通过 `legacy_execute` 继续走 ToolHost |
+| `rust/src/policy.rs`（PermissionBroker） | 五档权限 × 工具来源/类别判定：`chat` 全部拒绝；`readOnly` 仅 read 与外部工具；`workspaceWrite` 追加工作区内 write；`fullAccess`（无需审核）/ `autoReview`（自动审查器复核）允许命令与全部工具；返回稳定错误码（`PERMISSION_DENIED`、`WORKSPACE_SCOPE_DENIED`、`UNKNOWN_MODE` 等） |
+| `rust/src/jobs.rs`（JobCenter） | 任务状态 `queued / running / waiting_approval / succeeded / failed / cancelled`；进度（0–100）、日志、产物、失败原因、取消标记、超时、审批挂起与恢复、已结束任务清理、`metrics`（运行中数量与最近完成任务）；审批/审核字段支持 `pending / approved / denied / auto（无需审核） / reviewed（已复核） / review_failed（审核失败） / review_required（未复核）` |
+| `rust/src/events.rs`（EventBus） | 内存环形事件队列（保留最近 600 条，单调递增 `seq`）；事件类型 `job.created / job.updated / job.progress / job.cancel_requested / job.finished / tools.updated`；`/api/events` 为 SSE 实时流（20 秒轮换连接，5 秒心跳） |
+| `rust/src/audit.rs`（Audit） | 追加写入 `%LOCALAPPDATA%\boundlss\audit\tool-audit.jsonl`（`BOUNDLSS_DATA_DIR` 可覆盖数据根）；每条记录含 `at / jobId / tool / source / title / mode / sessionId / argsSummary / summary / approval / allowed / ok / state / code / error / resultSummary / durationMs / startedAt / endedAt / reviewed`；支持 `tail` 与 JSONL 导出 |
+
+### 统一 ToolDescriptor
+
+每个工具（原生与外部）都有统一描述符：
+
+`id`、`source`（`native / github / plugin / subagent / builtin`）、`inputSchema`、`outputSchema`、`sideEffect`（`read / write / delete / execute / network` 等）、`timeout`（毫秒）、`cancellable`、`parallelSafe`、`requiredPermission`（`read / write / command`）、`renderer`；另附 `title`、`description`、`class` 用于运行中心展示。
+
+7 个原生工具：
+
+| 工具 | 标题 | 类别 / 所需权限 | 副作用 | 超时 | 可取消 | 并行安全 | 渲染器 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `fs_list` | 列出目录 | read / read | read | 15 s | 否 | 是 | `file-list` |
+| `fs_read` | 读取文件 | read / read | read | 15 s | 否 | 是 | `file-read` |
+| `fs_search` | 搜索目录 | read / read | read | 10 s | 是 | 是 | `search-results` |
+| `fs_write` | 写入文件 | write / write | write | 15 s | 否 | 否 | `file-write` |
+| `fs_edit` | 编辑文件 | write / write | write | 15 s | 否 | 否 | `file-edit` |
+| `fs_delete` | 删除文件 | write / write | delete | 15 s | 否 | 否 | `file-delete` |
+| `run_command` | 运行 PowerShell | command / command | execute | 60 s | 是 | 否 | `terminal` |
+
+外部工具来源：`github`、`plugin`、`subagent`、`builtin`。前端调用 `POST /api/tools/track` 以 `phase:"begin"` 注册并创建任务（拒绝 `native` 重名与非法工具名），执行期间可追加 `log / progress / artifact`，结束时 `finish` 写入标准结果；插件工具、GitHub 查询、子智能体调用全部进入 JobCenter 与审计。
+
+### 固定执行链路与标准结果封套
+
+所有工具调用由平台按固定链路处理：
+
+**参数校验 → 权限判定 → 自动审查/审批 → 执行 → 标准结果封套 → 写入审计日志**
+
+- 参数校验失败返回 `INVALID_ARGS`；未知工具 `UNKNOWN_TOOL`；未知权限 `UNKNOWN_MODE`；越界写入 `WORKSPACE_SCOPE_DENIED`。
+- **自动审查联动**：`autoReview` 权限下，前端先调用当前模型审查工具调用；放行时向 `/api/tools/execute` 或 `/api/tools/track (phase:"begin")` 传 `reviewed:true`，任务审批状态记为 `reviewed`（运行中心显示「自动审查：已复核」）；拒绝/失败时以 `phase:"review"` 写入失败任务（`AUTO_REVIEW_DENIED` / `AUTO_REVIEW_FAILED`，审批状态 `denied` / `review_failed`），工具不执行且审计 `allowed:false`。若绕过前端直接以 `autoReview` 调用但未带 `reviewed:true`，ToolHost 返回 `AUTO_REVIEW_REQUIRED` 并拒绝执行。
+- **完全权限无需审核**：`fullAccess` 任务审批状态为 `auto`，运行中心显示「完全权限：无需审核」；其他非审查权限显示「无需审核」，不弹审批步骤。
+- `POST /api/tools/execute` 传入 `approvalMode:"required"`（或 `requireApproval:true`）时，任务进入 `waiting_approval` 并返回 HTTP 202 与 `pending` 封套；`POST /api/jobs/approve` 批准后在后台线程执行，拒绝后以 `APPROVAL_DENIED` 取消并写入审计；运行中心显示「人工审批：待审批 / 已批准 / 已拒绝」。
+- 标准结果封套字段：`ok / jobId / tool / source / state / code / error / durationMs / startedAt / endedAt / approval / artifacts / logs / result`。
+- 审计记录覆盖成功、失败、参数错误、权限拒绝、自动审查通过/拒绝/失败/未复核、审批通过/拒绝、外部工具、取消与旧 API 兼容调用（`sessionId:"legacy"`）。
+
+### JobCenter、SSE 与崩溃恢复
+
+- 任务状态：`queued`、`running`、`waiting_approval`、`succeeded`、`failed`、`cancelled`；终态清理只移除已结束任务。
+- 取消：`POST /api/jobs/cancel` 立即设置取消标记并返回（实测约 16 ms）；`run_command` 使用 Win32 **Job Object**（`KILL_ON_JOB_CLOSE`）托管 PowerShell 进程树，执行器 10 ms 轮询检测取消，取消或超时直接 `TerminateJobObject` 终止整棵进程树，端到端远低于 1 秒。
+- 刷新恢复：前端刷新页面后通过 `/api/jobs/list` 与 `/api/events` 重新接回未完成任务、日志、进度与产物；SSE 重连优先使用浏览器 `Last-Event-ID`（而不是 URL 中的 `since=0`），不会每 20 秒重放整段事件；同时提供 `/api/events/poll?since=` 兜底。
+- 运行中心：侧栏「运行中心」列出任务与统计卡（运行中、等待审批、成功、失败、已取消、总数），可按状态筛选、搜索；任务卡展示权限档位、参数摘要、进度条、耗时、日志数、产物与审核/审批 chip（人工审批 / 自动审查 / 完全权限无需审核）；详情面板展示标准封套、执行日志、产物按钮与审批备注；等待审批任务可批准/拒绝，运行中任务可取消；底部「工具调用审计」表格含「审核」列，可刷新并「导出 JSONL」。界面（运行中心副标题、首页底部、关于面板）不显示版本号。
+- 托盘联动：托盘提示同步显示运行中任务数（如 `boundlss · 后台运行中 · 2 个任务运行中`）；任务结束时弹出气泡通知（成功/失败/取消与工具名）。
+
+### v1.1 实机截图
+
+| 运行中心：任务列表、日志、封套与产物 | 运行中心：工具调用审计与 JSONL 导出 |
+| --- | --- |
+| ![运行中心](docs/assets/screenshot-run-center.png) | ![审计面板](docs/assets/screenshot-run-center-audit.png) |
+
+### v1.1 验收结果（2026-12-26）
+
+- **五档权限 × 工具矩阵**：5 档权限 ×（7 个原生工具 + 4 类外部工具）= **55 格全部通过**；`chat` 全部拒绝；`readOnly` 允许读取与外部工具、拒绝工作区写入与命令；`workspaceWrite` 允许工作区内写入、拒绝命令；`fullAccess` / `autoReview` 全部允许；拒绝场景校验错误码且磁盘未被修改。
+- **刷新恢复**：真实启动 `--server-only` 实例，创建长命令任务后重新查询列表与详情可接回运行中任务、日志与产物。
+- **取消时效**：`/api/jobs/cancel` 响应快于 500 ms，执行器 1 秒内感知并终止进程树（实测 API 约 16 ms、执行器约 10 ms 轮询）。
+- **审计导出**：`/api/audit/export` 返回 `application/x-ndjson` 与 `Content-Disposition: attachment; filename="boundlss-tool-audit.jsonl"`，每条记录字段完整。
+- 自动化测试：`npm test` 全套 **58 / 58 通过**（含 `kernel.test.mjs` 9 项内核子验收、autoReview 联动验收与 2 项运行中心 UI 集成测试）。
 
 ## 系统托盘与后台运行
 
 - **关闭即隐藏到托盘**：点标题栏关闭按钮、按 `Alt+F4` 或关闭任务栏预览窗格时，主窗口隐藏到系统托盘而不是退出。隐藏期间不销毁 WebView、不挂起内核，正在进行的对话、子智能体、插件任务与本地服务继续运行（`/api/health` 可访问）。
 - **托盘菜单**：在任务栏通知区域右键 boundlss 图标，菜单为“打开 boundlss”与“退出 boundlss”；左键单击或双击托盘图标直接显示窗口。
+- **任务联动（v1.1）**：托盘提示实时显示运行中任务数量（如 `boundlss · 后台运行中 · 2 个任务运行中`）；任务完成、失败或取消时弹出系统托盘气泡通知（带状态与工具名）；后台任务结束后计数自动回落。
 - **再次启动唤醒**：窗口隐藏在托盘时，再次双击桌面快捷方式不会启动第二份程序，而是通知已有实例把窗口显示并置前。
 - **资源管理器重启自愈**：监听 `TaskbarCreated` 消息，Explorer 重启后自动重新挂载托盘图标。
 - **退出路径**：仅托盘菜单“退出 boundlss”、安装/自检 `--smoke-test` 等显式退出路径会真正结束进程；启动失败时也会强制退出，避免程序躲在托盘里无法操作。
@@ -191,9 +291,10 @@ boundlss 的插件模块参考 DeepSeek Harness / Cordis 的插件形态，但�
 
 **一套界面，两种封装**：`build-src/src/` 下的前端源码同时构建为桌面版（`build-src/desktop/web/app.js`，内嵌进 `boundlss.exe`）与豆包工作台版（`harness-lite-workbench/`，运行在宿主沙箱中）。桌面版是核心交付形态：
 
-- **Win32 桌面壳 `desktop.rs`**：无边框主窗口、`WM_NCCALCSIZE` / `WM_NCHITTEST`、DWM 白色标题栏与无边框客户区、窗口状态消息桥、系统托盘与后台运行、单实例互斥量、WebView2 初始化调度、`--smoke-test` / `--server-only` / `--port` 自检参数。
+- **Win32 桌面壳 `desktop.rs`**：无边框主窗口、`WM_NCCALCSIZE` / `WM_NCHITTEST`、DWM 白色标题栏与无边框客户区、窗口状态消息桥、系统托盘与后台运行（任务数提示 + 完成气泡）、单实例互斥量、WebView2 初始化调度、`--smoke-test` / `--server-only` / `--port` 自检参数。
+- **工具内核（v1.1）**：`tools.rs`（ToolHost 注册表、7 个原生描述符、外部工具 `track` 生命周期、固定执行流水线与结果封套）、`policy.rs`（PermissionBroker 五档权限判定）、`jobs.rs`（JobCenter 任务状态/日志/进度/产物/取消/审批/指标）、`events.rs`（EventBus 环形队列与 SSE）、`audit.rs`（JSONL 审计写入/读取/导出）。
 - **WebView2 宿主 `webview.rs`**：手写最小 COM FFI 加载系统 WebView2 Runtime，创建环境与控制器，设置 1:1 选项（状态栏关、DevTools 关、默认右键菜单开、缩放控件关、内置错误页关、浏览器快捷键关），支持 `ContextMenuRequested` 菜单裁剪、WebMessage 通信、`TrySuspend` 与内存档位。
-- **本地 HTTP 服务 `server.rs`**：仅绑定 `127.0.0.1:47913`（占用时尝试 `47914–47920`），通过 `include_bytes!` 提供内嵌前端资源、`/api/health`、`/api/proxy`、五档权限文件接口 `/api/fs/*`、PowerShell 执行 `/api/exec`、插件接口 `/api/plugins/*` 与 `/plugin-runtime/<shim>.js` 垫片。
+- **本地 HTTP 服务 `server.rs`**：仅绑定 `127.0.0.1:47913`（占用时尝试 `47914–47920`），通过 `include_bytes!` 提供内嵌前端资源、`/api/health`、`/api/proxy`、五档权限文件接口 `/api/fs/*`、PowerShell 执行 `/api/exec`（均经 `legacy_execute` 进入 ToolHost）、插件接口 `/api/plugins/*`、`/plugin-runtime/<shim>.js` 垫片，以及 v1.1 工具内核接口 `/api/tools/*`、`/api/jobs/*`、`/api/events` SSE、`/api/events/poll`、`/api/audit/*`。
 - **HTTPS 代理 `proxy.rs`**：WinHTTP 仅允许 `https://`，读取系统 WinINET/WinHTTP 代理（含 VPN），白名单转发请求头、4 MB 请求体上限、30 秒超时、流式写回（SSE 不聚合），不关闭 TLS 证书校验。
 - **插件宿主 `plugins.rs`**：插件列表/植入/示例/移除/DSH 扫描/沙箱文件 API，兼容预检与 8 个兼容垫片静态资源。
 - **自解压安装器 `sfx.rs`**：独立二进制 `boundlss-self-extract.exe`，原生 GDI 绘制安装界面，读取内嵌 BLSF 归档并解压到目标目录，创建快捷方式并可选启动。
@@ -247,6 +348,16 @@ boundlss 的插件模块参考 DeepSeek Harness / Cordis 的插件形态，但�
 7. **安装器根目录校验遗漏 UNC 根**：补充 `Path::parent().is_none()` 判断，防止直接安装到 `\\server\share` 根。
 8. **托盘退出路径**：托盘菜单改用 `WM_COMMAND` 统一分发“打开/退出”，`quitting` 标记保证关闭 WebView 与移除托盘图标顺序正确，避免后台残留进程。
 
+### v1.1 工具内核发现并修复的 Bug
+
+1. **权限错误码误判**：`policy::error_code` 原本把所有含“工作区”的错误都映射为 `WORKSPACE_SCOPE_DENIED`，导致“工作区内修改/完全权限”的层级拒绝返回码错误；改为只匹配真正的范围错误短语，层级拒绝回退为 `PERMISSION_DENIED`。
+2. **任务进度语义不一致**：前端与 `track` API 使用 0–100 百分比，Rust `set_progress` 却夹在 0.0–1.0 且成功时写成 `1.0`；统一为 `0.0..=100.0`，成功设为 `100.0`，前端同时兼容数字与 `{percent}`。
+3. **任务卡摘要不更新**：`jobs::finish` 只写 `resultSummary`，运行中心优先显示初始参数摘要“（无参数）”；现在 `finish` 用最终摘要覆盖 `summary` 与 `result_summary`，卡片直接显示“回显完成 / 退出码 0”等结果。
+4. **命令取消过慢（约 1 秒）**：原来依赖 `taskkill.exe` 终止进程树约需 800 ms；改为 Win32 **Job Object**（`KILL_ON_JOB_CLOSE`）托管 PowerShell 进程树，取消或超时直接 `TerminateJobObject`，API 约 16 ms 返回、执行器 10 ms 轮询感知，失败时回退 `child.kill()` + `taskkill`。
+5. **SSE 重连重复回放**：浏览器 EventSource 重连沿用原 URL 中的 `since=0`，导致每 20 秒重连重放整段 600 条事件；现在优先使用 `Last-Event-ID` 请求头，并补充重连回归测试。
+6. **审批状态英文显示与语义**：运行中心审批状态原本直接显示 `pending/approved/denied`；现统一中文映射“待审批 / 已批准 / 已拒绝 / 无需审核 / 已复核 / 审核失败 / 未复核”，并区分「人工审批」「自动审查」「完全权限：无需审核」。
+7. **编译告警清理**：清理 `request_cancel` 未读取变量、`JobCenter::center` 可见性与未使用的 `job_error`，最终 release 构建无警告。
+
 ## 目录结构
 
 ```text
@@ -254,8 +365,8 @@ boundlss/
 ├─ boundlss-self-extract.exe           预编译单文件自解压安装包（与 Release 资产同步）
 ├─ boundlss-desktop/                   免安装绿色目录（boundlss.exe + WebView2Loader.dll + README.md）
 ├─ build-src/                          全部源码与构建脚本
-│  ├─ src/                             双端共享前端源码（状态、API、GitHub、子智能体、UI、事件、插件运行时）
-│  ├─ styles.css                       白色 UI 样式（含色盘背景、五档权限、黑色图标）
+│  ├─ src/                             双端共享前端源码（状态、API、GitHub、子智能体、UI、事件、插件运行时、运行中心 run-center.js）
+│  ├─ styles.css                       白色 UI 样式（含色盘背景、五档权限、黑色图标、运行中心 .rc-* 样式）
 │  ├─ build.mjs                        esbuild 构建（桌面版 + 豆包工作台版）
 │  ├─ build-env.ps1                    自动查找 Rust / MSVC / Windows SDK 的共享构建环境脚本
 │  ├─ run-ps.mjs                       npm 脚本的跨环境 PowerShell 启动器（自动选择 pwsh / powershell）
@@ -264,18 +375,23 @@ boundlss/
 │  ├─ pack-sfx.mjs                     打包 boundlss-desktop → sfx_payload.bin（BLSF）
 │  ├─ make-icon.ps1                    从原始图裁切并生成 1536 母版 / icon.png / app.ico
 │  ├─ rust/                            Rust 工程（无第三方 crate）
-│  │  ├─ Cargo.toml                    release: opt-level=2 + LTO + codegen-units=1 + panic=abort + strip
+│  │  ├─ Cargo.toml                    version 1.1.0；release: opt-level=2 + LTO + codegen-units=1 + panic=abort + strip
 │  │  ├─ build.rs                      链接 app.res（图标 + manifest）
 │  │  ├─ app.rc                        原生资源定义（使用相对路径）
 │  │  └─ src/
-│  │     ├─ lib.rs                     模块导出与版本号
-│  │     ├─ win.rs                     Win32 / GDI / COM / ShellLink / WinHTTP 手写 FFI
+│  │     ├─ lib.rs                     模块导出与版本号（1.1.0）
+│  │     ├─ win.rs                     Win32 / GDI / COM / ShellLink / WinHTTP / Job Object 手写 FFI
 │  │     ├─ json.rs                    手写 JSON 解析/序列化
+│  │     ├─ tools.rs                   v1.1 ToolHost：工具描述符、注册表、外部工具跟踪、执行链路与结果封套
+│  │     ├─ policy.rs                  v1.1 PermissionBroker：五档权限 × 工具来源/类别判定
+│  │     ├─ jobs.rs                    v1.1 JobCenter：任务状态、日志、进度、产物、审批、取消、指标
+│  │     ├─ events.rs                  v1.1 EventBus：环形事件队列、序号与 SSE 数据源
+│  │     ├─ audit.rs                   v1.1 JSONL 审计：追加、计数、tail、导出
 │  │     ├─ plugins.rs                 插件子系统后端（宿主/扫描/兼容预检/插件沙箱/示例插件）
-│  │     ├─ server.rs                  本地 HTTP 服务、静态资源、插件接口、文件沙箱、PowerShell 执行
+│  │     ├─ server.rs                  本地 HTTP 服务、静态资源、插件接口、工具内核 API、SSE、文件沙箱、PowerShell 执行
 │  │     ├─ proxy.rs                   WinHTTP HTTPS-only 流式代理
 │  │     ├─ webview.rs                 手写 WebView2 COM 宿主、事件、右键菜单过滤、内存/挂起
-│  │     ├─ desktop.rs                 Win32 主窗口、消息循环、WebMessage 桥、托盘、单实例、smoke
+│  │     ├─ desktop.rs                 Win32 主窗口、消息循环、WebMessage 桥、托盘任务数/气泡、单实例、smoke
 │  │     ├─ sfx.rs                     原生 GDI 安装器 + BLSF 解压 + 快捷方式 + 启动
 │  │     └─ bin/                       桌面主程序与自解压安装器入口
 │  ├─ plugin-runtime/                  8 个 Node / DSH 兼容垫片（dsh-tools、schemastery、node:fs/path/os/crypto/url/perf_hooks）
@@ -285,13 +401,13 @@ boundlss/
 │  │  ├─ icon-source.png               无水印原始图标素材（供 make-icon.ps1 重裁）
 │  │  ├─ web/                          构建后的内嵌前端产物（index.html / app.js / app.css）
 │  │  └─ vendor/webview2/              仅保留运行所需的 x64 WebView2Loader.dll、许可证与 nuspec 元数据
-│  └─ test/                            core / ui-local / ui-workbench / desktop / static / plugins 自动化测试
+│  └─ test/                            core / ui-local / ui-workbench / desktop / static / plugins / kernel 自动化测试
 ├─ harness-lite-workbench/             同源构建的豆包工作台工程源码
 ├─ docs/
-│  ├─ ARCHITECTURE.md                  架构、线程、启动优化、BLSF 打包格式
+│  ├─ ARCHITECTURE.md                  架构、线程、启动优化、工具内核、BLSF 打包格式
 │  ├─ PLUGIN_GUIDE.md                  插件开发指南与示例
 │  ├─ BUILD_AND_TEST.md                构建环境、脚本、测试矩阵与发布流程
-│  └─ assets/                          README 截图、SVG 架构图、插件流程图、Logo
+│  └─ assets/                          README 截图（含运行中心与审计）、SVG 架构图、插件流程图、Logo
 ├─ README.md
 ├─ LICENSE                             MIT
 ├─ THIRD_PARTY_NOTICES.md              第三方组件与许可说明
@@ -302,9 +418,11 @@ boundlss/
 
 ## 数据、隐私与安全边界
 
-- **完全本地**：无 CDN、无远程字体、无遥测、无云端账号。前端静态资源直接编译进 `boundlss.exe`，不依赖磁盘网页文件，进程内无 Node/cmd/PowerShell 常驻子进程（仅 `/api/exec` 在允许权限下按请求启动 PowerShell）。
+- **完全本地**：无 CDN、无远程字体、无遥测、无云端账号。前端静态资源直接编译进 `boundlss.exe`，不依赖磁盘网页文件，进程内无 Node/cmd 常驻子进程（仅 `/api/exec` 或 ToolHost `run_command` 在 `fullAccess` / `autoReview` 下按请求启动 PowerShell，并由 Job Object 托管进程树）。
 - **本地服务只监听 `127.0.0.1`**：静态资源白名单（`/`、`/index.html`、`/app.js`、`/app.css`、`/favicon.ico`），其他路径 404；不提供目录浏览。
-- **本地操作守卫**：`/api/fs/*`、`/api/exec` 与 `/api/plugins/*` 必须 `POST` + `X-Boundlss-Local: 1`，带 `Origin` 时仅允许 `http://127.0.0.1:<port>` / `http://localhost:<port>`；非本机页面无法调用本地文件、插件或命令接口。
+- **本地操作守卫**：`/api/fs/*`、`/api/exec`、`/api/plugins/*` 与 v1.1 的 `/api/tools/*`、`/api/jobs/*`、`/api/events/poll`、`/api/audit/*` 必须携带 `X-Boundlss-Local: 1`，带 `Origin` 时仅允许 `http://127.0.0.1:<port>` / `http://localhost:<port>`；`/api/events` SSE 为只读事件流（EventSource 无法附加自定义头），仅允许本地同源或无 Origin 请求；非本机页面无法调用本地文件、插件或命令接口。
+- **工具核安全边界（v1.1）**：所有原生/外部工具先经过参数校验与 PermissionBroker 权限判定；`autoReview` 权限必须由自动审查器复核并携带 `reviewed:true` 才能执行（后端强制，缺失返回 `AUTO_REVIEW_REQUIRED`）；自动审查拒绝/失败同样生成失败任务并写审计；`fullAccess` 属于用户显式授权，任务标记「完全权限：无需审核」；人工审批任务在批准前不执行；`open_artifact` 只接受该任务记录中的产物路径，拒绝任意路径打开；`run_command` 通过 Job Object 托管并在取消/超时后终止整棵进程树。
+- **审计日志（v1.1）**：每次工具执行结束都会追加写入 `%LOCALAPPDATA%\boundlss\audit\tool-audit.jsonl`（含拒绝、失败、取消与旧接口调用），只记录参数摘要与结果摘要，不保存 API Key 或完整文件内容；可在运行中心查看并导出 JSONL。
 - **内置 HTTPS 代理**：`GET/POST/OPTIONS /api/proxy?target=<url>` 仅接受 `https://`；只转发白名单请求头；请求体上限 4 MB；连接/首包超时 30 秒；流式写回（SSE 不聚合）；不记录请求体与 Key；使用系统 WinHTTP/WinINET 代理设置（开启 VPN 可用），不跳过证书校验。
 - **文件沙箱**：工作区模式做词法路径归并 + 大小写无关前缀校验 + 逐级 reparse point 检查；拒绝 `..`、绝对路径越界、工作区根目录删除、Windows/Program Files 等系统受保护路径删除。
 - **默认密钥保护**：API Key / GitHub Token 默认不写入导出备份；“在本机记住”关闭后立即从保存快照移除。
@@ -319,10 +437,24 @@ boundlss/
 | `GET /`、`GET /index.html` | 返回内嵌工作台页面 |
 | `GET /app.js`、`GET /app.css` | 返回内嵌脚本与样式 |
 | `GET /favicon.ico` | 204 空响应 |
-| `GET /api/health` | `{ ok: true, app: "boundlss", version: "1.0.0", proxy: "https-only", time }` |
+| `GET /api/health` | `{ ok: true, app: "boundlss", version: "1.1.0", toolHost: "v1", proxy: "https-only", time }` |
+| `GET /api/tools/catalog` | 工具目录：版本、`pipeline` 六段链路、7 个原生工具描述符、外部工具、五档权限能力与工具来源（需本地头） |
+| `POST /api/tools/execute` | 通过 ToolHost 固定链路执行原生工具；`mode`、`workspaceRoot`、`args`、`approvalMode`、`requireApproval`、`sessionId`、`reviewed`（`autoReview` 权限必须为 `true`，否则 `AUTO_REVIEW_REQUIRED`）；返回标准结果封套（审批挂起为 HTTP 202） |
+| `POST /api/tools/register` | 注册外部工具描述符（`github/plugin/subagent/builtin`，拒绝 `native` 与非法名） |
+| `POST /api/tools/track` | 外部工具任务生命周期：`phase: begin / log / progress / artifact / finish / cancel / review`；`begin` 在 `autoReview` 下需 `reviewed:true`；`review` 记录自动审查拒绝/失败（`AUTO_REVIEW_DENIED` / `AUTO_REVIEW_FAILED`） |
+| `POST /api/tools/artifact/open` | 在资源管理器中定位任务产物（只接受该任务 `artifacts` 中记录的路径） |
+| `GET /api/jobs/list`、`GET /api/jobs/get?id=` | 任务列表（含指标与最新事件序号）、单任务详情/日志/产物/封套 |
+| `GET /api/jobs/metrics` | 运行中任务数、各状态计数、最近完成任务 |
+| `POST /api/jobs/approve` | 批准/拒绝 `waiting_approval` 任务（`jobId` + `approved`/`decision`） |
+| `POST /api/jobs/cancel` | 请求取消任务（适用于 queued / running / waiting_approval） |
+| `POST /api/jobs/clear` | 清理已结束（succeeded / failed / cancelled）任务 |
+| `GET /api/events`（SSE） | 事件流 `text/event-stream`，每条带递增 `id`；支持 `Last-Event-ID` 续传，20 秒轮换连接、5 秒心跳 |
+| `GET /api/events/poll?since=&limit=` | 轮询事件兜底（默认返回最新序号之后的 200 条，最多 600 条） |
+| `GET /api/audit/tail?limit=` | 最近审计记录与总条数 |
+| `GET /api/audit/export` | 导出完整 JSONL 审计文件（`application/x-ndjson`，带 `Content-Disposition`） |
 | `GET/POST/OPTIONS /api/proxy?target=<encoded-url>` | 转发到 HTTPS 接口（POST 请求体上限 4 MB，响应流式返回） |
-| `POST /api/fs/list\|read\|search\|write\|edit\|delete` | 五档权限文件工具（需 `X-Boundlss-Local: 1` 与同源校验） |
-| `POST /api/exec` | 五档权限 PowerShell 执行（`fullAccess` / `autoReview`）；返回 `{ ok, exitCode, stdout, stderr, cwd }` |
+| `POST /api/fs/list\|read\|search\|write\|edit\|delete` | 旧接口兼容：五档权限文件工具，内部经 `legacy_execute` 进入 ToolHost 并写审计 |
+| `POST /api/exec` | 旧接口兼容：五档权限 PowerShell 执行（`fullAccess` / `autoReview`，`autoReview` 需 `reviewed:true`），经 ToolHost 执行；返回 `{ ok, exitCode, stdout, stderr, cwd }` |
 | `GET /plugins/<id>/<rel>` | 插件包内静态资源（入口脚本、图标等，防穿越、8 MB、`no-store`） |
 | `GET /plugin-runtime/<shim>.js` | 8 个内嵌 DSH / Node 兼容垫片（由前端动态 importmap 映射） |
 | `POST /api/plugins/list\|install\|install-example\|remove\|scan-dsh` | 插件列表、植入（`source`/`replace`）、示例插件、移除、扫描本机 DSH 插件（需本地头与同源校验） |
@@ -361,8 +493,9 @@ boundlss.exe --port <port>                   指定本地服务端口启动桌�
 4. **桌面壳与本地服务（desktop）**：验证 Rust exe / SFX 均为 x64 PE32+ GUI 子系统（无控制台）、源码与体积约束；真实启动进程内 HTTP 服务校验静态资源/404/405/413/HTTPS-only/4 MB 上限/真实 GitHub API 代理（经系统 VPN 代理）；真实启动 WebView2 桌面窗口冒烟（`--smoke-test`）；校验 Rust 绑定、右键菜单过滤、内存/挂起优化、单实例、最小化/还原、最大/还原；校验系统托盘源码（`Shell_NotifyIconW`、打开/退出菜单、`TaskbarCreated`、关闭隐藏到托盘、二次启动唤醒）；默认启动实测关闭窗口后进程存活且窗口隐藏、`/api/health` 继续可用、二次启动唤醒隐藏窗口、托盘“退出”命令干净结束进程；SFX `--extract-only` 字节一致解压、幂等跳过、覆盖替换、非法目标失败与 GUI 安装器窗口打开/关闭；校验桌面快捷方式与默认启动端口 `47913`。
 5. **静态校验（static）**：工作台清单/CSP/图标/禁用 API；桌面内嵌前端无外链/内联脚本、CSS 无 `url()`/`@import`；Rust 源码安全不变量（HTTPS-only、4 MB 上限、TLS 校验未关闭、右键过滤、文件夹选择、无 `cmd.exe`/外部浏览器）；旧 C# 源码与托管 DLL 已移除。
 6. **插件子系统（plugins）**：真实启动 `--server-only` 临时实例，验证本地头守卫、示例插件安装、重复植入/覆盖/移除、DSH 扫描过滤噪声、沙箱读写/重命名/mkdtemp 与越界拒绝、静态插件与 8 个垫片资源；校验 `defineTool` 参数归一化、schemastery 配置、path/crypto 垫片与 Node 内置模块结果一致；在 esbuild + Node 中加载 `plugins.js` 验证激活、工具/提示词/两类钩子、配置热重载、启停/重载/移除清理与权限门控；jsdom 中走通插件页卡片、配置弹窗持久化与热更新、启停、植入弹窗校验、扫描弹窗植入、移除确认与事件接线。
+7. **工具内核（kernel，v1.1 新增）**：真实 `--server-only` 实例，验证本地头/Origin 守卫；`/api/tools/catalog` 版本与描述符字段；五档权限 ×（7 原生 + 4 外部）= 55 格矩阵；`autoReview` 联动（缺失 `reviewed` 返回 `AUTO_REVIEW_REQUIRED` 且不落盘、自动审查放行记为 `reviewed`、拒绝/失败以 `phase:"review"` 记录失败任务与审计、`fullAccess` 记为无需审核）；`INVALID_ARGS / UNKNOWN_TOOL / UNKNOWN_MODE / WORKSPACE_SCOPE_DENIED` 与审批链路（202 → 批准/拒绝 → 封套/日志/产物/审计）；外部工具注册与 `track` 生命周期；长命令任务刷新恢复、`/api/jobs/cancel` 时效（API < 500 ms、执行器 1 秒内感知、Job Object 杀掉进程树、事件完整）；SSE 流与 `Last-Event-ID` 重连不重放；审计 tail/export（NDJSON 字段完整、各类结果均有记录、产物打开仅限任务产物）；旧 `/api/fs/*`、`/api/exec` 兼容并写入 `sessionId:"legacy"` 审计。运行中心 UI 集成测试在 `ui-local.test.mjs`（含审核标记与审计「审核」列断言）。
 
-本机基线（2026-12-25，Rust x64 / Windows 11）：**46 / 46 通过**，耗时约 77 秒。完整构建与测试说明见 [docs/BUILD_AND_TEST.md](docs/BUILD_AND_TEST.md)。
+本机基线（2026-12-26，Rust x64 / Windows 11）：**58 / 58 通过**，耗时约 55 秒（`node --test --test-concurrency=1`，共 49 个顶层测试/58 个测试点）。完整构建与测试说明见 [docs/BUILD_AND_TEST.md](docs/BUILD_AND_TEST.md)。
 
 ## 常见问题
 
@@ -373,7 +506,10 @@ boundlss.exe --port <port>                   指定本地服务端口启动桌�
 - **端口 `47913` 被占用**：程序会自动尝试 `47914–47920`；不同端口对应不同本地存储来源，若更换端口后看不到旧会话，请关闭占用端口的程序后重新启动。
 - **如何备份 / 恢复 / 清空**：设置 → 数据 → 导出 JSON 备份 / 导入备份文件 / 清空全部数据。清空会移除本机保存的会话、工作区、技能与密钥。
 - **自定义接口返回 400**：确认 Base URL 以 `https://` 开头，必要时带 `/v1`；本机代理拒绝 `http://` 目标。
-- **数据保存在哪里**：界面状态（含 Key，若开启记住）保存在 `%LOCALAPPDATA%\boundlss\WebView2`；植入的插件在 `%LOCALAPPDATA%\boundlss\plugins`，插件沙箱在 `%LOCALAPPDATA%\boundlss\plugin-sandbox`。删除这些目录会清空对应数据。
+- **数据保存在哪里**：界面状态（含 Key，若开启记住）保存在 `%LOCALAPPDATA%\boundlss\WebView2`；植入的插件在 `%LOCALAPPDATA%\boundlss\plugins`，插件沙箱在 `%LOCALAPPDATA%\boundlss\plugin-sandbox`，工具审计日志在 `%LOCALAPPDATA%\boundlss\audit\tool-audit.jsonl`。删除这些目录会清空对应数据。
+- **运行中心里的任务刷新后还在吗**：任务记录保存在当前进程的 JobCenter 内存中，页面刷新不会重启桌面壳，所以会重新接回未完成任务、日志、进度与产物；退出 boundlss 后任务列表清空，但审计日志已落盘保留。
+- **任务一直显示“等待审批”怎么办**：在运行中心点「批准」或「拒绝」；拒绝会以 `APPROVAL_DENIED` 取消并写入审计。若页面刷新后仍为等待审批，说明尚未做出决定。
+- **审计日志能导出吗**：运行中心底部「工具调用审计」右上角点「导出 JSONL」，或直接访问本地 `GET /api/audit/export`（需 `X-Boundlss-Local: 1` 请求头）。
 - **插件显示“不兼容”怎么办**：卡片与错误行会列出插件依赖的不支持模块（常见是 `node:child_process`）；这类 DSH 插件需要子进程能力，boundlss 出于本地安全边界不提供。可改用只依赖工具注册、提示词、钩子与 `node:fs/path/os/crypto/url/perf_hooks` 的插件，或把示例插件复制一份自行改造。
 - **为什么不再需要 .NET Framework**：桌面壳、服务与安装器已全部改为 Rust x64 原生程序；旧版 `.exe.config` 与 WebView2 托管 DLL 已移除。
 - **与豆包工作台版的区别**：桌面版可持久化、可记住 Key、可代理自定义 HTTPS 接口；`harness-lite-workbench/` 是豆包宿主内的同源源码包，受宿主沙箱约束，状态仅保存在页面内存，未上传到账号。
@@ -387,4 +523,4 @@ boundlss.exe --port <port>                   指定本地服务端口启动桌�
 
 ---
 
-<p align="center"><sub>boundlss v1.0.0 · 本地优先 · BYOK · MIT Open Source</sub></p>
+<p align="center"><sub>boundlss v1.1.0 · 本地优先 · BYOK · MIT Open Source</sub></p>

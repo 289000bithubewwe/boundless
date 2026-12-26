@@ -910,7 +910,7 @@ fn scan_dsh(_payload: &Json) -> Result<Json, String> {
 const EXAMPLE_ID: &str = "boundlss-text-kit";
 const EXAMPLE_PACKAGE: &str = r##"{
   "name": "boundlss-text-kit",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "boundlss 示例插件：文本统计与时间戳转换，演示 DSH 兼容工具、配置与提示词扩展。",
   "private": true,
   "type": "module",

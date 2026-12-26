@@ -17,6 +17,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use std::os::windows::fs::MetadataExt;
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 
 pub const PORT_CANDIDATES: [u16; 8] = [47913, 47914, 47915, 47916, 47917, 47918, 47919, 47920];
@@ -265,7 +266,7 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
         unsafe { win::GetSystemTime(&mut st) };
         let time = win::format_system_time_utc(&st);
         let payload = format!(
-            "{{\"ok\":true,\"app\":\"boundlss\",\"version\":\"{}\",\"proxy\":\"https-only\",\"time\":\"{}\"}}",
+            "{{\"ok\":true,\"app\":\"boundlss\",\"version\":\"{}\",\"proxy\":\"https-only\",\"toolHost\":\"v1\",\"time\":\"{}\"}}",
             APP_VERSION, time
         );
         return send_bytes(
@@ -280,6 +281,16 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
     }
     if req.path == "/api/proxy" {
         return handle_proxy(stream, &req);
+    }
+    if req.path == "/api/events" {
+        return handle_events_sse(stream, &req, port);
+    }
+    if req.path.starts_with("/api/tools/")
+        || req.path.starts_with("/api/jobs")
+        || req.path.starts_with("/api/audit/")
+        || req.path == "/api/events/poll"
+    {
+        return handle_tool_kernel(stream, &req, port);
     }
     if req.path.starts_with("/api/fs/") || req.path == "/api/exec" {
         return handle_local_fs(stream, &req, port);
@@ -537,20 +548,244 @@ fn handle_local_fs(stream: &mut TcpStream, req: &RequestData, port: u16) -> io::
         }
     };
 
-    let result: Result<Json, String> = match req.path.as_str() {
-        "/api/fs/list" => fs_list(&payload),
-        "/api/fs/read" => fs_read(&payload),
-        "/api/fs/search" => fs_search(&payload),
-        "/api/fs/write" => fs_write(&payload),
-        "/api/fs/edit" => fs_edit(&payload),
-        "/api/fs/delete" => fs_delete(&payload),
-        "/api/exec" => exec_command(&payload),
+    let tool = match req.path.as_str() {
+        "/api/fs/list" => "fs_list",
+        "/api/fs/read" => "fs_read",
+        "/api/fs/search" => "fs_search",
+        "/api/fs/write" => "fs_write",
+        "/api/fs/edit" => "fs_edit",
+        "/api/fs/delete" => "fs_delete",
+        "/api/exec" => "run_command",
         _ => return send_json_obj(stream, 404, &local_error("本地接口不存在")),
     };
-    match result {
+    // Legacy endpoints stay wire-compatible but execute through the unified ToolHost pipeline
+    // (validation, policy, audit, job tracking).
+    match crate::tools::legacy_execute(tool, &payload) {
         Ok(v) => send_json_obj(stream, 200, &v),
         Err(msg) => send_json_obj(stream, 200, &local_error(&msg)),
     }
+}
+
+// ---------------------------------------------------------------------------
+// ToolHost kernel HTTP surface: /api/tools/*, /api/jobs/*, /api/events, /api/audit/*
+// ---------------------------------------------------------------------------
+
+fn guard_local_request(req: &RequestData, port: u16, require_marker: bool) -> Result<(), (u32, &'static str)> {
+    if require_marker {
+        let marker_ok = req
+            .headers
+            .get("x-boundlss-local")
+            .map(|v| v.trim() == "1")
+            .unwrap_or(false);
+        if !marker_ok {
+            return Err((403, "缺少本机调用标记"));
+        }
+    }
+    if let Some(origin) = req.headers.get("origin") {
+        if !origin.is_empty() {
+            let allow_a = format!("http://127.0.0.1:{}", port);
+            let allow_b = format!("http://localhost:{}", port);
+            if !origin.eq_ignore_ascii_case(&allow_a) && !origin.eq_ignore_ascii_case(&allow_b) {
+                return Err((403, "来源不被允许"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn kernel_error(message: &str, code: &str) -> Json {
+    Json::obj(vec![
+        ("ok", Json::Bool(false)),
+        ("code", Json::Str(code.to_string())),
+        ("error", Json::Str(message.to_string())),
+    ])
+}
+
+fn handle_tool_kernel(stream: &mut TcpStream, req: &RequestData, port: u16) -> io::Result<()> {
+    if let Err((status, msg)) = guard_local_request(req, port, true) {
+        return send_json_obj(stream, status, &kernel_error(msg, "FORBIDDEN"));
+    }
+    let is_get = req.method == "GET";
+    let is_post = req.method == "POST";
+    let path = req.path.as_str();
+
+    let needs_post = matches!(
+        path,
+        "/api/tools/register"
+            | "/api/tools/execute"
+            | "/api/tools/track"
+            | "/api/tools/artifact/open"
+            | "/api/jobs/cancel"
+            | "/api/jobs/approve"
+            | "/api/jobs/clear"
+    );
+    if needs_post && !is_post {
+        return send_json_obj(stream, 405, &kernel_error("仅支持 POST", "METHOD_NOT_ALLOWED"));
+    }
+    if !needs_post && path != "/api/tools/catalog" && !is_get {
+        return send_json_obj(stream, 405, &kernel_error("仅支持 GET", "METHOD_NOT_ALLOWED"));
+    }
+    if path == "/api/tools/catalog" && !is_get && !is_post {
+        return send_json_obj(stream, 405, &kernel_error("仅支持 GET / POST", "METHOD_NOT_ALLOWED"));
+    }
+
+    let mut payload = Json::obj(vec![]);
+    if is_post && !req.body.is_empty() {
+        let body_text = String::from_utf8_lossy(&req.body);
+        payload = match json::parse(&body_text) {
+            Ok(v @ Json::Obj(_)) => v,
+            _ => return send_json_obj(stream, 400, &kernel_error("请求体不是合法的 JSON 对象", "BAD_REQUEST")),
+        };
+    }
+
+    let q_limit = || -> usize {
+        get_query_param(&req.query, "limit")
+            .trim()
+            .parse::<usize>()
+            .unwrap_or(0)
+    };
+    let q_id = || -> String { get_query_param(&req.query, "id") };
+
+    match path {
+        "/api/tools/catalog" => send_json_obj(stream, 200, &crate::tools::catalog()),
+        "/api/tools/register" => match crate::tools::register_external(&payload) {
+            Ok(v) => send_json_obj(stream, 200, &v),
+            Err(msg) => send_json_obj(stream, 200, &kernel_error(&msg, "INVALID_ARGS")),
+        },
+        "/api/tools/execute" => {
+            let (status, body) = crate::tools::execute_http(&payload);
+            send_json_obj(stream, status, &body)
+        }
+        "/api/tools/track" => send_json_obj(stream, 200, &crate::tools::track_http(&payload)),
+        "/api/tools/artifact/open" => send_json_obj(stream, 200, &crate::tools::open_artifact(&payload)),
+        "/api/jobs/list" => send_json_obj(stream, 200, &crate::tools::jobs_list(q_limit())),
+        "/api/jobs/get" => {
+            let id = q_id();
+            if id.trim().is_empty() {
+                return send_json_obj(stream, 200, &kernel_error("缺少任务 id", "INVALID_ARGS"));
+            }
+            send_json_obj(stream, 200, &crate::tools::job_get(id.trim()))
+        }
+        "/api/jobs/metrics" => {
+            let m = crate::jobs::metrics();
+            let body = Json::obj(vec![("ok", Json::Bool(true)), ("metrics", m)]);
+            send_json_obj(stream, 200, &body)
+        }
+        "/api/jobs/cancel" => {
+            let mut id = payload.str_field("jobId").trim().to_string();
+            if id.is_empty() {
+                id = payload.str_field("id").trim().to_string();
+            }
+            if id.is_empty() {
+                return send_json_obj(stream, 200, &kernel_error("缺少 jobId", "INVALID_ARGS"));
+            }
+            send_json_obj(stream, 200, &crate::jobs::request_cancel(&id))
+        }
+        "/api/jobs/approve" => send_json_obj(stream, 200, &crate::tools::approve_http(&payload)),
+        "/api/jobs/clear" => send_json_obj(stream, 200, &crate::tools::jobs_clear()),
+        "/api/events/poll" => {
+            let since_raw = get_query_param(&req.query, "since");
+            let since = if since_raw.trim().is_empty() {
+                crate::events::latest_seq()
+            } else {
+                since_raw.trim().parse::<u64>().unwrap_or(0)
+            };
+            let limit = {
+                let l = q_limit();
+                if l == 0 { 200 } else { l.min(600) }
+            };
+            let (events, latest) = crate::events::since(since, limit);
+            let body = Json::obj(vec![
+                ("ok", Json::Bool(true)),
+                ("events", Json::Arr(events)),
+                ("latestSeq", Json::Num(latest as f64)),
+            ]);
+            send_json_obj(stream, 200, &body)
+        }
+        "/api/audit/tail" => {
+            let limit = {
+                let l = q_limit();
+                if l == 0 { 50 } else { l }
+            };
+            send_json_obj(stream, 200, &crate::tools::audit_tail(limit))
+        }
+        "/api/audit/export" => {
+            let text = crate::audit::export_text();
+            send_bytes(
+                stream,
+                200,
+                "OK",
+                "application/x-ndjson; charset=utf-8",
+                text.as_bytes(),
+                "Content-Disposition: attachment; filename=\"boundlss-tool-audit.jsonl\"\r\nCache-Control: no-store\r\n",
+                false,
+            )
+        }
+        _ => send_json_obj(stream, 404, &kernel_error("接口不存在", "NOT_FOUND")),
+    }
+}
+
+/// Server-Sent Events stream (`/api/events`). Connections rotate every 20s; EventSource
+/// reconnects with `Last-Event-ID` so no events are lost across reconnects.
+fn handle_events_sse(stream: &mut TcpStream, req: &RequestData, port: u16) -> io::Result<()> {
+    if req.method != "GET" {
+        return send_json_obj(stream, 405, &kernel_error("仅支持 GET", "METHOD_NOT_ALLOWED"));
+    }
+    if let Err((status, msg)) = guard_local_request(req, port, false) {
+        return send_json_obj(stream, status, &kernel_error(msg, "FORBIDDEN"));
+    }
+    // EventSource reconnects reuse the original URL (which may carry `since=0`), so the
+    // browser-supplied Last-Event-ID must win over the query parameter to avoid replaying
+    // the whole ring buffer every 20s reconnect.
+    let header_since = req
+        .headers
+        .get("last-event-id")
+        .and_then(|v| v.trim().split(',').next())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    let param_since = get_query_param(&req.query, "since").trim().parse::<u64>().ok();
+    let since = header_since.or(param_since);
+    let mut last = since.unwrap_or_else(crate::events::latest_seq);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache, no-transform\r\nX-Accel-Buffering: no\r\nConnection: keep-alive\r\n\r\n: connected\n\n";
+    if stream.write_all(head.as_bytes()).is_err() {
+        return Ok(());
+    }
+    if stream.flush().is_err() {
+        return Ok(());
+    }
+    let started = Instant::now();
+    let mut last_ping = Instant::now();
+    loop {
+        let (batch, _latest) = crate::events::since(last, 100);
+        for ev in batch {
+            let seq = ev.int_field("seq", 0).max(0) as u64;
+            if seq > last {
+                last = seq;
+            }
+            let data = json::to_string(&ev);
+            let chunk = format!("id: {}\ndata: {}\n\n", last, data);
+            if stream.write_all(chunk.as_bytes()).is_err() {
+                return Ok(());
+            }
+        }
+        if stream.flush().is_err() {
+            return Ok(());
+        }
+        if started.elapsed() >= Duration::from_secs(20) {
+            break;
+        }
+        if last_ping.elapsed() >= Duration::from_secs(5) {
+            if stream.write_all(b": ping\n\n").is_err() {
+                return Ok(());
+            }
+            if stream.flush().is_err() {
+                return Ok(());
+            }
+            last_ping = Instant::now();
+        }
+        thread::sleep(Duration::from_millis(80));
+    }
+    Ok(())
 }
 
 fn permission_label(mode: &str) -> &str {
@@ -564,7 +799,7 @@ fn permission_label(mode: &str) -> &str {
     }
 }
 
-fn check_read_mode(mode: &str) -> Result<(), String> {
+pub(crate) fn check_read_mode(mode: &str) -> Result<(), String> {
     match mode {
         "chat" => Err("当前权限「仅对话」不允许调用工具；请切换到「仅可查看」或更高权限。".to_string()),
         "readOnly" | "workspaceWrite" | "fullAccess" | "autoReview" => Ok(()),
@@ -586,7 +821,7 @@ fn is_rooted_path(p: &str) -> bool {
     false
 }
 
-fn resolve_path_for_mode(raw_path: &str, workspace_root: &str) -> String {
+pub(crate) fn resolve_path_for_mode(raw_path: &str, workspace_root: &str) -> String {
     let mut p = raw_path.trim();
     if p.len() >= 2 && p.starts_with('"') && p.ends_with('"') {
         p = p[1..p.len() - 1].trim();
@@ -692,7 +927,7 @@ fn has_reparse_point_below(root: &str, target: &str) -> bool {
     false
 }
 
-fn check_write_mode(mode: &str, workspace_root: &str, raw_path: &str, action: &str) -> Result<(), String> {
+pub(crate) fn check_write_mode(mode: &str, workspace_root: &str, raw_path: &str, action: &str) -> Result<(), String> {
     check_read_mode(mode)?;
     if mode == "readOnly" {
         return Err(format!(
@@ -731,7 +966,7 @@ fn check_write_mode(mode: &str, workspace_root: &str, raw_path: &str, action: &s
     Ok(())
 }
 
-fn check_command_mode(mode: &str) -> Result<(), String> {
+pub(crate) fn check_command_mode(mode: &str) -> Result<(), String> {
     if mode == "fullAccess" || mode == "autoReview" {
         Ok(())
     } else {
@@ -1169,7 +1404,7 @@ fn fs_delete(p: &Json) -> Result<Json, String> {
 // fs/search
 // ---------------------------------------------------------------------------
 
-fn fs_search(p: &Json) -> Result<Json, String> {
+fn fs_search(p: &Json, cancel: Option<&AtomicBool>) -> Result<Json, String> {
     let mode = p.str_field("mode").trim().to_string();
     check_read_mode(&mode)?;
     let query = p.str_field("query").trim().to_string();
@@ -1218,6 +1453,10 @@ fn fs_search(p: &Json) -> Result<Json, String> {
     let query_lower = query.to_lowercase();
 
     while !stack.is_empty() && results.len() < max_results {
+        if cancel.map(|c| c.load(Ordering::SeqCst)).unwrap_or(false) {
+            truncated = true;
+            break;
+        }
         if started.elapsed().as_millis() > 4500 {
             truncated = true;
             break;
@@ -1255,6 +1494,10 @@ fn fs_search(p: &Json) -> Result<Json, String> {
         }
         for f in &dir_files {
             if results.len() >= max_results {
+                break;
+            }
+            if cancel.map(|c| c.load(Ordering::SeqCst)).unwrap_or(false) {
+                truncated = true;
                 break;
             }
             if visited_files >= 4000 || started.elapsed().as_millis() > 4500 {
@@ -1360,6 +1603,23 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+fn stop_child_tree(child: &mut std::process::Child, child_id: u32, job: win::HANDLE) {
+    if !job.is_null() {
+        let job_ok = win::terminate_job(job);
+        let _ = child.kill();
+        if !job_ok {
+            kill_process_tree(child_id);
+        }
+        let _ = child.wait();
+        return;
+    }
+    // Fallback when Job Objects are unavailable (nested job restrictions): kill the direct
+    // process first, then best-effort remove descendants with taskkill.
+    let _ = child.kill();
+    kill_process_tree(child_id);
+    let _ = child.wait();
+}
+
 fn kill_process_tree(pid: u32) {
     let win_dir = win::known_folder(win::CSIDL_WINDOWS);
     let mut tk = PathBuf::from(&win_dir);
@@ -1392,7 +1652,21 @@ fn kill_process_tree(pid: u32) {
     }
 }
 
-fn exec_command(p: &Json) -> Result<Json, String> {
+/// Direct native executor used by ToolHost after validation + policy + approval.
+pub(crate) fn execute_native_direct(tool: &str, p: &Json, cancel: Option<&AtomicBool>) -> Result<Json, String> {
+    match tool {
+        "fs_list" => fs_list(p),
+        "fs_read" => fs_read(p),
+        "fs_search" => fs_search(p, cancel),
+        "fs_write" => fs_write(p),
+        "fs_edit" => fs_edit(p),
+        "fs_delete" => fs_delete(p),
+        "run_command" => exec_command_cancel(p, cancel),
+        other => Err(format!("未知本地工具：{}", other)),
+    }
+}
+
+fn exec_command_cancel(p: &Json, cancel: Option<&AtomicBool>) -> Result<Json, String> {
     let mode = p.str_field("mode").trim().to_string();
     check_command_mode(&mode)?;
     let command = p.str_field("command").trim().to_string();
@@ -1461,6 +1735,17 @@ fn exec_command(p: &Json) -> Result<Json, String> {
         }
     };
     let child_id = child.id();
+    // Put the command process into a kill-on-close Job Object. Cancellation/timeout can then
+    // terminate the whole tree in one Win32 call (milliseconds) instead of shelling out to
+    // taskkill.exe, which can take ~800ms and delay the cooperative cancel by nearly a second.
+    let mut job_handle = win::create_kill_job();
+    if !job_handle.is_null() {
+        let ok = win::assign_process_to_job(job_handle, child.as_raw_handle() as win::HANDLE);
+        if !ok {
+            win::close_handle(job_handle);
+            job_handle = std::ptr::null_mut();
+        }
+    }
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let (tx, rx) = mpsc::channel::<(u8, Vec<u8>)>();
@@ -1484,6 +1769,7 @@ fn exec_command(p: &Json) -> Result<Json, String> {
 
     let start = Instant::now();
     let mut timed_out = false;
+    let mut cancelled = false;
     let mut exit_code: i64 = -1;
     let mut status_code: Option<i32> = None;
     loop {
@@ -1493,13 +1779,14 @@ fn exec_command(p: &Json) -> Result<Json, String> {
                 break;
             }
             Ok(None) => {
+                if cancel.map(|c| c.load(Ordering::SeqCst)).unwrap_or(false) {
+                    cancelled = true;
+                    stop_child_tree(&mut child, child_id, job_handle);
+                    break;
+                }
                 if start.elapsed() >= Duration::from_millis(timeout_ms as u64) {
                     timed_out = true;
-                    kill_process_tree(child_id);
-                    let _ = child.kill();
-                    if let Ok(status) = child.wait() {
-                        status_code = status.code();
-                    }
+                    stop_child_tree(&mut child, child_id, job_handle);
                     break;
                 }
                 thread::sleep(Duration::from_millis(10));
@@ -1509,7 +1796,8 @@ fn exec_command(p: &Json) -> Result<Json, String> {
             }
         }
     }
-    if !timed_out {
+    win::close_handle(job_handle);
+    if !timed_out && !cancelled {
         exit_code = status_code.unwrap_or(-1) as i64;
     }
 
@@ -1542,6 +1830,7 @@ fn exec_command(p: &Json) -> Result<Json, String> {
     items.push(("cwd", Json::Str(cwd)));
     items.push(("exitCode", Json::Num(exit_code as f64)));
     items.push(("timedOut", Json::Bool(timed_out)));
+    items.push(("cancelled", Json::Bool(cancelled)));
     items.push(("stdout", Json::Str(stdout)));
     items.push(("stderr", Json::Str(stderr)));
     Ok(Json::obj(items))

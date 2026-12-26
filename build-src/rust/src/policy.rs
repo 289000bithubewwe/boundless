@@ -1,0 +1,203 @@
+//! PermissionBroker: maps the five permission tiers onto every tool class.
+//! Frontend checks are UX-level; this module is the authoritative native-side check.
+
+use crate::json::Json;
+use crate::server;
+
+pub const PERMISSION_MODES: [&str; 5] = ["chat", "readOnly", "workspaceWrite", "fullAccess", "autoReview"];
+pub const TOOL_SOURCES: [&str; 5] = ["native", "github", "plugin", "subagent", "builtin"];
+
+#[derive(Clone, Debug)]
+pub struct PolicyDecision {
+    pub allowed: bool,
+    pub code: String,
+    pub message: String,
+    pub mode: String,
+}
+
+impl PolicyDecision {
+    fn allow(mode: &str) -> PolicyDecision {
+        PolicyDecision {
+            allowed: true,
+            code: String::new(),
+            message: String::new(),
+            mode: mode.to_string(),
+        }
+    }
+
+    fn deny(mode: &str, code: &str, message: &str) -> PolicyDecision {
+        PolicyDecision {
+            allowed: false,
+            code: code.to_string(),
+            message: message.to_string(),
+            mode: mode.to_string(),
+        }
+    }
+
+    pub fn to_json(&self) -> Json {
+        Json::obj(vec![
+            ("allowed", Json::Bool(self.allowed)),
+            ("code", Json::Str(self.code.clone())),
+            ("message", Json::Str(self.message.clone())),
+            ("mode", Json::Str(self.mode.clone())),
+        ])
+    }
+}
+
+pub fn is_permission_mode(mode: &str) -> bool {
+    PERMISSION_MODES.contains(&mode)
+}
+
+pub fn permission_label(mode: &str) -> &'static str {
+    match mode {
+        "chat" => "仅对话",
+        "readOnly" => "仅可查看",
+        "workspaceWrite" => "工作区内修改",
+        "fullAccess" => "完全权限",
+        "autoReview" => "自动审查",
+        _ => "未知权限",
+    }
+}
+
+pub fn is_read_tool(tool: &str) -> bool {
+    matches!(tool, "fs_list" | "fs_read" | "fs_search")
+}
+
+pub fn is_write_tool(tool: &str) -> bool {
+    matches!(tool, "fs_write" | "fs_edit" | "fs_delete")
+}
+
+pub fn is_command_tool(tool: &str) -> bool {
+    tool == "run_command"
+}
+
+fn error_code(msg: &str, fallback: &str) -> String {
+    if msg.contains("未知权限模式") {
+        "UNKNOWN_MODE".to_string()
+    } else if msg.contains("需要先在工作区设置本地文件夹") {
+        "WORKSPACE_REQUIRED".to_string()
+    } else if msg.contains("符号链接") || msg.contains("目录联接") {
+        "REPARSE_POINT_DENIED".to_string()
+    } else if msg.contains("工作区文件夹内")
+        || msg.contains("工作区根目录")
+        || msg.contains("不在工作区")
+        || msg.contains("超出工作区")
+        || msg.contains("工作区范围")
+    {
+        "WORKSPACE_SCOPE_DENIED".to_string()
+    } else if msg.contains("目标路径为空") || msg.contains("路径无效") {
+        // Checked after the scope phrases: "只能写入工作区文件夹内的路径" is a scope denial,
+        // whereas an empty/invalid path is an argument error.
+        "INVALID_ARGS".to_string()
+    } else {
+        // Permission-tier refusals mention "请切换到「工作区内修改」" or the label
+        // 「工作区内修改」; those are tier denials, not workspace-scope violations.
+        fallback.to_string()
+    }
+}
+
+fn deny_from_error(mode: &str, msg: String, fallback_code: &str) -> PolicyDecision {
+    let code = error_code(&msg, fallback_code);
+    PolicyDecision::deny(mode, &code, &msg)
+}
+
+fn check_known_mode(mode: &str) -> Option<PolicyDecision> {
+    if is_permission_mode(mode) {
+        None
+    } else {
+        Some(PolicyDecision::deny(
+            mode,
+            "UNKNOWN_MODE",
+            "未知权限模式，已拒绝本地操作。",
+        ))
+    }
+}
+
+fn write_action(tool: &str) -> &'static str {
+    match tool {
+        "fs_edit" => "修改",
+        "fs_delete" => "删除",
+        _ => "写入",
+    }
+}
+
+/// Authoritative check for native tools (fs_* and run_command).
+pub fn check_native(mode: &str, tool: &str, args: &Json, workspace_root: &str) -> PolicyDecision {
+    if let Some(denied) = check_known_mode(mode) {
+        return denied;
+    }
+    let root = workspace_root.trim();
+    if is_read_tool(tool) {
+        return match server::check_read_mode(mode) {
+            Ok(()) => PolicyDecision::allow(mode),
+            Err(msg) => deny_from_error(mode, msg, "PERMISSION_DENIED"),
+        };
+    }
+    if is_write_tool(tool) {
+        let raw_path = args.str_field("path");
+        return match server::check_write_mode(mode, root, &raw_path, write_action(tool)) {
+            Ok(()) => PolicyDecision::allow(mode),
+            Err(msg) => deny_from_error(mode, msg, "PERMISSION_DENIED"),
+        };
+    }
+    if is_command_tool(tool) {
+        if mode == "chat" {
+            return PolicyDecision::deny(
+                mode,
+                "PERMISSION_DENIED",
+                "当前权限「仅对话」不允许执行本机命令；请切换到「完全权限」或「自动审查」。",
+            );
+        }
+        return match server::check_command_mode(mode) {
+            Ok(()) => PolicyDecision::allow(mode),
+            Err(msg) => deny_from_error(mode, msg, "PERMISSION_DENIED"),
+        };
+    }
+    PolicyDecision::deny(mode, "UNKNOWN_TOOL", &format!("未注册的原生工具：{}", tool))
+}
+
+/// Authoritative check for tools executed by the frontend / plugins / subagents / builtins.
+pub fn check_external(mode: &str, source: &str, tool: &str) -> PolicyDecision {
+    if let Some(denied) = check_known_mode(mode) {
+        return denied;
+    }
+    if mode != "chat" {
+        return PolicyDecision::allow(mode);
+    }
+    let label = permission_label(mode);
+    match source {
+        "github" => PolicyDecision::deny(mode, "PERMISSION_DENIED", &format!("当前权限「{}」不允许调用外部工具。", label)),
+        "subagent" => PolicyDecision::deny(mode, "PERMISSION_DENIED", &format!("当前权限「{}」不允许派发子智能体。", label)),
+        "plugin" => PolicyDecision::deny(
+            mode,
+            "PERMISSION_DENIED",
+            &format!("当前权限「{}」不允许调用插件工具；请切换到「仅可查看」或更高权限。", label),
+        ),
+        _ => PolicyDecision::deny(
+            mode,
+            "PERMISSION_DENIED",
+            &format!("当前权限「{}」不允许调用工具（{}）；请切换到「仅可查看」或更高权限。", label, tool),
+        ),
+    }
+}
+
+/// Capability summary for `/api/tools/catalog` (mirrors frontend `permissionCapabilities`).
+pub fn capabilities(mode: &str) -> Json {
+    let (read, write, scope, command, external) = match mode {
+        "chat" => (false, false, "none", false, false),
+        "readOnly" => (true, false, "none", false, true),
+        "workspaceWrite" => (true, true, "workspace", false, true),
+        "fullAccess" => (true, true, "any", true, true),
+        "autoReview" => (true, true, "any", true, true),
+        _ => (false, false, "none", false, false),
+    };
+    Json::obj(vec![
+        ("mode", Json::Str(mode.to_string())),
+        ("label", Json::Str(permission_label(mode).to_string())),
+        ("fsRead", Json::Bool(read)),
+        ("fsWrite", Json::Bool(write)),
+        ("fsWriteScope", Json::Str(scope.to_string())),
+        ("command", Json::Bool(command)),
+        ("external", Json::Bool(external)),
+    ])
+}

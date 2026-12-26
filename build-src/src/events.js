@@ -49,6 +49,13 @@ import {
   savePluginConfig,
   scanDshPlugins,
 } from './plugins.js';
+import {
+  initRunCenterOnBoot,
+  refreshRunCenter,
+  setRunCenterUpdateHook,
+  setRunCenterNotify,
+  handleRunCenterAction,
+} from './run-center.js';
 import { icon } from './icons.js';
 import { escapeHtml as esc } from './markdown.js';
 import {
@@ -596,7 +603,7 @@ function goNewSession() {
 }
 
 function goView(view) {
-  if (!['skills', 'plugins', 'github', 'subagents', 'tasks', 'workspace'].includes(view)) return;
+  if (!['skills', 'plugins', 'runCenter', 'github', 'subagents', 'tasks', 'workspace'].includes(view)) return;
   if (guardGenerating()) return;
   if (view === 'workspace') {
     const id = state.activeWorkspaceId;
@@ -614,6 +621,9 @@ function goView(view) {
     void syncPlugins().catch((err) => {
       showToast(err?.message || '读取插件目录失败', 'error', 3600);
     });
+  }
+  if (view === 'runCenter' && isLocal()) {
+    void refreshRunCenter({ silent: false }).catch(() => {});
   }
 }
 
@@ -2279,6 +2289,10 @@ async function handleClick(e) {
   if (!el) return;
   const action = el.dataset.action;
   const id = el.dataset.id || '';
+  if (action.startsWith('rc-')) {
+    await handleRunCenterAction(action, el);
+    return;
+  }
 
   switch (action) {
     case 'window-minimize':
@@ -3686,9 +3700,12 @@ export function mount(appEl, modalEl, toastEl) {
   }
   setSubagentUpdateHook(() => scheduleRender());
   setPluginUpdateHook(() => scheduleRender());
+  setRunCenterUpdateHook(() => scheduleRender());
+  setRunCenterNotify((message, type, ms) => showToast(message, type, ms));
   renderAll({ forceScroll: false });
   // Load plugin slots and active plugins after first paint; failures are non-fatal.
   void initPluginsOnBoot();
+  void initRunCenterOnBoot();
   try {
     if (isLocal() && state.settings.apiKey && catalogNeedsRefresh()) {
       setTimeout(() => {
@@ -3707,6 +3724,8 @@ export function mount(appEl, modalEl, toastEl) {
     scheduleRender,
     destroy() {
       setSubagentUpdateHook(null);
+      setRunCenterUpdateHook(null);
+      setRunCenterNotify(null);
     },
   };
 }
@@ -3722,4 +3741,6 @@ export const appActions = {
   applyBackupImport,
   buildBackupData,
   resetAllData,
+  refreshRunCenter,
+  handleRunCenterAction,
 };

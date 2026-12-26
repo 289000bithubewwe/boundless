@@ -265,6 +265,99 @@ extern "system" {
         nSize: DWORD,
         Arguments: *mut c_void,
     ) -> DWORD;
+    // Job Objects: used to terminate a tool command together with every descendant in one call,
+    // instead of waiting for taskkill.exe to walk the process tree (~800ms on some systems).
+    pub fn CreateJobObjectW(lpJobAttributes: *mut c_void, lpName: LPCWSTR) -> HANDLE;
+    pub fn SetInformationJobObject(
+        hJob: HANDLE,
+        JobObjectInformationClass: DWORD,
+        lpJobObjectInformation: *mut c_void,
+        cbJobObjectInformationLength: DWORD,
+    ) -> BOOL;
+    pub fn AssignProcessToJobObject(hJob: HANDLE, hProcess: HANDLE) -> BOOL;
+    pub fn TerminateJobObject(hJob: HANDLE, uExitCode: UINT) -> BOOL;
+}
+
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: DWORD = 0x0000_2000;
+const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: DWORD = 9;
+
+#[repr(C)]
+struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+    PerProcessUserTimeLimit: i64,
+    PerJobUserTimeLimit: i64,
+    LimitFlags: DWORD,
+    MinimumWorkingSetSize: usize,
+    MaximumWorkingSetSize: usize,
+    ActiveProcessLimit: DWORD,
+    Affinity: usize,
+    PriorityClass: DWORD,
+    SchedulingClass: DWORD,
+}
+
+#[repr(C)]
+struct IO_COUNTERS {
+    ReadOperationCount: u64,
+    WriteOperationCount: u64,
+    OtherOperationCount: u64,
+    ReadTransferCount: u64,
+    WriteTransferCount: u64,
+    OtherTransferCount: u64,
+}
+
+#[repr(C)]
+struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+    BasicLimitInformation: JOBOBJECT_BASIC_LIMIT_INFORMATION,
+    IoInfo: IO_COUNTERS,
+    ProcessMemoryLimit: usize,
+    JobMemoryLimit: usize,
+    PeakProcessMemoryUsed: usize,
+    PeakJobMemoryUsed: usize,
+}
+
+/// Create an anonymous Job Object configured to kill all assigned processes when the handle
+/// is closed. Returns a null handle when Job Objects are unavailable.
+pub fn create_kill_job() -> HANDLE {
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+        if job.is_null() {
+            return job;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = SetInformationJobObject(
+            job,
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+            &mut info as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *mut c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as DWORD,
+        );
+        if ok == 0 {
+            CloseHandle(job);
+            return std::ptr::null_mut();
+        }
+        job
+    }
+}
+
+pub fn assign_process_to_job(job: HANDLE, process: HANDLE) -> bool {
+    if job.is_null() || process.is_null() {
+        return false;
+    }
+    unsafe { AssignProcessToJobObject(job, process) != 0 }
+}
+
+pub fn terminate_job(job: HANDLE) -> bool {
+    if job.is_null() {
+        return false;
+    }
+    unsafe { TerminateJobObject(job, 1) != 0 }
+}
+
+pub fn close_handle(handle: HANDLE) {
+    if !handle.is_null() {
+        unsafe {
+            CloseHandle(handle);
+        }
+    }
 }
 
 #[link(name = "user32")]
@@ -577,9 +670,14 @@ pub const WM_SETCURSOR: UINT = 0x0020;
 pub const WM_APP: UINT = 0x8000;
 pub const NIF_MESSAGE: UINT = 0x00000001;
 pub const NIF_ICON: UINT = 0x00000002;
-pub const NIF_TIP: UINT = 0x00000004;
+pub const NIF_TIP: u32 = 0x00000004;
+pub const NIF_INFO: u32 = 0x00000010;
 pub const NIM_ADD: DWORD = 0x00000000;
 pub const NIM_DELETE: DWORD = 0x00000002;
+pub const NIM_MODIFY: u32 = 0x00000001;
+pub const NIIF_INFO: u32 = 0x00000001;
+pub const NIIF_WARNING: u32 = 0x00000002;
+pub const NIIF_ERROR: u32 = 0x00000003;
 pub const MF_STRING: UINT = 0x00000000;
 pub const MF_SEPARATOR: UINT = 0x00000800;
 pub const TPM_RIGHTBUTTON: UINT = 0x0002;

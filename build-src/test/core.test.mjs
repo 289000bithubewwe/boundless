@@ -80,7 +80,7 @@ function jsonResponse(obj, { status = 200, headers = {} } = {}) {
 test('state: initial state, providers, sanitize and backup restore', () => {
   resetAll();
   assert.equal(APP_NAME, 'boundlss');
-  assert.equal(APP_VERSION, '1.0.0');
+  assert.equal(APP_VERSION, '1.1.0');
   assert.equal(state.settings.provider, 'deepseek');
   assert.equal(state.settings.rememberKeys, false);
   assert.ok(state.workspaces.length >= 1);
@@ -536,6 +536,9 @@ test('agent: tool loop, usage accounting, title and error handling', async () =>
     if (String(url).startsWith('https://api.github.com/search/repositories')) {
       ghCalls++;
       return jsonResponse({ total_count: 1, items: [{ id: 5, full_name: 'deepseek-ai/DeepSeek-V3', stargazers_count: 1000, forks_count: 100, open_issues_count: 2, language: 'Python', description: 'model', html_url: 'https://github.com/deepseek-ai/DeepSeek-V3', pushed_at: '2026-01-01' }] }, { headers: { 'x-ratelimit-remaining': '8', 'x-ratelimit-limit': '10' } });
+    }
+    if (String(url) === '/api/tools/track') {
+      return jsonResponse({ ok: false, error: 'tracking disabled in this unit test' });
     }
     chatCalls++;
     const body = JSON.parse(init.body);
@@ -1107,7 +1110,7 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
   globalThis.window = { __BOUNDLSS_DESKTOP__: true };
   globalThis.fetch = async (url) => {
     bridgeCalls++;
-    if (String(url) === '/api/fs/write') return jsonResponse({ ok: true, path: 'C:\\BoundlssTestWorkspace\\a.txt', existed: false, appended: false, bytes: 1 });
+    if (String(url) === '/api/tools/execute') return jsonResponse({ ok: true, jobId: 'job_local_1', state: 'succeeded', result: { ok: true, path: 'C:\\BoundlssTestWorkspace\\a.txt', existed: false, appended: false, bytes: 1 } });
     throw new Error(`unexpected fetch ${url}`);
   };
   try {
@@ -1273,7 +1276,7 @@ test('agent permissions: workspaceWrite allows in-workspace writes but blocks ou
     const s = String(url);
     if (s.startsWith('/api/')) {
       bridgeCalls.push({ url: s, headers: init.headers || {}, body: JSON.parse(init.body) });
-      return jsonResponse({ ok: true, path: 'C:\\BoundlssTestWorkspace\\note.txt', existed: false, appended: false, bytes: 2 });
+      return jsonResponse({ ok: true, jobId: 'job_in_ws', state: 'succeeded', result: { ok: true, path: 'C:\\BoundlssTestWorkspace\\note.txt', existed: false, appended: false, bytes: 2 } });
     }
     mainCalls++;
     const body = JSON.parse(init.body);
@@ -1292,10 +1295,11 @@ test('agent permissions: workspaceWrite allows in-workspace writes but blocks ou
   try {
     const res = await runMainTurn({ session, userText: '写 note.txt 并执行命令' });
     assert.equal(res.status, 'done');
-    assert.equal(bridgeCalls.length, 1, 'only the in-workspace write reaches the native bridge');
-    assert.equal(bridgeCalls[0].url, '/api/fs/write');
+    assert.equal(bridgeCalls.length, 1, 'only the in-workspace write reaches the ToolHost');
+    assert.equal(bridgeCalls[0].url, '/api/tools/execute');
     assert.equal(bridgeCalls[0].headers['X-Boundlss-Local'], '1');
-    assert.equal(bridgeCalls[0].body.path, 'note.txt');
+    assert.equal(bridgeCalls[0].body.tool, 'fs_write');
+    assert.equal(bridgeCalls[0].body.args.path, 'note.txt');
     assert.equal(bridgeCalls[0].body.mode, 'workspaceWrite');
     assert.equal(bridgeCalls[0].body.workspaceRoot, 'C:\\BoundlssTestWorkspace');
     const assistant = session.messages[session.messages.length - 1];
@@ -1331,11 +1335,22 @@ test('agent auto-review: allows reviewed call, records usage, and fail-closed bl
   let reviewCalls = 0;
   let bridgeCalls = 0;
   let reviewMode = 'allow';
+  let lastExecuteBody = null;
+  const trackCalls = [];
   globalThis.fetch = async (url, init) => {
     const s = String(url);
-    if (s.startsWith('/api/fs/write')) {
+    if (s.startsWith('/api/tools/execute')) {
       bridgeCalls++;
-      return jsonResponse({ ok: true, path: 'C:\\BoundlssTestWorkspace\\auto.txt', existed: false, appended: false, bytes: 3 });
+      lastExecuteBody = JSON.parse(init.body);
+      return jsonResponse({ ok: true, jobId: 'job_auto_1', state: 'succeeded', result: { ok: true, path: 'C:\\BoundlssTestWorkspace\\auto.txt', existed: false, appended: false, bytes: 3 } });
+    }
+    if (s.startsWith('/api/tools/track')) {
+      const trackBody = JSON.parse(init.body);
+      trackCalls.push(trackBody);
+      return jsonResponse({ ok: false, recorded: true, jobId: `job_review_${trackCalls.length}`, state: 'failed', code: trackBody.decision === 'failed' ? 'AUTO_REVIEW_FAILED' : 'AUTO_REVIEW_DENIED' });
+    }
+    if (s.startsWith('/api/jobs/list')) {
+      return jsonResponse({ ok: true, jobs: [], metrics: { activeCount: 0, waitingApprovalCount: 0, succeededCount: 0, failedCount: 0, cancelledCount: 0, totalCount: 0 }, latestSeq: 0 });
     }
     const body = JSON.parse(init.body);
     const sys = String(body.messages?.[0]?.content || '');
@@ -1366,6 +1381,9 @@ test('agent auto-review: allows reviewed call, records usage, and fail-closed bl
     assert.equal(res.status, 'done');
     assert.equal(reviewCalls, 1);
     assert.equal(bridgeCalls, 1);
+    assert.equal(lastExecuteBody.mode, 'autoReview');
+    assert.equal(lastExecuteBody.reviewed, true, 'reviewed allow flag is forwarded to ToolHost');
+    assert.equal(trackCalls.length, 0, 'allowed call does not record a blocked review');
     const assistant1 = session.messages[session.messages.length - 1];
     const ev1 = assistant1.toolEvents[0];
     assert.equal(ev1.status, 'done');
@@ -1385,6 +1403,14 @@ test('agent auto-review: allows reviewed call, records usage, and fail-closed bl
     assert.equal(res2.status, 'done');
     assert.equal(reviewCalls, 1);
     assert.equal(bridgeCalls, 0, 'denied call never reaches native bridge');
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(trackCalls.length, 1, 'denied auto-review is recorded in JobCenter');
+    assert.equal(trackCalls[0].phase, 'review');
+    assert.equal(trackCalls[0].decision, 'denied');
+    assert.equal(trackCalls[0].mode, 'autoReview');
+    assert.equal(trackCalls[0].source, 'native');
+    assert.equal(trackCalls[0].risk, 'medium');
+    assert.match(trackCalls[0].reason, /用户未授权删除/);
     const ev2 = session.messages[session.messages.length - 1].toolEvents[0];
     assert.equal(ev2.status, 'error');
     assert.equal(ev2.review.allow, false);
@@ -1401,6 +1427,11 @@ test('agent auto-review: allows reviewed call, records usage, and fail-closed bl
     assert.equal(res3.status, 'done');
     assert.equal(reviewCalls, 1);
     assert.equal(bridgeCalls, 0, 'failed review never executes the call');
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(trackCalls.length, 2, 'failed auto-review is recorded in JobCenter');
+    assert.equal(trackCalls[1].phase, 'review');
+    assert.equal(trackCalls[1].decision, 'failed');
+    assert.match(trackCalls[1].error, /JSON/);
     const ev3 = session.messages[session.messages.length - 1].toolEvents[0];
     assert.equal(ev3.status, 'error');
     assert.equal(ev3.review.failed, true);

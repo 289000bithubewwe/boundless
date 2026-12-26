@@ -51,6 +51,8 @@ pub struct AppState {
     pub tray_added: Cell<bool>,
     pub tray_icon: Cell<win::HICON>,
     pub taskbar_created_msg: Cell<u32>,
+    pub tray_tip: RefCell<String>,
+    pub last_finished_counter: Cell<u64>,
 }
 
 impl AppState {
@@ -95,10 +97,87 @@ impl AppState {
         data.hWnd = hwnd;
         data.uID = TRAY_ICON_ID;
         data.uCallbackMessage = WM_TRAY_CALLBACK;
-        let tip = win::wide("boundlss · 后台运行中");
+        let tip_text = {
+            let cur = self.tray_tip.borrow();
+            if cur.is_empty() { "boundlss · 后台运行中".to_string() } else { cur.clone() }
+        };
+        let tip = win::wide(&tip_text);
         let n = tip.len().saturating_sub(1).min(data.szTip.len() - 1);
         data.szTip[..n].copy_from_slice(&tip[..n]);
         data
+    }
+
+    /// 同步托盘：任务提示文字（运行中任务数）与完成气泡通知。
+    fn sync_tray_jobs(&self) {
+        if !self.tray_added.get() {
+            return;
+        }
+        let hwnd = self.hwnd.get();
+        if hwnd.is_null() {
+            return;
+        }
+        let m = crate::jobs::metrics();
+        let active = m.int_field("activeCount", 0).max(0);
+        let tip = if active > 0 {
+            format!("boundlss · 后台运行中 · {} 个任务运行中", active)
+        } else {
+            "boundlss · 后台运行中".to_string()
+        };
+        let tip_changed = {
+            let mut cur = self.tray_tip.borrow_mut();
+            if *cur != tip {
+                *cur = tip.clone();
+                true
+            } else {
+                false
+            }
+        };
+        if tip_changed {
+            unsafe {
+                let mut data = self.tray_data(hwnd);
+                data.uFlags = win::NIF_TIP;
+                win::Shell_NotifyIconW(win::NIM_MODIFY, &data);
+            }
+        }
+        let finished = m.int_field("lastFinishedCounter", 0).max(0) as u64;
+        let last = self.last_finished_counter.get();
+        if finished > last {
+            self.last_finished_counter.set(finished);
+            if let Some(job) = m.get("lastFinished").filter(|v| matches!(v, Json::Obj(_))) {
+                let title = {
+                    let t = job.str_field("title");
+                    if t.is_empty() { job.str_field("tool") } else { t }
+                };
+                let state = job.str_field("state");
+                let error = job.str_field("error");
+                let (state_cn, flags) = match state.as_str() {
+                    "succeeded" => ("成功", win::NIIF_INFO),
+                    "failed" => ("失败", win::NIIF_ERROR),
+                    "cancelled" => ("已取消", win::NIIF_WARNING),
+                    _ => ("已结束", win::NIIF_INFO),
+                };
+                let title_line = format!("任务{}：{}", state_cn, title);
+                let body = if error.is_empty() {
+                    format!("{} · {}", state_cn, job.str_field("tool"))
+                } else {
+                    let short: String = error.chars().take(120).collect();
+                    format!("{} · {}", state_cn, short)
+                };
+                unsafe {
+                    let mut data = self.tray_data(hwnd);
+                    data.uFlags = win::NIF_INFO;
+                    data.dwInfoFlags = flags;
+                    let wt = win::wide(&title_line);
+                    let nt = wt.len().saturating_sub(1).min(data.szInfoTitle.len() - 1);
+                    data.szInfoTitle[..nt].copy_from_slice(&wt[..nt]);
+                    let wb = win::wide(&body);
+                    let nb = wb.len().saturating_sub(1).min(data.szInfo.len() - 1);
+                    data.szInfo[..nb].copy_from_slice(&wb[..nb]);
+                    win::Shell_NotifyIconW(win::NIM_MODIFY, &data);
+                }
+                dlog(&format!("tray balloon state={} job={}", state, job.str_field("id")));
+            }
+        }
     }
 
     fn install_tray(&self, hwnd: win::HWND) -> bool {
@@ -134,6 +213,11 @@ impl AppState {
             if ok {
                 self.tray_added.set(true);
                 self.tray_icon.set(icon);
+                let m = crate::jobs::metrics();
+                self.last_finished_counter
+                    .set(m.int_field("lastFinishedCounter", 0).max(0) as u64);
+                win::SetTimer(hwnd, 2, 1000, ptr::null_mut());
+                self.sync_tray_jobs();
             } else if !loaded.is_null() {
                 win::DestroyIcon(icon);
             }
@@ -148,6 +232,7 @@ impl AppState {
         let hwnd = self.hwnd.get();
         unsafe {
             if !hwnd.is_null() {
+                win::KillTimer(hwnd, 2);
                 let data = self.tray_data(hwnd);
                 win::Shell_NotifyIconW(win::NIM_DELETE, &data);
             }
@@ -486,6 +571,10 @@ impl AppState {
     }
 
     fn on_timer(&self, timer_id: usize) {
+        if timer_id == 2 {
+            self.sync_tray_jobs();
+            return;
+        }
         if timer_id != 1 {
             return;
         }
@@ -1122,6 +1211,8 @@ fn run_main_window(server: LocalServer, smoke_path: Option<String>) -> Result<bo
         tray_added: Cell::new(false),
         tray_icon: Cell::new(ptr::null_mut()),
         taskbar_created_msg: Cell::new(0),
+        tray_tip: RefCell::new(String::new()),
+        last_finished_counter: Cell::new(0),
     });
 
     unsafe {
@@ -1270,6 +1361,15 @@ pub fn main_entry() -> i32 {
     }
 
     if mode == "server" {
+        // Isolate tool audit/job data in the caller-provided temp folder unless explicitly overridden.
+        if std::env::var_os("BOUNDLSS_DATA_DIR").is_none() {
+            let base = std::path::Path::new(&arg_path)
+                .parent()
+                .map(|p| p.join("boundlss-data"))
+                .unwrap_or_else(|| PathBuf::from("boundlss-data"));
+            let _ = fs::create_dir_all(&base);
+            std::env::set_var("BOUNDLSS_DATA_DIR", &base);
+        }
         let port = requested_port.filter(|p| *p >= 0).unwrap_or(0) as u16;
         match LocalServer::new(port, true) {
             Ok(server) => {

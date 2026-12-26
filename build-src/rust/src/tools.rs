@@ -1,0 +1,1567 @@
+//! ToolHost: single registry + fixed execution pipeline for every tool.
+//! Pipeline: validate args -> policy check -> approval -> execute -> standard envelope -> audit.
+
+use crate::audit;
+use crate::events;
+use crate::jobs::{self, ApprovalDecision, JobFinish, JobSpec};
+use crate::json::{self, Json};
+use crate::policy;
+use crate::server;
+use crate::win;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread;
+use std::os::windows::process::CommandExt;
+
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+const EXTERNAL_DEFAULT_TIMEOUT: i64 = 120_000;
+const MAX_EXTERNAL_TOOLS: usize = 300;
+
+static EXTERNAL_TOOLS: OnceLock<Mutex<Vec<Json>>> = OnceLock::new();
+
+fn external_registry() -> &'static Mutex<Vec<Json>> {
+    EXTERNAL_TOOLS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn lock_external() -> MutexGuard<'static, Vec<Json>> {
+    match external_registry().lock() {
+        Ok(g) => g,
+        Err(poison) => poison.into_inner(),
+    }
+}
+
+fn j(raw: &str) -> Json {
+    json::parse(raw).unwrap_or(Json::Null)
+}
+
+fn err_json(code: &str, message: &str) -> Json {
+    Json::obj(vec![
+        ("ok", Json::Bool(false)),
+        ("code", Json::Str(code.to_string())),
+        ("error", Json::Str(message.to_string())),
+    ])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn descriptor(
+    id: &str,
+    label: &str,
+    description: &str,
+    class: &str,
+    required_permission: &str,
+    side_effect: &str,
+    timeout_ms: i64,
+    cancellable: bool,
+    parallel_safe: bool,
+    renderer: &str,
+    input_schema: &str,
+    output_schema: &str,
+) -> Json {
+    Json::obj(vec![
+        ("id", Json::Str(id.to_string())),
+        ("source", Json::Str("native".to_string())),
+        ("title", Json::Str(label.to_string())),
+        ("description", Json::Str(description.to_string())),
+        ("class", Json::Str(class.to_string())),
+        ("inputSchema", j(input_schema)),
+        ("outputSchema", j(output_schema)),
+        ("sideEffect", Json::Str(side_effect.to_string())),
+        ("timeout", Json::Num(timeout_ms as f64)),
+        ("cancellable", Json::Bool(cancellable)),
+        ("parallelSafe", Json::Bool(parallel_safe)),
+        ("requiredPermission", Json::Str(required_permission.to_string())),
+        ("renderer", Json::Str(renderer.to_string())),
+    ])
+}
+
+pub fn native_descriptors() -> Vec<Json> {
+    let read_out = r#"{"type":"object","properties":{"ok":{"type":"boolean"},"path":{"type":"string"}},"required":["ok"]}"#;
+    vec![
+        descriptor(
+            "fs_list",
+            "列出目录",
+            "列出本地目录中的文件与子目录（仅一层，最多 200 项）。",
+            "read",
+            "read",
+            "read",
+            15_000,
+            false,
+            true,
+            "file-list",
+            r#"{"type":"object","properties":{"path":{"type":"string","description":"目录路径；省略时使用工作区文件夹"}}}"#,
+            read_out,
+        ),
+        descriptor(
+            "fs_read",
+            "读取文件",
+            "读取本地 UTF-8 文本文件，可按行范围与字符上限读取。",
+            "read",
+            "read",
+            "read",
+            15_000,
+            false,
+            true,
+            "file-read",
+            r#"{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"},"max_chars":{"type":"integer"}},"required":["path"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"path":{"type":"string"},"content":{"type":"string"},"totalLines":{"type":"integer"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "fs_search",
+            "搜索目录",
+            "在目录中递归搜索文件名与文本内容（最多 60 条，4.5 秒内返回）。",
+            "read",
+            "read",
+            "read",
+            10_000,
+            true,
+            true,
+            "search-results",
+            r#"{"type":"object","properties":{"query":{"type":"string"},"path":{"type":"string"},"max_results":{"type":"integer"}},"required":["query"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"root":{"type":"string"},"results":{"type":"array"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "fs_write",
+            "写入文件",
+            "创建或写入文本文件；覆盖已存在文件必须显式 overwrite:true，追加使用 append:true。",
+            "write",
+            "write",
+            "write",
+            15_000,
+            false,
+            false,
+            "file-write",
+            r#"{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"overwrite":{"type":"boolean"},"append":{"type":"boolean"}},"required":["path","content"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"path":{"type":"string"},"bytes":{"type":"integer"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "fs_edit",
+            "编辑文件",
+            "对现有文本文件做精确替换；多命中时需 replace_all:true。",
+            "write",
+            "write",
+            "write",
+            15_000,
+            false,
+            false,
+            "file-edit",
+            r#"{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["path","old_text","new_text"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"path":{"type":"string"},"replaced":{"type":"integer"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "fs_delete",
+            "删除文件",
+            "删除文件；删除目录需显式 recursive:true，受保护路径始终拒绝。",
+            "write",
+            "write",
+            "delete",
+            15_000,
+            false,
+            false,
+            "file-delete",
+            r#"{"type":"object","properties":{"path":{"type":"string"},"recursive":{"type":"boolean"}},"required":["path"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"path":{"type":"string"},"type":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "run_command",
+            "运行 PowerShell",
+            "在本机执行一条 PowerShell 命令，支持超时与取消/进程树终止。",
+            "command",
+            "command",
+            "execute",
+            60_000,
+            true,
+            false,
+            "terminal",
+            r#"{"type":"object","properties":{"command":{"type":"string"},"cwd":{"type":"string"},"timeout_ms":{"type":"integer","description":"1000-60000"}},"required":["command"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"cwd":{"type":"string"},"exitCode":{"type":"integer"},"timedOut":{"type":"boolean"},"cancelled":{"type":"boolean"},"stdout":{"type":"string"},"stderr":{"type":"string"}},"required":["ok"]}"#,
+        ),
+    ]
+}
+
+pub fn native_descriptor(id: &str) -> Option<Json> {
+    native_descriptors().into_iter().find(|d| d.str_field("id") == id)
+}
+
+pub fn native_label(id: &str) -> String {
+    match id {
+        "fs_list" => "列出目录",
+        "fs_read" => "读取文件",
+        "fs_search" => "搜索目录",
+        "fs_write" => "写入文件",
+        "fs_edit" => "编辑文件",
+        "fs_delete" => "删除文件",
+        "run_command" => "运行 PowerShell",
+        _ => id,
+    }
+    .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// External tool registration
+// ---------------------------------------------------------------------------
+
+fn source_default_permission(source: &str) -> &'static str {
+    match source {
+        "github" => "network",
+        "subagent" => "subagent",
+        "plugin" => "plugin",
+        _ => "read",
+    }
+}
+
+fn source_default_effect(source: &str) -> &'static str {
+    match source {
+        "github" => "network",
+        "plugin" => "external",
+        "subagent" => "external",
+        _ => "read",
+    }
+}
+
+fn normalize_external_descriptor(source: &str, tool: &str, raw: Option<&Json>) -> Json {
+    let label_raw = raw
+        .map(|r| {
+            let t = r.str_field("title");
+            if !t.trim().is_empty() {
+                return t;
+            }
+            let l = r.str_field("label");
+            if !l.trim().is_empty() {
+                return l;
+            }
+            let d = r.str_field("description");
+            d.chars().take(48).collect::<String>()
+        })
+        .unwrap_or_default();
+    let label = if label_raw.trim().is_empty() {
+        tool.to_string()
+    } else {
+        label_raw
+    };
+    let description = raw.map(|r| r.str_field("description")).unwrap_or_default();
+    let input_schema = raw
+        .and_then(|r| r.get("inputSchema").or_else(|| r.get("input_schema")))
+        .cloned()
+        .unwrap_or_else(|| j(r#"{"type":"object","properties":{}}"#));
+    let output_schema = raw
+        .and_then(|r| r.get("outputSchema").or_else(|| r.get("output_schema")))
+        .cloned()
+        .unwrap_or_else(|| j(r#"{"type":"object"}"#));
+    let pick = |key: &str, def: &str| -> String {
+        raw.map(|r| r.str_field(key))
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| def.to_string())
+    };
+    let side_effect = pick("sideEffect", source_default_effect(source));
+    let required_permission = pick("requiredPermission", source_default_permission(source));
+    let renderer = pick("renderer", "generic");
+    let timeout_raw = raw.map(|r| r.int_field("timeout", 0)).unwrap_or(0);
+    let timeout = if timeout_raw > 0 {
+        timeout_raw.clamp(1000, 600_000)
+    } else {
+        EXTERNAL_DEFAULT_TIMEOUT
+    };
+    let cancellable = raw.map(|r| r.bool_field("cancellable")).unwrap_or(true);
+    let parallel_safe = raw
+        .map(|r| r.bool_field("parallelSafe"))
+        .unwrap_or(source == "github");
+    Json::obj(vec![
+        ("id", Json::Str(tool.to_string())),
+        ("source", Json::Str(source.to_string())),
+        ("title", Json::Str(label)),
+        ("description", Json::Str(description)),
+        ("inputSchema", input_schema),
+        ("outputSchema", output_schema),
+        ("sideEffect", Json::Str(side_effect)),
+        ("timeout", Json::Num(timeout as f64)),
+        ("cancellable", Json::Bool(cancellable)),
+        ("parallelSafe", Json::Bool(parallel_safe)),
+        ("requiredPermission", Json::Str(required_permission)),
+        ("renderer", Json::Str(renderer)),
+    ])
+}
+
+fn valid_tool_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+}
+
+fn upsert_external(desc: Json) -> bool {
+    let id = desc.str_field("id");
+    let source = desc.str_field("source");
+    let mut tools = lock_external();
+    if let Some(existing) = tools
+        .iter_mut()
+        .find(|t| t.str_field("id") == id && t.str_field("source") == source)
+    {
+        *existing = desc;
+        return true;
+    }
+    if tools.len() >= MAX_EXTERNAL_TOOLS {
+        tools.remove(0);
+    }
+    tools.push(desc);
+    true
+}
+
+pub fn register_external(payload: &Json) -> Result<Json, String> {
+    let source = {
+        let s = payload.str_field("source");
+        if s.is_empty() {
+            "plugin".to_string()
+        } else {
+            s
+        }
+    };
+    if source == "native" || !policy::TOOL_SOURCES.contains(&source.as_str()) {
+        return Err(format!("不支持的工具来源：{}", source));
+    }
+    let mut raw_list: Vec<Json> = Vec::new();
+    if let Some(arr) = payload.get("tools").and_then(|v| v.as_array()) {
+        raw_list.extend(arr.iter().cloned());
+    } else if payload.get("id").is_some() || payload.get("name").is_some() || payload.get("descriptor").is_some() {
+        raw_list.push(payload.get("descriptor").cloned().unwrap_or_else(|| payload.clone()));
+    }
+    if raw_list.is_empty() {
+        return Err("缺少要注册的工具描述（tools 数组或单个描述对象）".to_string());
+    }
+    let native_ids: Vec<String> = native_descriptors().iter().map(|d| d.str_field("id")).collect();
+    let mut registered: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    for raw in raw_list {
+        let mut tool = raw.str_field("id");
+        if tool.is_empty() {
+            tool = raw.str_field("name");
+        }
+        if !valid_tool_id(&tool) || tool.starts_with("__") {
+            skipped.push(tool);
+            continue;
+        }
+        if native_ids.iter().any(|n| n == &tool) {
+            skipped.push(tool);
+            continue;
+        }
+        let item_source = {
+            let s = raw.str_field("source");
+            if s.is_empty() {
+                source.clone()
+            } else if policy::TOOL_SOURCES.contains(&s.as_str()) && s != "native" {
+                s
+            } else {
+                source.clone()
+            }
+        };
+        let desc = normalize_external_descriptor(&item_source, &tool, Some(&raw));
+        upsert_external(desc);
+        if !registered.contains(&tool) {
+            registered.push(tool);
+        }
+    }
+    let total_external = lock_external().len();
+    events::emit(
+        "tools.updated",
+        "",
+        vec![
+            ("source", Json::Str(source.clone())),
+            ("registered", Json::Arr(registered.iter().cloned().map(Json::Str).collect())),
+            ("externalCount", Json::Num(total_external as f64)),
+        ],
+    );
+    Ok(Json::obj(vec![
+        ("ok", Json::Bool(true)),
+        ("source", Json::Str(source)),
+        ("registered", Json::Arr(registered.iter().cloned().map(Json::Str).collect())),
+        ("skipped", Json::Arr(skipped.into_iter().map(Json::Str).collect())),
+        ("counts", tools_counts()),
+    ]))
+}
+
+fn tools_counts() -> Json {
+    let native = native_descriptors().len();
+    let external = lock_external().len();
+    Json::obj(vec![
+        ("native", Json::Num(native as f64)),
+        ("external", Json::Num(external as f64)),
+        ("total", Json::Num((native + external) as f64)),
+    ])
+}
+
+pub fn catalog() -> Json {
+    let mut tools = native_descriptors();
+    tools.extend(lock_external().iter().cloned());
+    let permissions: Vec<Json> = policy::PERMISSION_MODES
+        .iter()
+        .map(|m| policy::capabilities(m))
+        .collect();
+    let sources: Vec<Json> = policy::TOOL_SOURCES.iter().map(|s| Json::Str((*s).to_string())).collect();
+    Json::obj(vec![
+        ("ok", Json::Bool(true)),
+        ("version", Json::Str(crate::APP_VERSION.to_string())),
+        ("toolHost", Json::Str("ToolHost".to_string())),
+        (
+            "pipeline",
+            Json::Arr(
+                ["validate", "policy", "approval", "execute", "envelope", "audit"]
+                    .iter()
+                    .map(|s| Json::Str((*s).to_string()))
+                    .collect(),
+            ),
+        ),
+        ("counts", tools_counts()),
+        ("tools", Json::Arr(tools)),
+        ("permissions", Json::Arr(permissions)),
+        ("sources", Json::Arr(sources)),
+    ])
+}
+
+// ---------------------------------------------------------------------------
+// Argument extraction / validation
+// ---------------------------------------------------------------------------
+
+fn extract_args(payload: &Json) -> Json {
+    if let Some(v) = payload.get("args") {
+        return v.clone();
+    }
+    let mut items: Vec<(String, Json)> = Vec::new();
+    for key in [
+        "path",
+        "content",
+        "overwrite",
+        "append",
+        "old_text",
+        "new_text",
+        "replace_all",
+        "query",
+        "max_results",
+        "start_line",
+        "end_line",
+        "max_chars",
+        "command",
+        "cwd",
+        "timeout_ms",
+        "recursive",
+        "startLine",
+        "endLine",
+        "maxChars",
+        "oldText",
+        "newText",
+        "replaceAll",
+        "maxResults",
+        "timeoutMs",
+    ] {
+        if let Some(v) = payload.get(key) {
+            items.push((key.to_string(), v.clone()));
+        }
+    }
+    Json::Obj(items)
+}
+
+fn get_any<'a>(args: &'a Json, keys: &[&str]) -> Option<&'a Json> {
+    for k in keys {
+        if let Some(v) = args.get(k) {
+            if !matches!(v, Json::Null) {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+fn v_err(message: impl Into<String>) -> (String, String) {
+    ("INVALID_ARGS".to_string(), message.into())
+}
+
+fn val_required_str(args: &Json, keys: &[&str], label: &str, max_chars: usize) -> Result<String, (String, String)> {
+    let v = get_any(args, keys).ok_or_else(|| v_err(format!("缺少必填参数 {}（{}）", keys[0], label)))?;
+    let s = match v {
+        Json::Str(s) => s.clone(),
+        _ => return Err(v_err(format!("参数 {} 必须是字符串", keys[0]))),
+    };
+    if s.trim().is_empty() {
+        return Err(v_err(format!("参数 {} 不能为空", keys[0])));
+    }
+    if s.chars().count() > max_chars {
+        return Err(v_err(format!("参数 {} 过长（上限 {} 字符）", keys[0], max_chars)));
+    }
+    Ok(s)
+}
+
+fn val_optional_str(args: &Json, keys: &[&str], max_chars: usize) -> Result<(), (String, String)> {
+    if let Some(v) = get_any(args, keys) {
+        match v {
+            Json::Str(s) => {
+                if s.chars().count() > max_chars {
+                    return Err(v_err(format!("参数 {} 过长（上限 {} 字符）", keys[0], max_chars)));
+                }
+            }
+            _ => return Err(v_err(format!("参数 {} 必须是字符串", keys[0]))),
+        }
+    }
+    Ok(())
+}
+
+fn val_optional_number(args: &Json, keys: &[&str]) -> Result<(), (String, String)> {
+    if let Some(v) = get_any(args, keys) {
+        match v {
+            Json::Num(n) if n.is_finite() => {}
+            Json::Str(s) if s.trim().parse::<f64>().map(|n| n.is_finite()).unwrap_or(false) => {}
+            _ => return Err(v_err(format!("参数 {} 必须是数字", keys[0]))),
+        }
+    }
+    Ok(())
+}
+
+fn val_optional_bool(args: &Json, keys: &[&str]) -> Result<(), (String, String)> {
+    if let Some(v) = get_any(args, keys) {
+        match v {
+            Json::Bool(_) => {}
+            Json::Str(s) if s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("false") => {}
+            _ => return Err(v_err(format!("参数 {} 必须是布尔值", keys[0]))),
+        }
+    }
+    Ok(())
+}
+
+fn validate_native_args(tool: &str, args: &Json) -> Result<(), (String, String)> {
+    if !matches!(args, Json::Obj(_)) {
+        return Err(v_err("参数 args 必须是 JSON 对象"));
+    }
+    match tool {
+        "fs_list" => {
+            val_optional_str(args, &["path"], 1000)?;
+        }
+        "fs_read" => {
+            val_required_str(args, &["path"], "文件路径", 1000)?;
+            val_optional_number(args, &["start_line", "startLine"])?;
+            val_optional_number(args, &["end_line", "endLine"])?;
+            val_optional_number(args, &["max_chars", "maxChars"])?;
+        }
+        "fs_search" => {
+            val_required_str(args, &["query"], "搜索关键词", 200)?;
+            val_optional_str(args, &["path"], 1000)?;
+            val_optional_number(args, &["max_results", "maxResults"])?;
+        }
+        "fs_write" => {
+            val_required_str(args, &["path"], "文件路径", 1000)?;
+            let v = get_any(args, &["content"]).ok_or_else(|| v_err("缺少必填参数 content（写入内容）"))?;
+            let content = match v {
+                Json::Str(s) => s,
+                _ => return Err(v_err("参数 content 必须是字符串")),
+            };
+            if content.encode_utf16().count() > 500_000 {
+                return Err(v_err("单次写入内容超过 50 万字符上限，请拆分写入"));
+            }
+            val_optional_bool(args, &["overwrite"])?;
+            val_optional_bool(args, &["append"])?;
+        }
+        "fs_edit" => {
+            val_required_str(args, &["path"], "文件路径", 1000)?;
+            val_required_str(args, &["old_text", "oldText"], "原文本", 100_000)?;
+            let v = get_any(args, &["new_text", "newText"]).ok_or_else(|| v_err("缺少必填参数 new_text（替换文本）"))?;
+            let new_text = match v {
+                Json::Str(s) => s,
+                _ => return Err(v_err("参数 new_text 必须是字符串")),
+            };
+            if new_text.encode_utf16().count() > 500_000 {
+                return Err(v_err("参数 new_text 过长（上限 500000 字符）"));
+            }
+            val_optional_bool(args, &["replace_all", "replaceAll"])?;
+        }
+        "fs_delete" => {
+            val_required_str(args, &["path"], "路径", 1000)?;
+            val_optional_bool(args, &["recursive"])?;
+        }
+        "run_command" => {
+            let command = val_required_str(args, &["command"], "命令文本", 20_000)?;
+            if command.encode_utf16().count() > 20_000 {
+                return Err(v_err("命令过长（上限 20000 字符）"));
+            }
+            val_optional_str(args, &["cwd"], 1000)?;
+            val_optional_number(args, &["timeout_ms", "timeoutMs"])?;
+        }
+        _ => return Err(v_err(format!("未注册的原生工具：{}", tool))),
+    }
+    Ok(())
+}
+
+fn arg_to_native(args: &Json, mode: &str, workspace_root: &str) -> Json {
+    let mut out: Vec<(String, Json)> = Vec::new();
+    let set = |out: &mut Vec<(String, Json)>, key: &str, val: Json| {
+        out.retain(|(k, _)| k != key);
+        out.push((key.to_string(), val));
+    };
+    if let Json::Obj(items) = args {
+        for (k, v) in items {
+            let nk = match k.as_str() {
+                "start_line" => "startLine",
+                "end_line" => "endLine",
+                "max_chars" => "maxChars",
+                "max_results" => "maxResults",
+                "old_text" => "oldText",
+                "new_text" => "newText",
+                "replace_all" => "replaceAll",
+                "timeout_ms" => "timeoutMs",
+                "mode" | "workspaceRoot" => continue,
+                other => other,
+            };
+            set(&mut out, nk, v.clone());
+        }
+    }
+    set(&mut out, "mode", Json::Str(mode.to_string()));
+    set(&mut out, "workspaceRoot", Json::Str(workspace_root.to_string()));
+    Json::Obj(out)
+}
+
+// ---------------------------------------------------------------------------
+// Execution + envelope
+// ---------------------------------------------------------------------------
+
+fn file_label(path: &str) -> String {
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    trimmed
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(path)
+        .to_string()
+}
+
+fn flatten_line(s: &str, max: usize) -> String {
+    let flat = s.replace(['\r', '\n', '\t'], " ");
+    let joined = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+    if joined.chars().count() > max {
+        let mut out: String = joined.chars().take(max).collect();
+        out.push('…');
+        out
+    } else {
+        joined
+    }
+}
+
+fn build_artifacts(tool: &str, res: &Json) -> Vec<Json> {
+    let path = res.str_field("path");
+    let mut out: Vec<Json> = Vec::new();
+    match tool {
+        "fs_write" => {
+            if !path.is_empty() {
+                let action = if res.bool_field("appended") {
+                    "appended"
+                } else if res.bool_field("existed") {
+                    "overwritten"
+                } else {
+                    "created"
+                };
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("file".to_string())),
+                    ("label", Json::Str(file_label(&path))),
+                    ("path", Json::Str(path)),
+                    ("action", Json::Str(action.to_string())),
+                ]));
+            }
+        }
+        "fs_edit" => {
+            if !path.is_empty() {
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("file".to_string())),
+                    ("label", Json::Str(file_label(&path))),
+                    ("path", Json::Str(path)),
+                    ("action", Json::Str("edited".to_string())),
+                ]));
+            }
+        }
+        "fs_delete" => {
+            if !path.is_empty() {
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("deleted".to_string())),
+                    ("label", Json::Str(file_label(&path))),
+                    ("path", Json::Str(path)),
+                    ("action", Json::Str("deleted".to_string())),
+                ]));
+            }
+        }
+        "fs_read" => {
+            if !path.is_empty() {
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("file".to_string())),
+                    ("label", Json::Str(file_label(&path))),
+                    ("path", Json::Str(path)),
+                    ("action", Json::Str("read".to_string())),
+                ]));
+            }
+        }
+        "fs_list" => {
+            if !path.is_empty() {
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("folder".to_string())),
+                    ("label", Json::Str(file_label(&path))),
+                    ("path", Json::Str(path)),
+                    ("action", Json::Str("listed".to_string())),
+                ]));
+            }
+        }
+        "fs_search" => {
+            let root = res.str_field("root");
+            if !root.is_empty() {
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("folder".to_string())),
+                    ("label", Json::Str(format!("搜索：{}", file_label(&root)))),
+                    ("path", Json::Str(root)),
+                    ("action", Json::Str("searched".to_string())),
+                ]));
+            }
+        }
+        "run_command" => {
+            let stdout = res.str_field("stdout");
+            let stderr = res.str_field("stderr");
+            if !stdout.trim().is_empty() || !stderr.trim().is_empty() {
+                let mut text = String::new();
+                if !stdout.trim().is_empty() {
+                    text.push_str("stdout:\n");
+                    text.push_str(&stdout);
+                }
+                if !stderr.trim().is_empty() {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str("stderr:\n");
+                    text.push_str(&stderr);
+                }
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("text".to_string())),
+                    ("label", Json::Str("命令输出".to_string())),
+                    ("text", Json::Str(text)),
+                ]));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn envelope_from_snapshot(snapshot: &Json, fallback_tool: &str, fallback_source: &str) -> Json {
+    let state = snapshot.str_field("state");
+    let ok = state == "succeeded";
+    let tool = {
+        let t = snapshot.str_field("tool");
+        if t.is_empty() { fallback_tool.to_string() } else { t }
+    };
+    let source = {
+        let s = snapshot.str_field("source");
+        if s.is_empty() { fallback_source.to_string() } else { s }
+    };
+    let approval = snapshot.get("approval").cloned().unwrap_or(Json::Null);
+    Json::obj(vec![
+        ("ok", Json::Bool(ok)),
+        ("jobId", Json::Str(snapshot.str_field("id"))),
+        ("tool", Json::Str(tool)),
+        ("source", Json::Str(source)),
+        ("state", Json::Str(state)),
+        ("code", Json::Str(snapshot.str_field("code"))),
+        ("error", Json::Str(snapshot.str_field("error"))),
+        ("durationMs", snapshot.get("durationMs").cloned().unwrap_or(Json::Num(0.0))),
+        ("startedAt", snapshot.get("startedAt").cloned().unwrap_or(Json::Num(0.0))),
+        ("endedAt", snapshot.get("endedAt").cloned().unwrap_or(Json::Num(0.0))),
+        ("approval", approval),
+        ("artifacts", snapshot.get("artifacts").cloned().unwrap_or(Json::Arr(vec![]))),
+        ("logs", snapshot.get("logs").cloned().unwrap_or(Json::Arr(vec![]))),
+        ("result", snapshot.get("result").cloned().unwrap_or(Json::Null)),
+    ])
+}
+
+fn finish_to_envelope(
+    job_id: &str,
+    tool: &str,
+    source: &str,
+    fin: JobFinish,
+) -> Json {
+    match jobs::finish(job_id, fin) {
+        Some(snap) => envelope_from_snapshot(&snap, tool, source),
+        None => err_json("JOB_NOT_FOUND", "任务不存在或已清理"),
+    }
+}
+
+/// Execute a job that is already in `running` state.
+fn execute_resolved(
+    job_id: &str,
+    cancel: &Arc<AtomicBool>,
+    tool: &str,
+    args: &Json,
+    mode: &str,
+    workspace_root: &str,
+) -> Json {
+    if cancel.load(Ordering::SeqCst) {
+        return finish_to_envelope(
+            job_id,
+            tool,
+            "native",
+            JobFinish::cancelled("CANCELLED", "用户取消了任务", "任务已取消"),
+        );
+    }
+    let native_payload = arg_to_native(args, mode, workspace_root);
+    let outcome = server::execute_native_direct(tool, &native_payload, Some(cancel.as_ref()));
+    match outcome {
+        Err(msg) => finish_to_envelope(
+            job_id,
+            tool,
+            "native",
+            JobFinish::failed("TOOL_ERROR", &msg, &msg),
+        ),
+        Ok(res) => {
+            if res.bool_field("cancelled") {
+                jobs::add_log(job_id, "warn", "执行器已响应取消请求并终止进程树");
+                return finish_to_envelope(
+                    job_id,
+                    tool,
+                    "native",
+                    JobFinish {
+                        state: "cancelled".to_string(),
+                        code: "CANCELLED".to_string(),
+                        error: "用户取消了任务".to_string(),
+                        result: Some(res),
+                        summary: "命令已取消".to_string(),
+                    },
+                );
+            }
+            if !res.bool_field("ok") {
+                let error = {
+                    let e = res.str_field("error");
+                    if e.is_empty() { "工具执行失败".to_string() } else { e }
+                };
+                let code = {
+                    let c = res.str_field("code");
+                    if c.is_empty() { "TOOL_ERROR".to_string() } else { c }
+                };
+                jobs::add_log(job_id, "error", &error);
+                return finish_to_envelope(
+                    job_id,
+                    tool,
+                    "native",
+                    JobFinish {
+                        state: "failed".to_string(),
+                        code,
+                        error: error.clone(),
+                        result: Some(res),
+                        summary: error,
+                    },
+                );
+            }
+            if tool == "run_command" {
+                let exit = res.int_field("exitCode", -1);
+                let timed_out = res.bool_field("timedOut");
+                let stdout = flatten_line(&res.str_field("stdout"), 240);
+                let stderr = flatten_line(&res.str_field("stderr"), 160);
+                let mut line = format!("退出码 {}{}", exit, if timed_out { "（超时终止）" } else { "" });
+                if !stdout.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(&stdout);
+                }
+                if !stderr.is_empty() {
+                    line.push_str(" · stderr: ");
+                    line.push_str(&stderr);
+                }
+                jobs::add_log(job_id, if exit == 0 { "info" } else { "warn" }, &line);
+            }
+            let artifacts = build_artifacts(tool, &res);
+            for art in &artifacts {
+                jobs::add_artifact(job_id, art.clone());
+            }
+            let summary = if tool == "run_command" {
+                format!(
+                    "退出码 {}{}",
+                    res.int_field("exitCode", -1),
+                    if res.bool_field("timedOut") { "（超时）" } else { "" }
+                )
+            } else {
+                let p = res.str_field("path");
+                if p.is_empty() { String::new() } else { p }
+            };
+            finish_to_envelope(
+                job_id,
+                tool,
+                "native",
+                JobFinish {
+                    state: "succeeded".to_string(),
+                    code: String::new(),
+                    error: String::new(),
+                    result: Some(res),
+                    summary,
+                },
+            )
+        }
+    }
+}
+
+fn pending_envelope(job_id: &str, tool: &str, note: &str) -> Json {
+    Json::obj(vec![
+        ("ok", Json::Bool(true)),
+        ("jobId", Json::Str(job_id.to_string())),
+        ("tool", Json::Str(tool.to_string())),
+        ("source", Json::Str("native".to_string())),
+        ("state", Json::Str("waiting_approval".to_string())),
+        ("code", Json::Str(String::new())),
+        ("error", Json::Str(String::new())),
+        (
+            "approval",
+            Json::obj(vec![
+                ("mode", Json::Str("required".to_string())),
+                ("state", Json::Str("pending".to_string())),
+                ("note", Json::Str(note.to_string())),
+            ]),
+        ),
+        ("message", Json::Str(note.to_string())),
+    ])
+}
+
+/// Fixed pipeline entry for native tools: validate -> policy -> approval -> execute -> envelope -> audit.
+/// Returns `(http_status, body)`.
+pub fn execute_http(payload: &Json) -> (u32, Json) {
+    let mut tool = payload.str_field("tool").trim().to_string();
+    if tool.is_empty() {
+        tool = payload.str_field("name").trim().to_string();
+    }
+    let Some(desc) = (if tool.is_empty() { None } else { native_descriptor(&tool) }) else {
+        return (
+            200,
+            err_json(
+                "UNKNOWN_TOOL",
+                &format!("未注册的工具：{}", if tool.is_empty() { "（缺少 tool）" } else { &tool }),
+            ),
+        );
+    };
+    let title = native_label(&tool);
+    let args = extract_args(payload);
+    let mode = payload.str_field("mode").trim().to_string();
+    let workspace_root = payload.str_field("workspaceRoot").trim().to_string();
+    let session_id = payload.str_field("sessionId").trim().to_string();
+    // Only autoReview actually uses the reviewed flag; other tiers are exempt from review.
+    let reviewed = mode == "autoReview" && payload.bool_field("reviewed");
+    let needs_review = mode == "autoReview" && !reviewed;
+    let approval_mode = {
+        if payload.bool_field("requireApproval") || payload.str_field("approvalMode").trim() == "required" {
+            "required".to_string()
+        } else {
+            "auto".to_string()
+        }
+    };
+    let mut spec = JobSpec::new(&tool, "native", &title, &mode, &session_id, args.clone());
+    spec.id = payload.str_field("jobId");
+    spec.descriptor = Some(desc);
+    spec.reviewed = reviewed;
+    spec.approval_mode = approval_mode.clone();
+    if needs_review && approval_mode != "required" {
+        spec.approval_state = "review_required".to_string();
+        spec.approval_note = "自动审查尚未通过，未执行".to_string();
+    }
+    let handle = jobs::create(spec, "queued", None);
+
+    // 1) argument validation
+    if let Err((code, msg)) = validate_native_args(&tool, &args) {
+        jobs::add_log(&handle.id, "error", &format!("参数校验失败：{}", msg));
+        return (
+            200,
+            finish_to_envelope(&handle.id, &tool, "native", JobFinish::failed(&code, &msg, "参数校验失败")),
+        );
+    }
+
+    // 2) policy check
+    let decision = policy::check_native(&mode, &tool, &args, &workspace_root);
+    if !decision.allowed {
+        jobs::add_log(&handle.id, "error", &format!("权限判定拒绝：{}", decision.message));
+        return (
+            200,
+            finish_to_envelope(
+                &handle.id,
+                &tool,
+                "native",
+                JobFinish::failed(&decision.code, &decision.message, "权限判定拒绝"),
+            ),
+        );
+    }
+
+    // 3) auto-review gate (autoReview 权限必须携带 reviewed=true，不能绕过自动审查器)
+    if needs_review {
+        jobs::add_log(
+            &handle.id,
+            "error",
+            "自动审查未通过：autoReview 模式必须先由自动审查器复核（reviewed=true）",
+        );
+        return (
+            200,
+            finish_to_envelope(
+                &handle.id,
+                &tool,
+                "native",
+                JobFinish::failed(
+                    "AUTO_REVIEW_REQUIRED",
+                    "自动审查尚未通过：自动审查权限下必须先由自动审查器复核（reviewed=true）后才会执行。",
+                    "未复核，拒绝执行",
+                ),
+            ),
+        );
+    }
+
+    // 4) approval gate
+    if approval_mode == "required" {
+        let pending = Json::obj(vec![
+            ("tool", Json::Str(tool.clone())),
+            ("args", args.clone()),
+            ("mode", Json::Str(mode.clone())),
+            ("workspaceRoot", Json::Str(workspace_root.clone())),
+            ("sessionId", Json::Str(session_id.clone())),
+            ("reviewed", Json::Bool(reviewed)),
+        ]);
+        let note = "该工具调用要求人工审批（approvalMode=required）";
+        jobs::mark_waiting_approval(&handle.id, pending, note);
+        return (202, pending_envelope(&handle.id, &tool, note));
+    }
+
+    // 5) execute
+    jobs::mark_running(&handle.id, "开始执行原生工具");
+    let envelope = execute_resolved(&handle.id, &handle.cancel, &tool, &args, &mode, &workspace_root);
+    (200, envelope)
+}
+
+/// Compatibility layer for legacy `/api/fs/*` and `/api/exec`: runs through ToolHost, then returns
+/// the native-shaped result object so old clients and tests keep working.
+pub fn legacy_execute(tool: &str, payload: &Json) -> Result<Json, String> {
+    let args = extract_args(payload);
+    let mode = payload.str_field("mode").trim().to_string();
+    let workspace_root = payload.str_field("workspaceRoot").trim().to_string();
+    let req = Json::obj(vec![
+        ("tool", Json::Str(tool.to_string())),
+        ("args", args),
+        ("mode", Json::Str(mode)),
+        ("workspaceRoot", Json::Str(workspace_root)),
+        ("sessionId", Json::Str("legacy".to_string())),
+        ("approvalMode", Json::Str("auto".to_string())),
+        ("reviewed", Json::Bool(payload.bool_field("reviewed"))),
+    ]);
+    let (_, env) = execute_http(&req);
+    if env.bool_field("ok") {
+        match env.get("result") {
+            Some(Json::Null) | None => Ok(Json::obj(vec![("ok", Json::Bool(true))])),
+            Some(r) => Ok(r.clone()),
+        }
+    } else {
+        match env.get("result") {
+            Some(r @ Json::Obj(_)) if r.get("ok").is_some() => Ok(r.clone()),
+            _ => {
+                let err = env.str_field("error");
+                Ok(Json::obj(vec![
+                    ("ok", Json::Bool(false)),
+                    ("error", Json::Str(if err.is_empty() { "工具执行失败".to_string() } else { err })),
+                ]))
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Approval + tracked external tools
+// ---------------------------------------------------------------------------
+
+pub fn approve_job(id: &str, approved: bool) -> Json {
+    let job_id = id.trim();
+    if job_id.is_empty() {
+        return err_json("INVALID_ARGS", "缺少 jobId");
+    }
+    match jobs::decide_approval(job_id, approved) {
+        ApprovalDecision::NotFound(msg) => err_json("JOB_NOT_FOUND", &msg),
+        ApprovalDecision::Handled(v) => v,
+        ApprovalDecision::Resume { job_id, pending } => {
+            let tool = pending.str_field("tool");
+            let args = pending.get("args").cloned().unwrap_or_else(|| Json::obj(vec![]));
+            let mode = pending.str_field("mode");
+            let root = pending.str_field("workspaceRoot");
+            jobs::mark_running(&job_id, "审批通过，开始执行原生工具");
+            let Some(cancel) = jobs::cancel_flag(&job_id) else {
+                return err_json("JOB_NOT_FOUND", "任务不存在或已清理");
+            };
+            let thread_job_id = job_id.clone();
+            let spawn_res = thread::Builder::new()
+                .name("boundlss-tool".to_string())
+                .spawn(move || {
+                    let _ = execute_resolved(&thread_job_id, &cancel, &tool, &args, &mode, &root);
+                });
+            if spawn_res.is_err() {
+                let _ = jobs::finish(
+                    &job_id,
+                    JobFinish::failed("EXECUTOR_UNAVAILABLE", "无法启动执行线程", "执行线程启动失败"),
+                );
+                return err_json("EXECUTOR_UNAVAILABLE", "无法启动执行线程");
+            }
+            Json::obj(vec![
+                ("ok", Json::Bool(true)),
+                ("jobId", Json::Str(job_id)),
+                ("state", Json::Str("running".to_string())),
+                (
+                    "approval",
+                    Json::obj(vec![
+                        ("mode", Json::Str("required".to_string())),
+                        ("state", Json::Str("approved".to_string())),
+                        ("note", Json::Str("用户已批准执行".to_string())),
+                    ]),
+                ),
+            ])
+        }
+    }
+}
+
+pub fn approve_http(payload: &Json) -> Json {
+    let mut id = payload.str_field("jobId").trim().to_string();
+    if id.is_empty() {
+        id = payload.str_field("id").trim().to_string();
+    }
+    let approved = if payload.get("approved").is_some() || payload.get("approve").is_some() {
+        payload.bool_field("approved") || payload.bool_field("approve")
+    } else {
+        let d = payload.str_field("decision").to_ascii_lowercase();
+        d == "approve" || d == "approved" || d == "allow" || d == "yes"
+    };
+    approve_job(&id, approved)
+}
+
+fn track_begin(payload: &Json) -> Json {
+    let tool = {
+        let t = payload.str_field("tool").trim().to_string();
+        if t.is_empty() { payload.str_field("name").trim().to_string() } else { t }
+    };
+    let source = payload.str_field("source").trim().to_string();
+    let mode = payload.str_field("mode").trim().to_string();
+    let session_id = payload.str_field("sessionId").trim().to_string();
+    let args = payload.get("args").cloned().unwrap_or_else(|| Json::obj(vec![]));
+    let reviewed = mode == "autoReview" && payload.bool_field("reviewed");
+    let needs_review = mode == "autoReview" && !reviewed;
+    if !valid_tool_id(&tool) || tool.starts_with("__") {
+        return err_json("INVALID_ARGS", "工具名称无效（仅允许字母、数字、_ - .，且不能以 __ 开头）");
+    }
+    if source == "native" || !policy::TOOL_SOURCES.contains(&source.as_str()) {
+        return err_json("INVALID_ARGS", &format!("不支持的外部工具来源：{}", source));
+    }
+    if !matches!(args, Json::Obj(_)) {
+        return err_json("INVALID_ARGS", "参数 args 必须是 JSON 对象");
+    }
+    let raw_desc = payload.get("descriptor").filter(|v| matches!(v, Json::Obj(_)));
+    let desc = normalize_external_descriptor(&source, &tool, raw_desc);
+    let title = {
+        let t = desc.str_field("title");
+        if t.trim().is_empty() { tool.clone() } else { t }
+    };
+    let descriptor_changed = {
+        let existing = lock_external()
+            .iter()
+            .find(|t| t.str_field("id") == tool && t.str_field("source") == source)
+            .cloned();
+        if raw_desc.is_some() || existing.is_none() {
+            upsert_external(desc.clone());
+            true
+        } else {
+            false
+        }
+    };
+    if descriptor_changed {
+        events::emit(
+            "tools.updated",
+            "",
+            vec![
+                ("source", Json::Str(source.clone())),
+                ("registered", Json::Arr(vec![Json::Str(tool.clone())])),
+                ("externalCount", Json::Num(lock_external().len() as f64)),
+            ],
+        );
+    }
+    let mut spec = JobSpec::new(&tool, &source, &title, &mode, &session_id, args);
+    spec.id = payload.str_field("jobId");
+    spec.descriptor = Some(desc);
+    spec.reviewed = reviewed;
+    if needs_review {
+        spec.approval_state = "review_required".to_string();
+        spec.approval_note = "自动审查尚未通过，未执行".to_string();
+    }
+    let handle = jobs::create(spec, "queued", None);
+
+    let decision = policy::check_external(&mode, &source, &tool);
+    if !decision.allowed {
+        jobs::add_log(&handle.id, "error", &format!("权限判定拒绝：{}", decision.message));
+        let env = finish_to_envelope(
+            &handle.id,
+            &tool,
+            &source,
+            JobFinish::failed(&decision.code, &decision.message, "权限判定拒绝"),
+        );
+        return env;
+    }
+    if needs_review {
+        jobs::add_log(
+            &handle.id,
+            "error",
+            "自动审查未通过：autoReview 模式必须先由自动审查器复核（reviewed=true）",
+        );
+        return finish_to_envelope(
+            &handle.id,
+            &tool,
+            &source,
+            JobFinish::failed(
+                "AUTO_REVIEW_REQUIRED",
+                "自动审查尚未通过：自动审查权限下必须先由自动审查器复核（reviewed=true）后才会执行。",
+                "未复核，拒绝执行",
+            ),
+        );
+    }
+    jobs::mark_running(&handle.id, "开始执行外部工具");
+    Json::obj(vec![
+        ("ok", Json::Bool(true)),
+        ("jobId", Json::Str(handle.id.clone())),
+        ("tool", Json::Str(tool)),
+        ("source", Json::Str(source)),
+        ("state", Json::Str("running".to_string())),
+        ("startedAt", Json::Num(win::unix_ms_now() as f64)),
+    ])
+}
+
+/// Record an auto-review rejection/failure for a tool call that was NOT executed.
+/// `phase: "review"` on `/api/tools/track`; works for native and external sources alike.
+fn track_review(payload: &Json) -> Json {
+    let tool = {
+        let t = payload.str_field("tool").trim().to_string();
+        if t.is_empty() { payload.str_field("name").trim().to_string() } else { t }
+    };
+    let source = {
+        let s = payload.str_field("source").trim().to_string();
+        if s.is_empty() { "native".to_string() } else { s }
+    };
+    let mode = {
+        let m = payload.str_field("mode").trim().to_string();
+        if m.is_empty() { "autoReview".to_string() } else { m }
+    };
+    let session_id = payload.str_field("sessionId").trim().to_string();
+    let args = payload.get("args").cloned().unwrap_or_else(|| Json::obj(vec![]));
+    if !valid_tool_id(&tool) || tool.starts_with("__") {
+        return err_json("INVALID_ARGS", "工具名称无效（仅允许字母、数字、_ - .，且不能以 __ 开头）");
+    }
+    if !policy::TOOL_SOURCES.contains(&source.as_str()) {
+        return err_json("INVALID_ARGS", &format!("不支持的工具来源：{}", source));
+    }
+    if !policy::is_permission_mode(&mode) {
+        return err_json("UNKNOWN_MODE", "未知权限模式");
+    }
+    if !matches!(args, Json::Obj(_)) {
+        return err_json("INVALID_ARGS", "参数 args 必须是 JSON 对象");
+    }
+    let decision = payload.str_field("decision").trim().to_ascii_lowercase();
+    let failed = matches!(decision.as_str(), "failed" | "fail" | "error" | "blocked_error");
+    let risk = payload.str_field("risk").trim().to_string();
+    let reason = payload.str_field("reason").trim().to_string();
+    let review_error = payload.str_field("error").trim().to_string();
+
+    let (approval_state, code, error_text, summary, note, log_line) = if failed {
+        let detail = if review_error.is_empty() { "未知错误".to_string() } else { review_error.clone() };
+        let err = format!("自动审查失败（{}），该工具未执行。", detail);
+        (
+            "review_failed".to_string(),
+            "AUTO_REVIEW_FAILED".to_string(),
+            err,
+            "自动审查失败，未执行".to_string(),
+            format!("审查器错误：{}", detail),
+            format!("自动审查失败：{}，工具未执行", detail),
+        )
+    } else {
+        let why = if reason.is_empty() { "审查器未说明原因".to_string() } else { reason.clone() };
+        let err = format!("自动审查拒绝 {}：{}", tool, why);
+        let note = if risk.is_empty() {
+            why.clone()
+        } else {
+            format!("风险 {} · {}", risk, why)
+        };
+        let risk_label = if risk.is_empty() { "未标注风险".to_string() } else { risk.clone() };
+        (
+            "denied".to_string(),
+            "AUTO_REVIEW_DENIED".to_string(),
+            err,
+            "自动审查拒绝，未执行".to_string(),
+            note.clone(),
+            format!("自动审查拒绝：{}（{}）", why, risk_label),
+        )
+    };
+
+    let title = {
+        let t = payload.str_field("title").trim().to_string();
+        if !t.is_empty() {
+            t
+        } else if source == "native" {
+            native_label(&tool)
+        } else {
+            tool.clone()
+        }
+    };
+    let mut spec = JobSpec::new(&tool, &source, &title, &mode, &session_id, args);
+    spec.id = payload.str_field("jobId");
+    spec.descriptor = if source == "native" { native_descriptor(&tool) } else { None };
+    spec.reviewed = false;
+    spec.approval_mode = "auto".to_string();
+    spec.approval_state = approval_state.clone();
+    spec.approval_note = note.clone();
+    let handle = jobs::create(spec, "queued", None);
+    jobs::add_log(&handle.id, "error", &log_line);
+    let _env = finish_to_envelope(
+        &handle.id,
+        &tool,
+        &source,
+        JobFinish::failed(&code, &error_text, &summary),
+    );
+    Json::obj(vec![
+        ("ok", Json::Bool(false)),
+        ("recorded", Json::Bool(true)),
+        ("jobId", Json::Str(handle.id)),
+        ("tool", Json::Str(tool)),
+        ("source", Json::Str(source)),
+        ("state", Json::Str("failed".to_string())),
+        ("code", Json::Str(code)),
+        ("error", Json::Str(error_text)),
+        (
+            "approval",
+            Json::obj(vec![
+                ("mode", Json::Str("auto".to_string())),
+                ("state", Json::Str(approval_state)),
+                ("note", Json::Str(note)),
+            ]),
+        ),
+    ])
+}
+
+fn track_finish(payload: &Json) -> Json {
+    let job_id = payload.str_field("jobId").trim().to_string();
+    if job_id.is_empty() {
+        return err_json("INVALID_ARGS", "缺少 jobId");
+    }
+    let Some(existing) = jobs::get(&job_id) else {
+        return err_json("JOB_NOT_FOUND", "任务不存在");
+    };
+    if jobs::is_terminal(&existing.str_field("state")) {
+        return Json::obj(vec![
+            ("ok", Json::Bool(existing.str_field("state") == "succeeded")),
+            ("jobId", Json::Str(job_id)),
+            ("state", Json::Str(existing.str_field("state"))),
+            ("code", Json::Str(existing.str_field("code"))),
+            ("error", Json::Str(existing.str_field("error"))),
+        ]);
+    }
+    let mut state = payload.str_field("state").trim().to_string();
+    if state.is_empty() {
+        state = if payload.bool_field("ok") { "succeeded".to_string() } else { "failed".to_string() };
+    }
+    if !matches!(state.as_str(), "succeeded" | "failed" | "cancelled") {
+        state = "failed".to_string();
+    }
+    let mut code = payload.str_field("code").trim().to_string();
+    let mut error = payload.str_field("error").trim().to_string();
+    if state == "failed" && code.is_empty() {
+        code = "TOOL_ERROR".to_string();
+    }
+    if state == "failed" && error.is_empty() {
+        error = "工具执行失败".to_string();
+    }
+    if state == "cancelled" && code.is_empty() {
+        code = "CANCELLED".to_string();
+    }
+    if state == "cancelled" && error.is_empty() {
+        error = "用户取消了任务".to_string();
+    }
+    let result = payload.get("result").filter(|v| !matches!(v, Json::Null)).cloned();
+    let summary = {
+        let s = payload.str_field("summary");
+        if s.is_empty() { payload.str_field("resultSummary") } else { s }
+    };
+    let fin = JobFinish {
+        state: state.clone(),
+        code,
+        error,
+        result,
+        summary,
+    };
+    match jobs::finish(&job_id, fin) {
+        Some(snap) => Json::obj(vec![
+            ("ok", Json::Bool(snap.str_field("state") == "succeeded")),
+            ("jobId", Json::Str(job_id)),
+            ("state", Json::Str(snap.str_field("state"))),
+            ("code", Json::Str(snap.str_field("code"))),
+            ("error", Json::Str(snap.str_field("error"))),
+        ]),
+        None => err_json("JOB_NOT_FOUND", "任务不存在"),
+    }
+}
+
+pub fn track_http(payload: &Json) -> Json {
+    let phase = {
+        let p = payload.str_field("phase").trim().to_string();
+        if p.is_empty() { "begin".to_string() } else { p }
+    };
+    match phase.as_str() {
+        "begin" => track_begin(payload),
+        "finish" => track_finish(payload),
+        "review" => track_review(payload),
+        "log" => {
+            let job_id = payload.str_field("jobId").trim().to_string();
+            let message = payload.str_field("message");
+            if job_id.is_empty() || message.trim().is_empty() {
+                return err_json("INVALID_ARGS", "log 需要 jobId 与 message");
+            }
+            let level = {
+                let l = payload.str_field("level").trim().to_ascii_lowercase();
+                if l.is_empty() { "info".to_string() } else { l }
+            };
+            let ok = jobs::add_log(&job_id, &level, &message);
+            Json::obj(vec![
+                ("ok", Json::Bool(ok)),
+                ("jobId", Json::Str(job_id)),
+                ("error", Json::Str(if ok { String::new() } else { "任务不存在".to_string() })),
+            ])
+        }
+        "progress" => {
+            let job_id = payload.str_field("jobId").trim().to_string();
+            if job_id.is_empty() {
+                return err_json("INVALID_ARGS", "progress 需要 jobId");
+            }
+            let progress = match payload.get("progress") {
+                Some(Json::Num(n)) if n.is_finite() => *n,
+                _ => -1.0,
+            };
+            let note = payload.str_field("note");
+            let ok = jobs::set_progress(&job_id, progress, &note);
+            Json::obj(vec![
+                ("ok", Json::Bool(ok)),
+                ("jobId", Json::Str(job_id)),
+                ("error", Json::Str(if ok { String::new() } else { "任务不存在或已结束".to_string() })),
+            ])
+        }
+        "artifact" => {
+            let job_id = payload.str_field("jobId").trim().to_string();
+            if job_id.is_empty() {
+                return err_json("INVALID_ARGS", "artifact 需要 jobId");
+            }
+            let artifact = match payload.get("artifact") {
+                Some(v @ Json::Obj(_)) => v.clone(),
+                _ => {
+                    let mut items: Vec<(String, Json)> = Vec::new();
+                    for key in ["kind", "label", "path", "action", "url", "text"] {
+                        if let Some(v) = payload.get(key) {
+                            items.push((key.to_string(), v.clone()));
+                        }
+                    }
+                    Json::Obj(items)
+                }
+            };
+            let ok = jobs::add_artifact(&job_id, artifact);
+            Json::obj(vec![
+                ("ok", Json::Bool(ok)),
+                ("jobId", Json::Str(job_id)),
+                ("error", Json::Str(if ok { String::new() } else { "任务不存在".to_string() })),
+            ])
+        }
+        "cancel" => {
+            let job_id = payload.str_field("jobId").trim().to_string();
+            jobs::request_cancel(&job_id)
+        }
+        other => err_json("INVALID_PHASE", &format!("未知 phase：{}", other)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Jobs / audit / artifact helpers
+// ---------------------------------------------------------------------------
+
+pub fn jobs_list(limit: usize) -> Json {
+    Json::obj(vec![
+        ("ok", Json::Bool(true)),
+        ("jobs", Json::Arr(jobs::list(limit))),
+        ("metrics", jobs::metrics()),
+        ("latestSeq", Json::Num(events::latest_seq() as f64)),
+        ("nowMs", Json::Num(win::unix_ms_now() as f64)),
+    ])
+}
+
+pub fn job_get(id: &str) -> Json {
+    match jobs::get(id) {
+        Some(job) => Json::obj(vec![("ok", Json::Bool(true)), ("job", job)]),
+        None => err_json("JOB_NOT_FOUND", "任务不存在"),
+    }
+}
+
+pub fn jobs_clear() -> Json {
+    let removed = jobs::clear_finished();
+    Json::obj(vec![
+        ("ok", Json::Bool(true)),
+        ("removed", Json::Num(removed as f64)),
+        ("jobs", Json::Arr(jobs::list(0))),
+        ("metrics", jobs::metrics()),
+    ])
+}
+
+pub fn audit_tail(limit: usize) -> Json {
+    let entries = audit::tail(limit);
+    Json::obj(vec![
+        ("ok", Json::Bool(true)),
+        ("entries", Json::Arr(entries)),
+        ("total", Json::Num(audit::count() as f64)),
+        ("file", Json::Str(audit::audit_path().to_string_lossy().to_string())),
+    ])
+}
+
+pub fn open_artifact(payload: &Json) -> Json {
+    let job_id = payload.str_field("jobId").trim().to_string();
+    let path = payload.str_field("path").trim().to_string();
+    if job_id.is_empty() || path.is_empty() {
+        return err_json("INVALID_ARGS", "缺少 jobId 或 path");
+    }
+    let Some(job) = jobs::get(&job_id) else {
+        return err_json("JOB_NOT_FOUND", "任务不存在");
+    };
+    let found = job
+        .get("artifacts")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter().any(|a| {
+                let p = a.str_field("path");
+                !p.is_empty() && p.replace('/', "\\").eq_ignore_ascii_case(&path.replace('/', "\\"))
+            })
+        })
+        .unwrap_or(false);
+    if !found {
+        return err_json("ARTIFACT_NOT_FOUND", "该路径不在任务产物记录中，已拒绝打开");
+    }
+    let target = PathBuf::from(&path);
+    let target = if target.exists() {
+        target
+    } else {
+        match target.parent() {
+            Some(p) if p.exists() => p.to_path_buf(),
+            _ => return err_json("ARTIFACT_MISSING", "产物已不存在"),
+        }
+    };
+    let mut cmd = Command::new("explorer.exe");
+    cmd.arg(format!("/select,{}", target.to_string_lossy()));
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    match cmd.spawn() {
+        Ok(_) => Json::obj(vec![
+            ("ok", Json::Bool(true)),
+            ("jobId", Json::Str(job_id)),
+            ("path", Json::Str(path)),
+        ]),
+        Err(e) => err_json("OPEN_FAILED", &format!("无法打开资源管理器：{}", e)),
+    }
+}
+
+/// Optional helper used by tests / diagnostics.
+#[allow(dead_code)]
+pub fn audit_file_exists() -> bool {
+    fs::metadata(audit::audit_path()).is_ok()
+}
