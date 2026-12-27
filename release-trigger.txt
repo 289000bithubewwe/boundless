@@ -1,3 +1,0 @@
-URL=https://temp.sh/QeRKY/boundlss-v120-payload.tar.gz
-SHA256=086847537c089c4d6ffac5c42a7429fe917e89a66c40c72ecf756d45b0e679e1
-METHOD=POST
