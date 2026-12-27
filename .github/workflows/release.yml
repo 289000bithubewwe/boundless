@@ -54,9 +54,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'payload extract failed' }
           Remove-Item -LiteralPath 'release-trigger.txt' -Force
           Remove-Item -LiteralPath $dest -Force
-          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PWD '.github\ci-release.ps1') *>&1 | Tee-Object -FilePath (Join-Path $PWD 'ci-log.txt')
+          $log = Join-Path $env:RUNNER_TEMP 'ci-log.txt'
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PWD '.github\ci-release.ps1') *>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
+            Copy-Item -LiteralPath $log -Destination (Join-Path $PWD 'ci-log.txt') -Force
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git checkout -B ci-diagnostics
