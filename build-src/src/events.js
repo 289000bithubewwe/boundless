@@ -43,11 +43,21 @@ import {
   syncPlugins,
   installPluginFromFolder,
   installExamplePlugin,
+  installTemplatePlugin,
+  preflightPluginFromFolder,
+  upgradePluginFromFolder,
+  rollbackPluginById,
   removePluginById,
   setPluginEnabled,
   reloadPluginById,
   savePluginConfig,
   scanDshPlugins,
+  pluginPreflightText,
+  invokePluginSlotAction,
+  runPluginInputAction,
+  runPluginCommand,
+  getPluginToolValue,
+  getPluginSlotData,
 } from './plugins.js';
 import {
   initRunCenterOnBoot,
@@ -56,6 +66,7 @@ import {
   setRunCenterNotify,
   handleRunCenterAction,
 } from './run-center.js';
+import { initMcpOnBoot, loadMcp, setMcpUpdateHook, setMcpNotify, runMcpAction } from './mcp.js';
 import { icon } from './icons.js';
 import { escapeHtml as esc } from './markdown.js';
 import {
@@ -605,6 +616,10 @@ function goNewSession() {
 function goView(view) {
   if (!['skills', 'plugins', 'runCenter', 'github', 'subagents', 'tasks', 'workspace'].includes(view)) return;
   if (guardGenerating()) return;
+  if (state.ui.modal?.type === 'settings') {
+    state.ui.modal = null;
+    state.drafts.settings = null;
+  }
   if (view === 'workspace') {
     const id = state.activeWorkspaceId;
     state.ui.workspaceEditId = id;
@@ -622,6 +637,9 @@ function goView(view) {
       showToast(err?.message || '读取插件目录失败', 'error', 3600);
     });
   }
+  if (view === 'plugins' && isLocal()) {
+    void loadMcp({ silent: true });
+  }
   if (view === 'runCenter' && isLocal()) {
     void refreshRunCenter({ silent: false }).catch(() => {});
   }
@@ -630,10 +648,48 @@ function goView(view) {
 /* ---------------------------------- Plugins --------------------------------- */
 
 function openPluginInstallModal() {
-  state.drafts.pluginInstall = { path: '', error: '', busy: false, picking: false };
+  state.drafts.pluginInstall = { mode: 'install', path: '', error: '', busy: false, picking: false, preflight: null, preflightPath: '', preflighting: false };
   state.ui.modal = { type: 'plugin-install' };
   scheduleRender({ immediate: true });
   setTimeout(() => document.getElementById('plugin-install-path')?.focus(), 30);
+}
+
+function openPluginUpgradeModal(id) {
+  const p = (state.plugins || []).find((x) => x.id === id);
+  if (!p) return;
+  state.drafts.pluginInstall = { mode: 'upgrade', id, name: p.name || p.id, path: '', error: '', busy: false, picking: false, preflight: null, preflightPath: '', preflighting: false };
+  state.ui.modal = { type: 'plugin-install' };
+  scheduleRender({ immediate: true });
+  setTimeout(() => document.getElementById('plugin-install-path')?.focus(), 30);
+}
+
+function pluginInstallPathValue() {
+  return String(state.drafts.pluginInstall?.path || '').trim().replace(/^"(.*)"$/, '$1');
+}
+
+async function runPluginPreflight(silent = false) {
+  const d = state.drafts.pluginInstall;
+  if (!d || d.busy || d.preflighting) return null;
+  const path = pluginInstallPathValue();
+  if (!path) {
+    d.error = '请填写或选择插件文件夹路径';
+    scheduleRender({ immediate: true });
+    return null;
+  }
+  d.preflighting = true;
+  d.error = '';
+  if (!silent) scheduleRender({ immediate: true });
+  try {
+    const pf = await preflightPluginFromFolder(path);
+    d.preflight = pf && typeof pf === 'object' ? pf : null;
+    d.preflightPath = path;
+  } catch (err) {
+    d.preflight = null;
+    d.error = err?.message || '预检失败';
+  }
+  d.preflighting = false;
+  if (!silent) scheduleRender({ immediate: true });
+  return d.preflight;
 }
 
 async function pickPluginFolder() {
@@ -653,6 +709,8 @@ async function pickPluginFolder() {
     else if (res && !res.canceled && res.path) {
       d.path = String(res.path);
       d.error = '';
+      d.preflight = null;
+      d.preflightPath = '';
     }
     scheduleRender({ immediate: true });
   } catch (err) {
@@ -665,16 +723,55 @@ async function pickPluginFolder() {
 async function submitPluginInstall() {
   const d = state.drafts.pluginInstall;
   if (!d || d.busy) return;
-  const path = String(d.path || '').trim().replace(/^"(.*)"$/, '$1');
+  const path = pluginInstallPathValue();
   if (!path) {
     d.error = '请填写或选择插件文件夹路径';
     scheduleRender({ immediate: true });
+    return;
+  }
+  const upgrade = d.mode === 'upgrade';
+  if (upgrade) {
+    d.busy = true;
+    d.error = '';
+    scheduleRender({ immediate: true });
+    try {
+      const res = await upgradePluginFromFolder(d.id, path);
+      state.ui.modal = null;
+      state.drafts.pluginInstall = null;
+      scheduleRender({ immediate: true });
+      if (res.rolledBack) {
+        showToast(`新版本激活失败，已自动回滚到旧版本：${res.rollbackReason || '原因未知'}`, 'warn', 5200);
+      } else {
+        showToast(`已升级插件「${res.name || res.id}」${res.version ? ` 到 v${res.version}` : ''}`, 'success', 3200);
+      }
+    } catch (err) {
+      d.busy = false;
+      d.error = err?.message || '升级失败';
+      scheduleRender({ immediate: true });
+      showToast(d.error, 'error', 4200);
+    }
     return;
   }
   d.busy = true;
   d.error = '';
   scheduleRender({ immediate: true });
   try {
+    if (!d.preflight || d.preflightPath !== path) {
+      try {
+        const pf = await preflightPluginFromFolder(path);
+        d.preflight = pf && typeof pf === 'object' ? pf : null;
+        d.preflightPath = path;
+      } catch {
+        // 预检接口不可用时继续走安装接口；真正的清单/能力校验由安装接口强制执行。
+        d.preflight = null;
+      }
+    }
+    if (d.preflight && d.preflight.installable === false) {
+      d.busy = false;
+      d.error = pluginPreflightText(d.preflight) || d.preflight.summary || '预检未通过，不能植入';
+      scheduleRender({ immediate: true });
+      return;
+    }
     const meta = await installPluginFromFolder(path, { replace: false });
     state.ui.modal = null;
     state.drafts.pluginInstall = null;
@@ -687,7 +784,7 @@ async function submitPluginInstall() {
       scheduleRender({ immediate: true });
       openConfirm({
         title: '插件已存在',
-        message: `${msg}\n要用新版本覆盖已植入的插件吗？已有配置会保留。`,
+        message: `${msg}\n要用新版本覆盖已植入的插件吗？已有配置会保留，旧版本会自动备份到 .history 以便回滚。`,
         confirmLabel: '覆盖植入',
         danger: true,
         onOk: async () => {
@@ -854,6 +951,113 @@ async function refreshPluginsWithToast() {
     showToast('插件插槽已刷新', 'success', 2000);
   } catch (err) {
     showToast(err?.message || '刷新插件失败', 'error', 3600);
+  }
+}
+
+async function installOfficialExample(exampleId) {
+  if (!exampleId) return;
+  try {
+    const meta = await installExamplePlugin(exampleId);
+    showToast(`已植入官方示例「${meta.name || meta.id}」`, 'success', 3000);
+  } catch (err) {
+    const msg = err?.message || String(err);
+    showToast(/已存在/.test(msg) ? '该官方示例已经植入过了，可在下方直接启用或升级' : msg, /已存在/.test(msg) ? 'warn' : 'error', 3600);
+  }
+}
+
+async function createStarterTemplatePlugin() {
+  try {
+    const meta = await installTemplatePlugin({});
+    showToast(`已从模板创建插件「${meta.name || meta.id}」，可在插件插槽目录中继续开发`, 'success', 3800);
+  } catch (err) {
+    const msg = err?.message || String(err);
+    showToast(/已存在/.test(msg) ? '模板插件已经创建过了，可在下方直接启用或查看' : msg, /已存在/.test(msg) ? 'warn' : 'error', 4200);
+  }
+}
+
+function confirmRollbackPlugin(id) {
+  const p = (state.plugins || []).find((x) => x.id === id);
+  if (!p) return;
+  openConfirm({
+    title: '回滚插件',
+    message: `确定把「${p.name || p.id}」回滚到最近一次历史备份吗？\n当前版本会先被移除，回滚完成后插件会自动重新启用。`,
+    confirmLabel: '回滚插件',
+    danger: true,
+    onOk: async () => {
+      try {
+        const res = await rollbackPluginById(id);
+        showToast(`已回滚「${p.name || p.id}」${res && res.version ? ` 到 v${res.version}` : ''}`, 'success', 3200);
+      } catch (err) {
+        showToast(err?.message || '回滚失败', 'error', 4200);
+      }
+    },
+  });
+  scheduleRender({ immediate: true });
+}
+
+function pluginComposerApi() {
+  const session = getActiveSession();
+  const onChat = state.view === 'chat' && !!session;
+  return {
+    getDraft: () => (onChat ? session.draft || '' : state.heroDraft || ''),
+    setDraft: (text) => {
+      const val = String(text == null ? '' : text);
+      if (onChat) session.draft = val;
+      else state.heroDraft = val;
+    },
+    toast: (msg, type = 'success') => showToast(msg, type === 'error' ? 'error' : type === 'warn' ? 'warn' : 'success', 3000),
+  };
+}
+
+async function handlePluginSlotAction(trigger) {
+  const host = trigger.closest('[data-plugin-slot]');
+  if (!host) return;
+  const kind = host.dataset.pluginSlot;
+  const pluginId = host.dataset.pluginId;
+  const slotId = host.dataset.slotId;
+  const action = trigger.dataset.pluginAction || 'click';
+  const fields = {};
+  host.querySelectorAll('[data-plugin-field]').forEach((el) => {
+    const key = el.dataset.pluginField;
+    if (!key) return;
+    if (el.type === 'checkbox') fields[key] = !!el.checked;
+    else if (el.type === 'number') fields[key] = el.value === '' ? '' : Number(el.value);
+    else if (el.tagName === 'SELECT' && el.multiple) fields[key] = Array.from(el.selectedOptions).map((o) => o.value);
+    else fields[key] = el.value;
+  });
+  const resultId = host.dataset.resultId || '';
+  const value = kind === 'renderer' && resultId ? getPluginToolValue(resultId) : undefined;
+  try {
+    await invokePluginSlotAction({
+      kind,
+      pluginId,
+      slotId,
+      action,
+      fields,
+      value,
+      data: getPluginSlotData(pluginId, slotId),
+      api: pluginComposerApi(),
+    });
+    if (kind === 'settings') {
+      const d = state.drafts.settings;
+      if (state.ui.modal?.type === 'settings' && d) state.ui.modal = { type: 'settings' };
+    }
+    scheduleRender({ immediate: true });
+  } catch (err) {
+    showToast(err?.message || '插件插槽操作失败', 'error', 3800);
+    scheduleRender({ immediate: true });
+  }
+}
+
+async function handlePluginInputAction(pluginId, slotId) {
+  if (!pluginId || !slotId) return;
+  try {
+    await runPluginInputAction(pluginId, slotId, pluginComposerApi());
+    scheduleRender({ immediate: true });
+    setTimeout(() => focusComposer(), 20);
+  } catch (err) {
+    showToast(err?.message || '插件输入区动作失败', 'error', 3800);
+    scheduleRender({ immediate: true });
   }
 }
 
@@ -2218,6 +2422,23 @@ function applySlashCommand(cmd) {
   focusComposer();
 }
 
+async function handlePluginSlash(cmd) {
+  const name = String(cmd || '').replace(/^\//, '').trim();
+  if (!name) return;
+  const api = pluginComposerApi();
+  const current = api.getDraft();
+  if (current.trim().startsWith(`/${name}`)) api.setDraft('');
+  resetSlash();
+  try {
+    await runPluginCommand(name, '', api);
+    scheduleRender({ immediate: true });
+    focusComposer();
+  } catch (err) {
+    showToast(err?.message || `插件命令 /${name} 执行失败`, 'error', 3800);
+    scheduleRender({ immediate: true });
+  }
+}
+
 function moveSlashIndex(delta) {
   const session = getActiveSession();
   const draft = state.view === 'chat' && session ? session.draft || '' : state.heroDraft || '';
@@ -2283,6 +2504,11 @@ async function handleClick(e) {
   if (link) {
     e.preventDefault();
     await handleOpenLink(link.getAttribute('href') || '');
+    return;
+  }
+  const slotTrigger = target.closest('[data-plugin-action]');
+  if (slotTrigger) {
+    await handlePluginSlotAction(slotTrigger);
     return;
   }
   const el = target.closest('[data-action]');
@@ -2367,6 +2593,24 @@ async function handleClick(e) {
     case 'plugin-install-submit':
       await submitPluginInstall();
       return;
+    case 'plugin-preflight-run':
+      await runPluginPreflight(false);
+      return;
+    case 'plugin-upgrade-open':
+      openPluginUpgradeModal(id);
+      return;
+    case 'plugin-rollback':
+      confirmRollbackPlugin(id);
+      return;
+    case 'plugin-example-install':
+      await installOfficialExample(id);
+      return;
+    case 'plugin-template-create':
+      await createStarterTemplatePlugin();
+      return;
+    case 'plugin-input-action':
+      await handlePluginInputAction(el.dataset.pluginId || '', el.dataset.slotId || '');
+      return;
     case 'plugin-install-example':
       await installExampleWithToast();
       return;
@@ -2397,6 +2641,12 @@ async function handleClick(e) {
       return;
     case 'plugin-scan-install':
       await installScannedPlugin(id, el.dataset.path || '');
+      return;
+    case 'mcp-add':
+    case 'mcp-refresh-all':
+    case 'mcp-refresh':
+    case 'mcp-remove':
+      await runMcpAction(action, el);
       return;
     case 'open-workspace':
       openWorkspaceView(id || state.activeWorkspaceId);
@@ -2689,7 +2939,8 @@ async function handleClick(e) {
       return;
     }
     case 'apply-slash':
-      applySlashCommand(el.dataset.cmd || '');
+      if (el.dataset.pluginCmd === '1' || el.dataset.pluginId) await handlePluginSlash(el.dataset.cmd || '');
+      else applySlashCommand(el.dataset.cmd || '');
       return;
     case 'hero-send':
       await sendFromHero();
@@ -3319,8 +3570,13 @@ function handleInput(e) {
     case 'plugin-install': {
       const d = state.drafts.pluginInstall;
       if (d && target.dataset.field) {
+        const prevPath = d.path;
         d[target.dataset.field] = target.value;
         if (d.error) d.error = '';
+        if (target.dataset.field === 'path' && target.value !== prevPath) {
+          d.preflight = null;
+          d.preflightPath = '';
+        }
       }
       return;
     }
@@ -3390,6 +3646,12 @@ async function handleChange(e) {
       sk.enabled = !!target.checked;
       scheduleRender({ immediate: true });
     }
+    return;
+  }
+  if (ds.change === 'builtin-plugin-toggle') {
+    state.settings.enableBrowser = !!target.checked;
+    scheduleRender({ immediate: true });
+    showToast(target.checked ? '已启用内置无头浏览器插件' : '已停用内置无头浏览器插件', 'success', 2200);
     return;
   }
   if (ds.change === 'plugin-toggle') {
@@ -3702,10 +3964,13 @@ export function mount(appEl, modalEl, toastEl) {
   setPluginUpdateHook(() => scheduleRender());
   setRunCenterUpdateHook(() => scheduleRender());
   setRunCenterNotify((message, type, ms) => showToast(message, type, ms));
+  setMcpUpdateHook(() => scheduleRender());
+  setMcpNotify((message, type, ms) => showToast(message, type, ms));
   renderAll({ forceScroll: false });
   // Load plugin slots and active plugins after first paint; failures are non-fatal.
   void initPluginsOnBoot();
   void initRunCenterOnBoot();
+  initMcpOnBoot();
   try {
     if (isLocal() && state.settings.apiKey && catalogNeedsRefresh()) {
       setTimeout(() => {
@@ -3726,6 +3991,8 @@ export function mount(appEl, modalEl, toastEl) {
       setSubagentUpdateHook(null);
       setRunCenterUpdateHook(null);
       setRunCenterNotify(null);
+      setMcpUpdateHook(null);
+      setMcpNotify(null);
     },
   };
 }

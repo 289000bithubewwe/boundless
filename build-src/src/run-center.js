@@ -15,7 +15,7 @@ const RC_STATE_META = {
   failed: { label: '失败', cls: 'failed' },
   cancelled: { label: '已取消', cls: 'cancelled' },
 };
-const RC_SOURCE_LABEL = { native: '原生', github: 'GitHub', plugin: '插件', subagent: '子智能体', builtin: '内置' };
+const RC_SOURCE_LABEL = { native: '原生', github: 'GitHub', plugin: '插件', subagent: '子智能体', builtin: '内置', mcp: 'MCP' };
 const RC_FILTERS = [
   { id: 'all', label: '全部' },
   { id: 'active', label: '进行中' },
@@ -32,6 +32,7 @@ let pollTimer = null;
 let currentSince = 0;
 let bootPromise = null;
 const trackedControllers = new Map();
+const restoringCheckpoints = new Set();
 
 export function setRunCenterUpdateHook(fn) {
   updateHook = typeof fn === 'function' ? fn : null;
@@ -320,6 +321,25 @@ export async function openArtifact(jobId, path) {
     else rcNotify(data.error || '无法打开产物', 'error', 3200);
   } catch (err) {
     rcNotify(err?.message || '无法打开产物', 'error', 3200);
+  }
+}
+
+export async function restoreCheckpoint(jobId) {
+  const id = String(jobId || '').trim();
+  if (!id) throw new Error('缺少任务编号');
+  if (restoringCheckpoints.has(id)) return null;
+  restoringCheckpoints.add(id);
+  rcUpdate();
+  try {
+    const data = await rcRequest('/api/checkpoints/restore', { method: 'POST', body: { jobId: id } });
+    if (!data || data.ok === false) throw new Error(data?.error || '回滚失败');
+    rcNotify(`已回滚到修改前的状态：${data.summary || id}`, 'success', 3600);
+    await loadJobs({ silent: true });
+    await loadJobDetail(id, { silent: true });
+    return data;
+  } finally {
+    restoringCheckpoints.delete(id);
+    rcUpdate();
   }
 }
 
@@ -767,6 +787,9 @@ function renderJobDetail() {
   const logs = Array.isArray(job.logs) ? job.logs : [];
   const argsSummary = job.argsSummary || '';
   const result = rc.detail && rc.detail.id === job.id ? rc.detail.result : job.result;
+  const checkpoint = result && typeof result === 'object' && result.checkpoint && typeof result.checkpoint === 'object' ? result.checkpoint : null;
+  const canRestore = !!checkpoint && checkpoint.available === true && job.state === 'succeeded';
+  const restoring = restoringCheckpoints.has(job.id);
   const raw = result !== undefined && result !== null ? JSON.stringify(result, null, 2) : '';
   return `<div class="rc-detail-head">
       <div><h3>${badge(job.state)} ${esc(job.title || job.tool || '任务详情')}</h3><p class="rc-detail-id">${esc(job.id)}</p></div>
@@ -775,8 +798,14 @@ function renderJobDetail() {
     <div class="rc-detail-actions">
       ${job.state === 'waiting_approval' ? `<button type="button" class="btn btn-primary btn-sm" data-action="rc-approve" data-job-id="${attr(job.id)}">${icon('check', 14)} 批准执行</button><button type="button" class="btn btn-sm rc-danger" data-action="rc-reject" data-job-id="${attr(job.id)}">${icon('x', 14)} 拒绝</button>` : ''}
       ${!rcIsTerminal(job.state) && job.state !== 'waiting_approval' ? `<button type="button" class="btn btn-sm rc-danger" data-action="rc-cancel" data-job-id="${attr(job.id)}">${icon('stop', 14)} 取消任务</button>` : ''}
+      ${canRestore ? `<button type="button" class="btn btn-sm rc-restore-btn" data-action="rc-restore-checkpoint" data-job-id="${attr(job.id)}" ${restoring ? 'disabled' : ''} title="恢复此次写入 / 编辑 / 删除前的文件状态">${icon('refresh', 14)} ${restoring ? '正在回滚…' : '回滚此次修改'}</button>` : ''}
       <button type="button" class="btn btn-sm" data-action="rc-detail-refresh" data-id="${attr(job.id)}">${icon('refresh', 14)} 刷新详情</button>
     </div>
+    ${
+      checkpoint
+        ? `<div class="rc-checkpoint-line ${canRestore ? '' : 'is-muted'}">${icon('shieldCheck', 14)} <span>检查点：${esc(checkpoint.summary || '已保存修改前状态')}${canRestore ? '，可一键回滚' : checkpoint.available === false ? '（快照不完整，无法回滚）' : ''}</span></div>`
+        : ''
+    }
     ${
       approvalChip(job)
         ? `<div class="rc-approval-line">${approvalChip(job)}${job.approval?.note ? `<span class="rc-approval-note">${esc(job.approval.note)}</span>` : ''}</div>`
@@ -961,6 +990,15 @@ export async function handleRunCenterAction(action, el) {
       return true;
     case 'rc-open-artifact':
       if (jobId && data.path) await openArtifact(jobId, data.path);
+      return true;
+    case 'rc-restore-checkpoint':
+      if (jobId) {
+        try {
+          await restoreCheckpoint(jobId);
+        } catch (err) {
+          rcNotify(`回滚失败：${err?.message || err}`, 'error', 4200);
+        }
+      }
       return true;
     case 'rc-open-text':
       openTextArtifact(jobId, data.index);

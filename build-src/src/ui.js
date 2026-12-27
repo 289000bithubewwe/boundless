@@ -36,7 +36,19 @@ import { icon, brandMark } from './icons.js';
 import { renderMarkdown, escapeHtml as esc, escapeAttr as attr } from './markdown.js';
 import { sessionContextState, getCompressionState } from './agent.js';
 import { subagentStatusLabel, subagentDuration, runningSubagentCount } from './subagents.js';
-import { activePluginCount, pluginRuntimeStats } from './plugins.js';
+import {
+  activePluginCount,
+  pluginRuntimeStats,
+  pluginCommandList,
+  pluginInputActionSlots,
+  pluginPanelSlots,
+  pluginSettingsSlots,
+  pluginRendererForTool,
+  renderPluginSlot,
+  getPluginSlotData,
+  rememberPluginToolValue,
+  pluginPreflightText,
+} from './plugins.js';
 import {
   PERMISSION_MODES,
   permissionInfo,
@@ -45,6 +57,7 @@ import {
   normalizePermissionMode,
 } from './permissions.js';
 import { CHAT_MODES, modeInfo, chatModeCapabilities } from './modes.js';
+import { renderMcpPanel } from './mcp.js';
 import {
   BG_PRESETS,
   bgWheelPoint,
@@ -92,9 +105,19 @@ export function computeSlash(draft, skills, index = 0, dismissed = false) {
   const m = String(draft || '').match(/^\/([a-zA-Z0-9_-]*)$/);
   if (!m || dismissed) return { open: false, items: [], index: 0, query: '' };
   const q = m[1].toLowerCase();
-  const items = (skills || [])
-    .filter((s) => s.enabled && (s.command.startsWith(q) || s.name.toLowerCase().includes(q)))
-    .slice(0, 6);
+  const skillItems = (skills || []).filter((s) => s.enabled && (s.command.startsWith(q) || s.name.toLowerCase().includes(q)));
+  const commandItems = pluginCommandList()
+    .filter((c) => c.name.startsWith(q) || String(c.title || '').toLowerCase().includes(q))
+    .map((c) => ({
+      command: c.name,
+      name: c.title || c.name,
+      description: c.description || `插件「${c.pluginName}」提供的命令`,
+      icon: c.icon || 'terminal',
+      isPluginCommand: true,
+      pluginId: c.pluginId,
+      pluginName: c.pluginName,
+    }));
+  const items = [...commandItems, ...skillItems].slice(0, 8);
   return { open: items.length > 0, items, index: Math.min(Math.max(0, index), Math.max(0, items.length - 1)), query: q };
 }
 
@@ -282,10 +305,10 @@ export function renderSlashMenu(slash) {
   return `<div class="slash-menu" id="slash-menu">
     ${slash.items
       .map(
-        (s, i) => `<button type="button" class="slash-item ${i === slash.index ? 'active' : ''}" data-action="apply-slash" data-cmd="${attr(s.command)}">
+        (s, i) => `<button type="button" class="slash-item ${i === slash.index ? 'active' : ''}" data-action="apply-slash" data-cmd="${attr(s.command)}"${s.isPluginCommand ? ` data-plugin-cmd="1" data-plugin-id="${attr(s.pluginId || '')}"` : ''}>
           <span class="slash-ic">${icon(s.icon || 'sparkles', 16)}</span>
           <span class="slash-main">
-            <span class="slash-name">/${esc(s.command)} <span class="slash-title">${esc(s.name)}</span></span>
+            <span class="slash-name">/${esc(s.command)} <span class="slash-title">${esc(s.name)}</span>${s.isPluginCommand ? `<span class="slash-plugin-tag">插件</span>` : ''}</span>
             <span class="slash-desc">${esc(s.description)}</span>
           </span>
         </button>`,
@@ -546,6 +569,17 @@ function renderModePicker(currentMode) {
   </div>`;
 }
 
+function renderPluginInputActionButtons() {
+  const actions = pluginInputActionSlots();
+  if (!actions.length) return '';
+  return actions
+    .map(
+      (a) =>
+        `<button type="button" class="ghost-chip plugin-input-action" data-action="plugin-input-action" data-plugin-id="${attr(a.pluginId)}" data-slot-id="${attr(a.id)}" title="${attr(`插件「${a.pluginName}」提供的输入区动作`)}">${icon(a.icon || 'puzzle', 14)} ${esc(a.title || a.id)}</button>`,
+    )
+    .join('');
+}
+
 function renderHeroComposer() {
   const settings = state.settings;
   const draft = state.heroDraft || '';
@@ -581,6 +615,7 @@ function renderHeroComposer() {
       <div class="hero-tools">
         ${renderToolChip({ target: 'hero', tool: 'github', capAllowed: caps.github && modeCaps.github, enabled: state.heroTools.github, settingsEnabled: settings.enableGitHub, settingsTitle: '已在设置中关闭 GitHub', iconName: 'github', label: 'GitHub', disabled: busy })}
         ${renderToolChip({ target: 'hero', tool: 'subagents', capAllowed: caps.subagents && modeCaps.subagents, enabled: state.heroTools.subagents, settingsEnabled: settings.enableSubagents, settingsTitle: '已在设置中关闭子智能体', iconName: 'bot', label: '子智能体', disabled: busy })}
+        ${renderPluginInputActionButtons()}
       </div>
     </div>
     <textarea id="composer-input" class="composer-input hero-input" data-input="hero" rows="2" placeholder="告诉 boundlss 你想完成什么… 输入 / 使用技能">${esc(draft)}</textarea>
@@ -631,6 +666,7 @@ function renderChatComposer(session) {
         <div class="chat-tools">
           ${renderToolChip({ target: 'session', tool: 'github', capAllowed: caps.github && modeCaps.github, enabled: session.tools.github, settingsEnabled: settings.enableGitHub, settingsTitle: '已在设置中关闭 GitHub', iconName: 'github', label: 'GitHub', disabled: anyGenerating })}
           ${renderToolChip({ target: 'session', tool: 'subagents', capAllowed: caps.subagents && modeCaps.subagents, enabled: session.tools.subagents, settingsEnabled: settings.enableSubagents, settingsTitle: '已在设置中关闭子智能体', iconName: 'bot', label: '子智能体', disabled: anyGenerating })}
+          ${renderPluginInputActionButtons()}
         </div>
       </div>
       ${quoteDraftHtml}
@@ -694,6 +730,7 @@ function renderHome() {
 /* ----------------------------------- Chat ----------------------------------- */
 
 function toolLabel(name) {
+  if (String(name || '').startsWith('mcp.')) return `MCP 工具 · ${String(name).slice(4)}`;
   return (
     {
       github_search_repos: 'GitHub 仓库搜索',
@@ -708,6 +745,7 @@ function toolLabel(name) {
       fs_edit: '编辑本地文件',
       fs_delete: '删除本地文件',
       run_command: '执行 PowerShell 命令',
+      browser: '无头浏览器',
     }[name] || name
   );
 }
@@ -723,6 +761,8 @@ function toolIcon(name) {
   if (name === 'fs_write' || name === 'fs_edit') return 'edit';
   if (name === 'fs_delete') return 'trash';
   if (name === 'run_command') return 'terminal';
+  if (name === 'browser') return 'globe';
+  if (String(name || '').startsWith('mcp.')) return 'layers';
   return 'bolt';
 }
 
@@ -738,6 +778,19 @@ function toolArgsLine(ev) {
   if (ev.name === 'fs_write') return `${clip(a.path || '', 54)}${a.append ? ' · 追加' : a.overwrite ? ' · 覆盖' : ' · 新建'}`;
   if (ev.name === 'fs_edit') return `${clip(a.path || '', 54)}${a.replace_all ? ' · 全部替换' : ''}`;
   if (ev.name === 'run_command') return clip(a.command || '', 70);
+  if (ev.name === 'browser') {
+    const action = String(a.action || 'browser').toLowerCase();
+    if (action === 'open') return `打开 ${clip(a.url || '', 60)}`;
+    if (action === 'type') return `填写 ${a.ref || a.selector || ''}：${clip(a.text || '', 38)}`;
+    if (action === 'press') return `按键 ${a.key || ''}`;
+    if (action === 'eval') return clip(a.expression || '', 60);
+    if (action === 'screenshot') return a.full_page || a.fullPage ? '整页截图' : '网页截图';
+    if (action === 'scroll') return `滚动 ${a.direction || 'down'}`;
+    if (action === 'wait') return a.selector || a.text ? `等待 ${clip(a.selector || a.text || '', 40)}` : `等待 ${a.ms || 500}ms`;
+    if (a.ref) return `${action} ${a.ref}`;
+    if (a.selector) return `${action} ${clip(a.selector, 44)}`;
+    return action;
+  }
   return clip(JSON.stringify(a), 70);
 }
 
@@ -871,7 +924,26 @@ function renderToolCard(ev) {
     body = runs.length ? `<div class="sub-run-list">${runs.map((r) => renderSubagentRunBlock(r, { compact: true })).join('')}</div>` : `<div class="tool-empty">子智能体尚未开始。</div>`;
   } else if (kind === 'plugin') {
     const pname = ev.result?.pluginName || ev.result?.pluginId || '插件';
-    body = `<div class="tool-result-meta">${icon('puzzle', 13)} ${esc(pname)} · 插件工具 <code>${esc(ev.name)}</code></div><pre class="tool-raw">${esc(clip(ev.resultText || '', 2000))}</pre>`;
+    const renderer = pluginRendererForTool(ev.name);
+    let custom = '';
+    if (renderer) {
+      rememberPluginToolValue(ev.id, ev.result?.value);
+      const rendered = renderPluginSlot('renderer', renderer.pluginId, renderer.id, { value: ev.result?.value, args: ev.arguments, toolName: ev.name });
+      if (rendered.ok) {
+        custom = `<div class="plugin-result-slot" data-plugin-slot="renderer" data-plugin-id="${attr(renderer.pluginId)}" data-slot-id="${attr(renderer.id)}" data-slot-mode="${attr(renderer.mode)}" data-result-id="${attr(ev.id)}">${rendered.html}</div>`;
+      } else {
+        custom = `<div class="plugin-slot-error">${icon('alert', 13)} 插件结果渲染器异常：${esc(clip(rendered.error || '未知错误', 200))}</div>`;
+      }
+    }
+    body = `<div class="tool-result-meta">${icon('puzzle', 13)} ${esc(pname)} · 插件工具 <code>${esc(ev.name)}</code>${renderer ? ` · 自定义渲染 <code>${esc(renderer.id)}</code>` : ''}</div>${custom}<details class="tool-raw-details"${custom ? '' : ' open'}><summary>原始结果</summary><pre class="tool-raw">${esc(clip(ev.resultText || '', 2000))}</pre></details>`;
+  } else if (kind === 'mcp') {
+    const d = ev.result || {};
+    const head = [d.title || '', d.tool || ''].filter(Boolean).join(' · ');
+    body = `<div class="tool-result-meta">${icon('layers', 13)} ${esc(clip(head || 'MCP 工具', 120))}${d.jobId ? ` · 任务 <code>${esc(d.jobId)}</code>` : ''}</div><pre class="tool-raw">${esc(clip(d.text || ev.resultText || '', 4000))}</pre>`;
+  } else if (kind === 'browser') {
+    const d = ev.result || {};
+    const head = [d.action ? `动作 ${d.action}` : '', d.title || '', d.url || ''].filter(Boolean).join(' · ');
+    body = `<div class="tool-result-meta">${icon('globe', 13)} ${esc(clip(head || '无头浏览器', 120))}</div><pre class="tool-raw">${esc(clip(ev.resultText || '', 4000))}</pre>`;
   } else if (ev.error) {
     body = `<div class="error-inline">${icon('alert', 15)}<span>${esc(ev.error)}</span></div>`;
   } else {
@@ -1215,16 +1287,36 @@ function renderInspectorContext(session) {
   </div>`;
 }
 
+function renderPluginPanelPane(slot) {
+  const rendered = renderPluginSlot('panel', slot.pluginId, slot.id, { data: getPluginSlotData(slot.pluginId, slot.id) });
+  const inner = rendered.ok
+    ? rendered.html
+    : `<div class="plugin-slot-error">${icon('alert', 14)}<span>插件面板「${esc(slot.title || slot.id)}」渲染失败：${esc(rendered.error || '未知错误')}</span></div>`;
+  return `<div class="plugin-slot-pane" data-plugin-slot="panel" data-plugin-id="${attr(slot.pluginId)}" data-slot-id="${attr(slot.id)}" data-slot-mode="${attr(slot.mode)}">
+    <div class="plugin-slot-bar"><span class="plugin-slot-bar-name">${icon(slot.icon || 'puzzle', 13)} ${esc(slot.title || slot.id)}</span><span class="plugin-slot-badge">${esc(slot.pluginName)} · ${slot.mode === 'readonly' ? '只读视图' : '交互视图'}</span></div>
+    ${inner}
+  </div>`;
+}
+
 function renderInspector(session) {
   const ws = getWorkspaceForSession(session);
   const tab = state.ui.inspectorTab || 'overview';
-  const tabs = [
+  const baseTabs = [
     ['overview', '概览', 'list'],
     ['artifacts', '产物', 'repo'],
     ['context', '上下文', 'compress'],
   ];
+  const pluginTabs = pluginPanelSlots().map((slot) => ({
+    id: `plugin:${slot.pluginId}:${slot.id}`,
+    label: slot.title || slot.id,
+    icon: slot.icon || 'puzzle',
+    slot,
+  }));
+  const tabs = [...baseTabs, ...pluginTabs.map((t) => [t.id, t.label, t.icon])];
   let body = '';
-  if (tab === 'artifacts') body = renderInspectorArtifacts(session, ws);
+  const activePluginTab = pluginTabs.find((t) => t.id === tab);
+  if (activePluginTab) body = renderPluginPanelPane(activePluginTab.slot);
+  else if (tab === 'artifacts') body = renderInspectorArtifacts(session, ws);
   else if (tab === 'context') body = renderInspectorContext(session);
   else body = renderInspectorOverview(session, ws);
   return `<aside class="inspector ${state.ui.inspectorOpen ? 'open' : ''}" id="inspector" aria-label="任务面板">
@@ -1310,17 +1402,29 @@ function pluginIconUrl(p) {
 
 function renderPluginCard(p) {
   const meta = pluginStatusMeta(p);
-  const blocked = p.compat?.ok === false;
+  const preflight = p.preflight && typeof p.preflight === 'object' ? p.preflight : null;
+  const blocked = p.compat?.ok === false || preflight?.installable === false || p.status === 'blocked';
   const kindLabel = p.kind === 'dsh' ? 'DSH 兼容' : 'boundlss 原生';
+  const isV2 = Number(p.manifestVersion) >= 2;
   const iconUrl = pluginIconUrl(p);
   const tools = Array.isArray(p.tools) ? p.tools : [];
   const caps = [];
   if (p.toolCount) caps.push(`${icon('terminal', 12)} 工具 ${p.toolCount}`);
   if (p.sectionCount) caps.push(`${icon('book', 12)} 提示词 ${p.sectionCount}`);
   if (p.hookCount) caps.push(`${icon('bolt', 12)} 钩子 ${p.hookCount}`);
+  if (p.panelCount) caps.push(`${icon('panelRight', 12)} 右栏 ${p.panelCount}`);
+  if (p.settingsCount) caps.push(`${icon('sliders', 12)} 设置卡 ${p.settingsCount}`);
+  if (p.inputActionCount) caps.push(`${icon('message', 12)} 输入动作 ${p.inputActionCount}`);
+  if (p.rendererCount) caps.push(`${icon('sparkles', 12)} 结果渲染 ${p.rendererCount}`);
+  if (p.commandCount) caps.push(`${icon('terminal', 12)} 命令 ${p.commandCount}`);
+  const declaredCaps = Array.isArray(p.capabilities) ? p.capabilities.filter((c) => typeof c === 'string' && c) : [];
+  const backups = Array.isArray(p.history) ? p.history : [];
+  const backupCount = Math.max(Number(p.backupCount) || 0, backups.length);
+  const preflightProblems = preflight && Array.isArray(preflight.problems) ? preflight.problems : [];
+  const warnings = preflightProblems.filter((x) => x && x.severity !== 'error');
   const canConfig = (Array.isArray(p.configFields) && p.configFields.length > 0) || !!p.hasConfig;
   const shimmed = Array.isArray(p.compat?.shimmed) ? p.compat.shimmed : [];
-  const toggleTitle = blocked ? '该插件依赖不兼容模块，暂不能启用' : p.enabled ? '点击停用' : '点击启用';
+  const toggleTitle = blocked ? '该插件未通过兼容或预检，暂不能启用' : p.enabled ? '点击停用' : '点击启用';
   return `<article class="plugin-card card status-${attr(p.status || 'inactive')} ${blocked ? 'is-blocked' : ''} ${p.enabled ? '' : 'is-off'}" data-plugin-id="${attr(p.id)}">
     <div class="plugin-main">
       <div class="plugin-emblem ${iconUrl ? 'has-img' : ''}">
@@ -1332,83 +1436,169 @@ function renderPluginCard(p) {
           <strong class="plugin-name">${esc(p.name || p.id)}</strong>
           <span class="plugin-version">v${esc(p.version || '0.0.0')}</span>
           <span class="plugin-kind ${p.kind === 'dsh' ? 'dsh' : 'native'}">${esc(kindLabel)}</span>
+          ${isV2 ? `<span class="plugin-kind v2" title="清单 v2：能力声明 + 扩展点 + UI 插槽">${icon('shieldCheck', 11)} 清单 v2</span>` : ''}
           <span class="plugin-status ${attr(meta.cls)}">${meta.cls === 'loading' ? '<span class="spinner-dot sm"></span>' : ''}${esc(meta.label)}</span>
+          <label class="switch plugin-switch" title="${attr(toggleTitle)}">
+            <input type="checkbox" data-change="plugin-toggle" data-id="${attr(p.id)}" ${p.enabled ? 'checked' : ''} ${blocked ? 'disabled' : ''} aria-label="启用 ${attr(p.name || p.id)}">
+            <span class="switch-track"></span>
+          </label>
         </div>
         <p class="plugin-desc">${esc(p.description || '这个插件还没有填写说明。')}</p>
         <div class="plugin-caps">
           ${caps.length ? caps.map((c) => `<span class="plugin-cap">${c}</span>`).join('') : `<span class="plugin-cap ghost">未注册扩展点</span>`}
           ${shimmed.length ? `<span class="plugin-shim" title="运行时兼容层：${attr(shimmed.join('、'))}">${icon('shieldCheck', 12)} 兼容垫片 ${shimmed.length}</span>` : ''}
         </div>
+        ${declaredCaps.length ? `<div class="plugin-declared-caps" title="插件清单 v2 声明的能力；未声明即不可调用"><span class="plugin-declared-label">capabilities</span>${declaredCaps.slice(0, 12).map((c) => `<code class="plugin-cap-code">${esc(c)}</code>`).join('')}${declaredCaps.length > 12 ? `<span class="muted">+${declaredCaps.length - 12}</span>` : ''}</div>` : ''}
         ${tools.length ? `<div class="plugin-tool-chips">${tools.slice(0, 8).map((n) => `<code>${esc(n)}</code>`).join('')}${tools.length > 8 ? `<span class="muted">+${tools.length - 8}</span>` : ''}</div>` : ''}
-        ${p.error ? `<div class="plugin-error">${icon('alert', 14)}<span>${esc(clip(p.error, 260))}</span></div>` : ''}
+        ${preflight && (!preflight.ok || warnings.length) && !p.error ? `<div class="plugin-preflight-line ${preflight.installable === false ? 'bad' : 'warn'}">${icon(preflight.installable === false ? 'alert' : 'info', 13)}<span>${esc(clip(pluginPreflightText(preflight), 260))}</span></div>` : ''}
+        ${p.error ? `<div class="plugin-error">${icon('alert', 14)}<span>${esc(clip(p.error, 320))}</span></div>` : ''}
+        ${warnings.length && !blocked ? `<details class="plugin-preflight-details"><summary>${icon('info', 12)} 预检提示 ${warnings.length} 条</summary><ul>${warnings.slice(0, 6).map((w) => `<li><b>${esc(w.title || '提示')}</b>${w.missing ? ` · 缺什么：${esc(w.missing)}` : ''}${w.reason ? ` · 原因：${esc(w.reason)}` : ''}${w.fix ? ` · 建议：${esc(w.fix)}` : ''}</li>`).join('')}</ul></details>` : ''}
       </div>
-      <div class="plugin-actions">
-        <label class="switch" title="${attr(toggleTitle)}">
-          <input type="checkbox" data-change="plugin-toggle" data-id="${attr(p.id)}" ${p.enabled ? 'checked' : ''} ${blocked ? 'disabled' : ''} aria-label="启用 ${attr(p.name || p.id)}">
-          <span class="switch-track"></span>
-        </label>
-        <div class="plugin-action-row">
-          ${canConfig ? `<button type="button" class="btn btn-sm" data-action="plugin-config-open" data-id="${attr(p.id)}" ${blocked ? 'disabled' : ''}>${icon('sliders', 13)} 配置</button>` : ''}
-          <button type="button" class="btn btn-sm" data-action="plugin-reload" data-id="${attr(p.id)}" ${p.enabled && !blocked ? '' : 'disabled'} title="不重启程序重新加载插件">${icon('refresh', 13)} 重载</button>
-          <button type="button" class="link-btn danger" data-action="plugin-remove-confirm" data-id="${attr(p.id)}">${icon('trash', 13)} 移除</button>
+    </div>
+    <div class="plugin-card-foot">
+      ${backups.length ? `<details class="plugin-history"><summary>历史版本 ${backups.length}</summary><ul>${backups.slice(0, 5).map((h) => `<li><code>${esc(h.version || '未知')}</code><span>${esc(h.time || h.timestamp || h.backupId || '')}</span></li>`).join('')}</ul></details>` : `<span class="plugin-foot-note">${icon('shieldCheck', 12)} 升级前自动备份 · 失败自动回滚</span>`}
+      <div class="plugin-action-row">
+        ${canConfig ? `<button type="button" class="btn btn-sm" data-action="plugin-config-open" data-id="${attr(p.id)}" ${blocked ? 'disabled' : ''}>${icon('sliders', 13)} 配置</button>` : ''}
+        <button type="button" class="btn btn-sm" data-action="plugin-upgrade-open" data-id="${attr(p.id)}" data-name="${attr(p.name || p.id)}" title="选择新版本文件夹升级，保留当前版本备份，失败自动回滚">${icon('upload', 13)} 升级</button>
+        ${backupCount ? `<button type="button" class="btn btn-sm" data-action="plugin-rollback" data-id="${attr(p.id)}" title="回滚到最近一次备份（共 ${backupCount} 个历史备份）">${icon('refresh', 13)} 回滚${backupCount > 1 ? ` (${backupCount})` : ''}</button>` : ''}
+        <button type="button" class="btn btn-sm" data-action="plugin-reload" data-id="${attr(p.id)}" ${p.enabled && !blocked ? '' : 'disabled'} title="不重启程序重新加载插件">${icon('refresh', 13)} 重载</button>
+        <button type="button" class="link-btn danger" data-action="plugin-remove-confirm" data-id="${attr(p.id)}">${icon('trash', 13)} 移除</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderBuiltinBrowserCard() {
+  const enabled = state.settings?.enableBrowser !== false;
+  const statusLabel = enabled ? '运行中' : '已停用';
+  const toggleTitle = enabled ? '点击停用内置无头浏览器' : '点击启用内置无头浏览器';
+  return `<article class="native-plugin-card card${enabled ? '' : ' is-off'}" data-native-plugin="browser">
+    <div class="plugin-main">
+      <div class="plugin-emblem">
+        ${icon('globe', 22)}
+        <span class="plugin-led ${enabled ? 'active' : 'off'}" title="内置${statusLabel}"></span>
+      </div>
+      <div class="plugin-info">
+        <div class="plugin-title-row">
+          <strong class="plugin-name">无头浏览器</strong>
+          <span class="plugin-kind native">Rust 原生 · 内置</span>
+          <span class="plugin-status ${enabled ? 'active' : 'off'}">${statusLabel}</span>
+          <label class="switch plugin-switch" title="${attr(toggleTitle)}">
+            <input type="checkbox" data-change="builtin-plugin-toggle" ${enabled ? 'checked' : ''} aria-label="启用内置无头浏览器">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <p class="plugin-desc">Rust 原生自带浏览器插件：复用系统 Edge / Chrome 无头模式，零额外运行时。给 AI 提供紧凑页面快照、元素引用操作、截图与后台保活复用，完整接入 ToolHost 权限判定、自动审查、审计日志与运行中心。${enabled ? '' : ' 开关已关闭：AI 工具列表与提示词中不再暴露 browser，重新开启立即恢复。'}</p>
+        <div class="plugin-card-meta">
+          <div class="plugin-caps">
+            <span class="plugin-cap">${icon('terminal', 12)} 工具 ${enabled ? 1 : 0}</span>
+            <span class="plugin-cap">${icon('globe', 12)} 后台保活</span>
+            <span class="plugin-cap">${icon('shieldCheck', 12)} 五档权限</span>
+            <span class="plugin-cap">${icon('bolt', 12)} 空闲自动回收</span>
+          </div>
+          <div class="plugin-tool-chips"><code>browser</code></div>
+          <span class="native-plugin-badge">${icon('sparkles', 13)} ${enabled ? '开箱即用' : '开关已关'}</span>
         </div>
       </div>
     </div>
   </article>`;
 }
 
+function renderPluginStarterRow() {
+  const examples = [
+    { id: 'boundlss-text-kit', title: '文本工具', desc: '兼容 DSH 的文本工具，旧插件可直接沿用', icon: 'edit' },
+    { id: 'boundlss-https-query', title: 'HTTPS 查询', desc: '声明 http.fetch，带右侧面板、设置卡与查询工具', icon: 'globe' },
+    { id: 'boundlss-workspace-report', title: '工作区报告生成', desc: '提示词、钩子、命令、右栏、设置与结果渲染全套插槽', icon: 'repo' },
+  ];
+  return `<div class="plugin-starters card">
+    <div class="plugin-starters-head">
+      <div class="plugin-starters-title">
+        <span class="plugin-starters-ic">${icon('sparkles', 15)}</span>
+        <div><strong>官方示例与插件模板</strong><span>点「植入」接入示例，或基于模板新建清单 v2 插件；全部走预检与能力门控。</span></div>
+      </div>
+      <button type="button" class="btn btn-sm" data-action="plugin-template-create" ${!isLocal() ? 'disabled' : ''}>${icon('plus', 13)} 新建插件模板</button>
+    </div>
+    <div class="plugin-starter-grid">
+      ${examples
+        .map(
+          (e) => `<button type="button" class="plugin-starter" data-action="plugin-example-install" data-id="${attr(e.id)}" ${!isLocal() ? 'disabled' : ''}>
+            <span class="plugin-starter-head">
+              <span class="plugin-starter-ic">${icon(e.icon, 16)}</span>
+              <span class="plugin-starter-text"><strong>${esc(e.title)}</strong><small>${esc(e.desc)}</small></span>
+            </span>
+            <span class="plugin-starter-foot">
+              <span class="plugin-starter-code">${esc(e.id)}</span>
+              <span class="plugin-starter-cta">植入 ${icon('chevronRight', 12)}</span>
+            </span>
+          </button>`,
+        )
+        .join('')}
+    </div>
+  </div>`;
+}
+
+function compactPluginsDir(dir) {
+  const s = String(dir || '');
+  const m = s.match(/^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Local\\(.+)$/i);
+  return m ? `%LOCALAPPDATA%\\${m[1]}` : s;
+}
 function renderPluginsView() {
   const stats = pluginRuntimeStats();
   const loading = !!state.ui.pluginsLoading;
   const error = state.ui.pluginsError || '';
   const plugins = state.plugins || [];
+  const builtinCard = isLocal() ? renderBuiltinBrowserCard() : '';
   const pageActions = `<button type="button" class="btn" data-action="plugin-scan-dsh" ${!isLocal() ? 'disabled' : ''}>${icon('search', 15)} 扫描 DSH 插件</button><button type="button" class="btn btn-primary" data-action="plugin-install-open" ${!isLocal() ? 'disabled' : ''}>${icon('plus', 15)} 植入插件</button>`;
-  let body = '';
+  let listHtml = '';
   if (!isLocal()) {
-    body = `<div class="empty-dashed plugin-empty">
+    listHtml = `<div class="empty-dashed plugin-empty">
       <span class="entity-ic">${icon('puzzle', 22)}</span>
       <div><strong>插件插槽只在桌面版开放</strong><p>工作台版无法读写本机插件目录；请在 boundlss 桌面版或自解压安装版里植入插件。</p></div>
     </div>`;
-  } else if (loading && !plugins.length) {
-    body = `<div class="plugin-loading card"><span class="spinner"></span><span>正在读取插件插槽…</span></div>`;
-  } else if (error && !plugins.length) {
-    body = `<div class="plugin-load-error card">
-      <div class="gh-error-head">${icon('alert', 18)}<strong>读取插件目录失败</strong></div>
-      <p>${esc(error)}</p>
-      <button type="button" class="btn btn-sm btn-primary" data-action="plugin-refresh">${icon('refresh', 13)} 重试</button>
-    </div>`;
-  } else if (!plugins.length) {
-    body = `<div class="empty-dashed plugin-empty">
-      <span class="entity-ic">${icon('puzzle', 22)}</span>
-      <div><strong>还没有植入插件</strong><p>挑一个 DSH 插件文件夹插进来，或扫描本机已装的 DeepSeek Harness 插件；装完立即接入工具、提示词与事件钩子。</p></div>
-      <div class="plugin-empty-actions">
-        <button type="button" class="btn btn-primary btn-sm" data-action="plugin-install-open">${icon('folderPlus', 14)} 选择插件文件夹</button>
-        <button type="button" class="btn btn-sm" data-action="plugin-scan-dsh">${icon('search', 14)} 扫描 DSH 插件</button>
-        <button type="button" class="btn btn-sm" data-action="plugin-install-example">${icon('sparkles', 14)} 装个示例试试</button>
-      </div>
-    </div>`;
   } else {
-    body = `<div class="plugin-list">${plugins.map(renderPluginCard).join('')}</div>`;
+    let items = builtinCard;
+    if (loading && !plugins.length) {
+      items += `<div class="plugin-loading card"><span class="spinner"></span><span>正在读取插件插槽…</span></div>`;
+    } else if (error && !plugins.length) {
+      items += `<div class="plugin-load-error card">
+        <div class="gh-error-head">${icon('alert', 18)}<strong>读取插件目录失败</strong></div>
+        <p>${esc(error)}</p>
+        <button type="button" class="btn btn-sm btn-primary" data-action="plugin-refresh">${icon('refresh', 13)} 重试</button>
+      </div>`;
+    } else if (plugins.length) {
+      // 已植入插件紧跟在工坊总览（含官方示例与模板）下方。
+      items += plugins.map(renderPluginCard).join('');
+    }
+    listHtml = `<div class="plugin-list">${items}</div>`;
   }
   return `<section class="view view-page plugins-view">
-    ${pageHead('插件', '把能力像卡带一样插进工作台：兼容 DSH 插件包，植入后立刻变成工具、提示词和事件钩子，停用即摘除。', pageActions)}
+    ${pageHead('插件', '把能力像卡带插进工作台：兼容 DSH 与清单 v2；接入即生效，停用即摘除。', pageActions)}
     <div class="page-body">
       <div class="plugin-deck">
-        <div class="plugin-deck-copy">
-          <span class="plugin-deck-kicker">${icon('puzzle', 14)} 插件插槽</span>
-          <h2>自己的插件工坊</h2>
-          <p>把 DSH 兼容或自带的 ESM 插件插进工作台：启用后立刻变成工具、提示词与事件钩子，停用即摘除。${state.ui.pluginsDir ? `<span class="plugin-dir" title="${attr(state.ui.pluginsDir)}">${icon('folder', 12)} ${esc(clip(state.ui.pluginsDir, 58))}</span>` : ''}</p>
+        <div class="plugin-deck-top">
+          <div class="plugin-deck-copy">
+            <div class="plugin-deck-meta">
+              <span class="plugin-deck-kicker">${icon('puzzle', 14)} 插件插槽</span>
+              ${state.ui.pluginsDir ? `<span class="plugin-dir" title="${attr(state.ui.pluginsDir)}">${icon('folder', 12)}<span class="plugin-dir-path">${esc(compactPluginsDir(state.ui.pluginsDir))}</span></span>` : ''}
+            </div>
+            <div class="plugin-deck-heading">
+              <h2>自己的插件工坊</h2>
+              <p>DSH 兼容 · 清单 v2 · 四类 UI 插槽</p>
+            </div>
+          </div>
+          <div class="plugin-deck-stats">
+            <div class="plugin-stat"><b>${stats.installed}</b><span>已植入</span></div>
+            <div class="plugin-stat live"><b>${stats.active}</b><span>运行中</span></div>
+            <div class="plugin-stat"><b>${stats.tools}</b><span>工具</span></div>
+            <div class="plugin-stat"><b>${stats.sections + stats.hooks}</b><span>提示词 / 钩子</span></div>
+          </div>
         </div>
-        <div class="plugin-deck-stats">
-          <div class="plugin-stat"><b>${stats.installed}</b><span>已植入</span></div>
-          <div class="plugin-stat live"><b>${stats.active}</b><span>运行中</span></div>
-          <div class="plugin-stat"><b>${stats.tools}</b><span>工具</span></div>
-          <div class="plugin-stat"><b>${stats.sections + stats.hooks}</b><span>提示词 / 钩子</span></div>
-        </div>
+        ${isLocal() ? renderPluginStarterRow() : ''}
       </div>
       ${error && plugins.length ? `<div class="plugin-inline-error">${icon('alert', 14)} ${esc(error)} <button type="button" class="link-btn" data-action="plugin-refresh">重新读取</button></div>` : ''}
       ${loading && plugins.length ? `<div class="plugin-inline-loading"><span class="spinner-dot"></span> 正在整理插件插槽…</div>` : ''}
-      ${body}
+      ${listHtml}
+      ${renderMcpPanel()}
     </div>
   </section>`;
 }
@@ -1977,10 +2167,36 @@ function settingsAboutPanel() {
   </div>`;
 }
 
+function settingsPluginsPanel() {
+  const slots = pluginSettingsSlots();
+  const cards = slots
+    .map((slot) => {
+      const data = getPluginSlotData(slot.pluginId, slot.id);
+      const rendered = renderPluginSlot('settings', slot.pluginId, slot.id, { data });
+      const inner = rendered.ok
+        ? rendered.html
+        : `<div class="plugin-slot-error">${icon('alert', 13)}<span>插件设置卡片「${esc(slot.title || slot.id)}」渲染失败：${esc(rendered.error || '未知错误')}</span></div>`;
+      return `<div class="plugin-slot-card card" data-plugin-slot="settings" data-plugin-id="${attr(slot.pluginId)}" data-slot-id="${attr(slot.id)}" data-slot-mode="${attr(slot.mode)}">
+        <div class="plugin-slot-bar"><span class="plugin-slot-bar-name">${icon(slot.icon || 'puzzle', 13)} ${esc(slot.title || slot.id)}</span><span class="plugin-slot-badge">${esc(slot.pluginName)} · ${slot.mode === 'readonly' ? '只读卡片' : '交互卡片'}</span></div>
+        <div class="plugin-slot-card-body">${inner}</div>
+      </div>`;
+    })
+    .join('');
+  return `<div class="settings-section plugin-settings-section">
+    <div class="settings-section-head"><h3>插件设置卡片</h3><p>清单 v2 插件通过 <code>ctx.ui.settings(...)</code> 注册的设置页卡片，可直接在设置里查看与交互。</p></div>
+    ${
+      cards ||
+      `<div class="empty-dashed plugin-settings-empty"><span class="entity-ic">${icon('puzzle', 20)}</span><div><strong>还没有插件提供设置卡片</strong><p>植入「工作区报告生成」示例或使用插件模板，即可看到可交互的设置卡片。</p></div><button type="button" class="btn btn-sm" data-action="go-view" data-view="plugins">${icon('puzzle', 13)} 去插件页</button></div>`
+    }
+  </div>`;
+}
+
 function renderSettingsModal(d) {
+  const pluginSettings = pluginSettingsSlots();
   const tabs = [
     ['model', '模型接入', 'key'],
     ['appearance', '外观', 'palette'],
+    ...(isLocal() || pluginSettings.length ? [['plugins', '插件扩展', 'puzzle']] : []),
     ['github', 'GitHub', 'github'],
     ['generation', '生成与压缩', 'sliders'],
     ['subagents', '子智能体', 'bot'],
@@ -1989,6 +2205,7 @@ function renderSettingsModal(d) {
   ];
   let panel = '';
   if (state.ui.settingsTab === 'appearance') panel = settingsAppearancePanel(d);
+  else if (state.ui.settingsTab === 'plugins') panel = settingsPluginsPanel();
   else if (state.ui.settingsTab === 'github') panel = settingsGithubPanel(d);
   else if (state.ui.settingsTab === 'generation') panel = settingsGenerationPanel(d);
   else if (state.ui.settingsTab === 'subagents') panel = settingsSubagentsPanel(d);
@@ -2121,24 +2338,41 @@ function renderPrimaryModal() {
   }
   if (m.type === 'plugin-install') {
     const d = state.drafts.pluginInstall || { path: '', error: '', busy: false };
+    const upgrade = d.mode === 'upgrade';
+    const pf = d.preflight && typeof d.preflight === 'object' ? d.preflight : null;
+    const pfProblems = pf && Array.isArray(pf.problems) ? pf.problems : [];
+    const pfBlocked = !!(pf && pf.installable === false);
+    const pfHtml = pf
+      ? `<div class="plugin-preflight ${pfProblems.length ? (pfBlocked ? 'bad' : 'warn') : 'ok'}">
+          <div class="plugin-preflight-head">
+            ${icon(pfBlocked ? 'alert' : pfProblems.length ? 'info' : 'shieldCheck', 15)}
+            <strong>${pfBlocked ? (upgrade ? '预检未通过，不能升级' : '预检未通过，不能植入') : pfProblems.length ? (upgrade ? '预检通过（有提示），可以升级' : '预检通过（有提示），可以植入') : (upgrade ? '预检通过，可以升级' : '预检通过，可以植入')}</strong>
+            <span class="plugin-preflight-count">错误 ${Number(pf.errorCount) || 0} · 提示 ${Number(pf.warningCount) || 0}</span>
+          </div>
+          <p class="plugin-preflight-summary">${esc(pf.summary || pluginPreflightText(pf))}</p>
+          ${pfProblems.length ? `<ul class="plugin-preflight-list">${pfProblems.slice(0, 10).map((x) => `<li class="sev-${attr(x.severity || 'warning')}"><b>${esc(x.title || '预检问题')}</b>${x.missing ? `<span><em>缺什么</em>${esc(x.missing)}</span>` : ''}${x.reason ? `<span><em>为什么不能装</em>${esc(x.reason)}</span>` : ''}${x.fix ? `<span><em>建议</em>${esc(x.fix)}</span>` : ''}</li>`).join('')}</ul>` : ''}
+        </div>`
+      : '';
     return `<div class="modal-overlay" data-overlay="plugin-install">
-      <div class="modal medium-modal plugin-modal" role="dialog" aria-modal="true" aria-label="植入插件">
-        <div class="modal-head"><h2>${icon('puzzle', 18)} 植入插件</h2><button type="button" class="icon-btn" data-action="modal-close">${icon('x', 18)}</button></div>
+      <div class="modal medium-modal plugin-modal" role="dialog" aria-modal="true" aria-label="${upgrade ? '升级插件' : '植入插件'}">
+        <div class="modal-head"><h2>${icon(upgrade ? 'upload' : 'puzzle', 18)} ${upgrade ? `升级插件${d.name ? ` · ${esc(d.name)}` : ''}` : '植入插件'}</h2><button type="button" class="icon-btn" data-action="modal-close" ${d.busy ? 'disabled' : ''}>${icon('x', 18)}</button></div>
         <div class="modal-body">
           <div class="plugin-install-note">
             <span class="plugin-install-badge">${icon('folderPlus', 14)} 本地文件夹</span>
-            <p>选一个已有的 DSH 插件目录（含 <code>package.json</code> 与 ESM 入口）或 boundlss 原生插件目录；会整个复制进插件插槽里，不影响原目录。</p>
+            <p>${upgrade ? '选择新版本插件目录（清单 v2：<code>capabilities</code> + <code>contributes</code>）或旧版 DSH 插件目录；升级前会自动备份当前版本，升级失败自动回滚到旧版本。' : '选一个清单 v2 插件目录（<code>plugin.json</code> / <code>package.json</code>）、旧版 DSH 插件目录或 boundlss 原生插件目录；会整个复制进插件插槽，不影响原目录。'}</p>
           </div>
           <div class="field"><span>插件文件夹路径</span>
             <div class="input-with-btn">
-              <input id="plugin-install-path" type="text" data-input="plugin-install" data-field="path" data-key="plugin-install-submit" value="${attr(d.path || '')}" placeholder="例如 C:\\Users\\Asus\\.dsh\\plugins\\dsh-token-saver" spellcheck="false" ${d.busy ? 'disabled' : ''}>
+              <input id="plugin-install-path" type="text" data-input="plugin-install" data-field="path" data-key="plugin-install-submit" value="${attr(d.path || '')}" placeholder="${upgrade ? '选择新版本所在的文件夹' : '例如 C:\\Users\\Asus\\.dsh\\plugins\\dsh-token-saver'}" spellcheck="false" ${d.busy ? 'disabled' : ''}>
               <button type="button" class="btn btn-sm" data-action="plugin-install-pick" ${d.busy ? 'disabled' : ''}>${icon('folder', 14)} 选择文件夹</button>
+              <button type="button" class="btn btn-sm" data-action="plugin-preflight-run" title="只做预检，不改动插件插槽" ${d.busy || d.preflighting ? 'disabled' : ''}>${icon('shieldCheck', 14)} ${d.preflighting ? '预检中…' : '预检'}</button>
             </div>
-            <div class="field-hint">也可以直接填写路径；支持 DSH 的 <code>name / version / description / main / exports</code> 字段。</div>
+            <div class="field-hint">预检会检查清单字段、<code>capabilities</code> 能力声明、<code>contributes</code> 扩展点与兼容性，并明确写出「缺什么 / 为什么不能装」；通过后才能植入或升级。</div>
           </div>
+          ${pfHtml}
           ${d.error ? `<div class="plugin-error">${icon('alert', 14)}<span>${esc(d.error)}</span></div>` : ''}
         </div>
-        <div class="modal-foot"><span class="modal-foot-note">${d.busy ? '<span class="spinner-dot sm"></span> 正在读取插件清单…' : '植入后可随时停用、配置或移除'}</span><div class="modal-foot-actions"><button type="button" class="btn" data-action="modal-close" ${d.busy ? 'disabled' : ''}>取消</button><button type="button" class="btn btn-primary" data-action="plugin-install-submit" ${d.busy ? 'disabled' : ''}>${icon('puzzle', 14)} ${d.busy ? '植入中…' : '植入插件'}</button></div></div>
+        <div class="modal-foot"><span class="modal-foot-note">${d.busy ? '<span class="spinner-dot sm"></span> 正在处理插件…' : upgrade ? '升级失败会自动回滚，历史备份保留在插件插槽 .history 中' : '植入后可随时停用、配置、升级或移除'}</span><div class="modal-foot-actions"><button type="button" class="btn" data-action="modal-close" ${d.busy ? 'disabled' : ''}>取消</button><button type="button" class="btn btn-primary" data-action="plugin-install-submit" ${d.busy ? 'disabled' : ''}>${icon(upgrade ? 'upload' : 'puzzle', 14)} ${d.busy ? (upgrade ? '升级中…' : '植入中…') : upgrade ? '升级插件' : '植入插件'}</button></div></div>
       </div>
     </div>`;
   }

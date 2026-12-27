@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -121,14 +121,14 @@ test('v1.1 platform tool kernel: ToolHost, PermissionBroker, JobCenter, EventBus
     assert.equal(cat.status, 200);
     const c = cat.data;
     assert.equal(c.ok, true);
-    assert.equal(c.version, '1.1.0');
+    assert.equal(c.version, '1.2.0');
     assert.equal(c.toolHost, 'ToolHost');
     assert.deepEqual(c.pipeline, ['validate', 'policy', 'approval', 'execute', 'envelope', 'audit']);
-    assert.equal(c.counts.native, 7);
+    assert.equal(c.counts.native, 8);
     assert.equal(c.counts.total, c.tools.length);
     assert.deepEqual(
       c.tools.filter((x) => x.source === 'native').map((x) => x.id).sort(),
-      ['fs_delete', 'fs_edit', 'fs_list', 'fs_read', 'fs_search', 'fs_write', 'run_command'],
+      ['browser', 'fs_delete', 'fs_edit', 'fs_list', 'fs_read', 'fs_search', 'fs_write', 'run_command'],
     );
     const requiredFields = ['id', 'source', 'inputSchema', 'outputSchema', 'sideEffect', 'timeout', 'cancellable', 'parallelSafe', 'requiredPermission', 'renderer'];
     for (const tool of c.tools) {
@@ -152,9 +152,19 @@ test('v1.1 platform tool kernel: ToolHost, PermissionBroker, JobCenter, EventBus
     assert.equal(byId.run_command.parallelSafe, false);
     assert.equal(byId.run_command.renderer, 'terminal');
     assert.equal(byId.fs_search.cancellable, true);
+    assert.equal(byId.browser.requiredPermission, 'browser');
+    assert.equal(byId.browser.sideEffect, 'network');
+    assert.equal(byId.browser.cancellable, true);
+    assert.equal(byId.browser.parallelSafe, false);
+    assert.equal(byId.browser.renderer, 'browser');
+    assert.equal(byId.browser.title, '无头浏览器');
+    assert.ok(byId.browser.inputSchema.required.includes('action'));
+    assert.ok(Array.isArray(byId.browser.inputSchema.properties.action.enum));
+    assert.ok(byId.browser.inputSchema.properties.action.enum.includes('open'));
+    assert.ok(byId.browser.inputSchema.properties.action.enum.includes('screenshot'));
     assert.deepEqual(c.permissions.map((p) => p.mode), ['chat', 'readOnly', 'workspaceWrite', 'fullAccess', 'autoReview']);
     assert.ok(c.permissions.every((p) => typeof p.fsRead === 'boolean' && typeof p.command === 'boolean' && typeof p.external === 'boolean'));
-    assert.deepEqual(c.sources, ['native', 'github', 'plugin', 'subagent', 'builtin']);
+    assert.deepEqual(c.sources, ['native', 'github', 'plugin', 'subagent', 'builtin', 'mcp']);
   });
 
   await t.test('five permission tiers × native/external tool matrix', async () => {
@@ -263,7 +273,8 @@ test('v1.1 platform tool kernel: ToolHost, PermissionBroker, JobCenter, EventBus
         rows.push([mode, source, allowed]);
       }
     }
-    // Sanity: 5 modes × (7 native + 4 external) = 55 cells, each asserted above.
+    // Sanity: 5 modes × (7 original native tools + 4 external) = 55 cells, each asserted above.
+    // The built-in browser tool is covered end-to-end in its own subtest below.
     assert.equal(rows.length, 55);
     const jobs = await get('/api/jobs/list?limit=100');
     assert.equal(jobs.data.ok, true);
@@ -767,5 +778,115 @@ test('v1.1 platform tool kernel: ToolHost, PermissionBroker, JobCenter, EventBus
     assert.ok(legacy.some((e) => e.tool === 'fs_write' && e.ok === true), 'legacy fs_write audited');
     assert.ok(legacy.some((e) => e.tool === 'run_command' && e.ok === true), 'legacy /api/exec audited');
     assert.ok(legacy.some((e) => e.tool === 'fs_write' && e.ok === false), 'legacy denied write audited');
+  });
+
+  await t.test('native headless browser plugin: snapshot, refs, permissions, screenshot, new tab, audit', async () => {
+    const page1 = path.join(ws, 'browser-page-1.html');
+    const page2 = path.join(ws, 'browser-page-2.html');
+    fs.writeFileSync(
+      page1,
+      `<!doctype html><html><head><meta charset="utf-8"><title>Boundlss Browser Test</title></head><body>
+      <h1>Hello Browser</h1><p id="status">idle</p>
+      <button id="btn" onclick="const s=document.getElementById('status'); s.textContent='Clicked '+(++window.n);">Click Me</button>
+      <input id="name" aria-label="Name" placeholder="your name">
+      <button id="sub" onclick="document.getElementById('status').textContent='Submitted: '+document.getElementById('name').value">Submit</button>
+      <select id="color" aria-label="Color"><option value="red">Red</option><option value="blue">Blue</option></select>
+      <button id="show" onclick="document.getElementById('status').textContent='Color: '+document.getElementById('color').value">Show Color</button>
+      <a href="${path.basename(page2)}" target="_blank">Open Page 2</a>
+      <script>window.n=0;</script></body></html>`,
+      'utf8',
+    );
+    fs.writeFileSync(page2, '<!doctype html><html><head><meta charset="utf-8"><title>Page Two</title></head><body><h1>Second Page Content</h1><button>Second Button</button></body></html>', 'utf8');
+    const url1 = pathToFileURL(page1).href;
+    const bro = (args, mode, extra = {}) => execute({ tool: 'browser', args, mode, workspaceRoot: ws, sessionId: 'browser-test', ...extra });
+
+    // chat tier: browser completely blocked
+    let r = await bro({ action: 'open', url: url1 }, 'chat');
+    assert.equal(r.status, 200);
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+    assert.match(r.data.error, /仅对话/);
+
+    // readOnly: open returns a compact snapshot with interactive refs
+    r = await bro({ action: 'open', url: url1 }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.state, 'succeeded');
+    assert.equal(r.data.result.action, 'open');
+    assert.equal(r.data.result.title, 'Boundlss Browser Test');
+    assert.match(r.data.result.text, /Hello Browser/);
+    const refOf = (name) => r.data.result.interactive.find((x) => x.name === name)?.ref;
+    const btnRef = refOf('Click Me');
+    const nameRef = r.data.result.interactive.find((x) => x.tag === 'input' && x.name === 'Name')?.ref;
+    const subRef = refOf('Submit');
+    const colorRef = refOf('Color');
+    const showRef = refOf('Show Color');
+    const linkRef = refOf('Open Page 2');
+    for (const [k, v] of [['btn', btnRef], ['input', nameRef], ['submit', subRef], ['color', colorRef], ['show', showRef], ['link', linkRef]]) {
+      assert.ok(v, `snapshot exposes ${k} ref`);
+    }
+    assert.ok(r.data.jobId);
+    const openJob = await jobDetail(r.data.jobId);
+    assert.equal(openJob.job.tool, 'browser');
+    assert.equal(openJob.job.source, 'native');
+    assert.ok(openJob.job.logs.some((l) => /浏览器动作 open/.test(l.message)), 'browser action logged in JobCenter');
+
+    // readOnly: page mutation actions denied before reaching browser
+    r = await bro({ action: 'click', ref: btnRef }, 'readOnly');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+    assert.match(r.data.error, /只读操作/);
+
+    // workspaceWrite: click, type, select and eval all work through element refs
+    r = await bro({ action: 'click', ref: btnRef }, 'workspaceWrite');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.match(r.data.result.text, /Clicked 1/);
+    r = await bro({ action: 'type', ref: nameRef, text: '小明' }, 'workspaceWrite');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.match(r.data.result.summary, /已填写/);
+    r = await bro({ action: 'click', ref: subRef }, 'workspaceWrite');
+    assert.equal(r.data.ok, true);
+    assert.match(r.data.result.text, /Submitted: 小明/);
+    r = await bro({ action: 'select', ref: colorRef, value: 'Blue' }, 'workspaceWrite');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.target.value, 'blue');
+    r = await bro({ action: 'click', ref: showRef }, 'workspaceWrite');
+    assert.match(r.data.result.text, /Color: blue/);
+    r = await bro({ action: 'eval', expression: 'document.title + " | " + document.getElementById("status").textContent' }, 'workspaceWrite');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.match(r.data.result.text, /Boundlss Browser Test \| Color: blue/);
+
+    // readOnly screenshot: returns a real PNG file and an image artifact in the job
+    r = await bro({ action: 'screenshot' }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.ok(fs.existsSync(r.data.result.path), 'screenshot file exists');
+    const png = fs.readFileSync(r.data.result.path);
+    assert.equal(png.slice(0, 8).toString('hex'), '89504e470d0a1a0a', 'screenshot is a PNG');
+    assert.ok(r.data.artifacts.some((a) => a.kind === 'image' && a.path === r.data.result.path), 'screenshot artifact recorded');
+    const shotJob = await jobDetail(r.data.jobId);
+    assert.ok(shotJob.job.artifacts.some((a) => a.kind === 'image'), 'artifact visible in JobCenter');
+
+    // target=_blank link switches the session to the new tab
+    r = await bro({ action: 'click', ref: linkRef }, 'workspaceWrite');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.newTab, true, 'new tab attached');
+    assert.equal(r.data.result.title, 'Page Two');
+    assert.match(r.data.result.text, /Second Page Content/);
+    r = await bro({ action: 'wait', selector: 'h1', ms: 1500 }, 'readOnly');
+    assert.equal(r.data.ok, true);
+    assert.equal(r.data.result.matched, true);
+
+    // autoReview: gate enforced, reviewed=true executes through the same ToolHost pipeline
+    r = await bro({ action: 'open', url: url1 }, 'autoReview');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'AUTO_REVIEW_REQUIRED');
+    r = await bro({ action: 'open', url: url1 }, 'autoReview', { reviewed: true });
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.approval.state, 'reviewed');
+    assert.equal(r.data.result.title, 'Boundlss Browser Test');
+
+    // close releases the background browser
+    r = await bro({ action: 'close' }, 'readOnly');
+    assert.equal(r.data.ok, true);
+    assert.equal(r.data.result.closed, true);
   });
 });

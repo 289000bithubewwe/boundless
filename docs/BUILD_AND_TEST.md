@@ -110,10 +110,10 @@ npm test
 `package.json` 的 `test` 脚本等价于：
 
 ```text
-node --test --test-concurrency=1 test/core.test.mjs test/ui-local.test.mjs test/ui-workbench.test.mjs test/desktop.test.mjs test/static.test.mjs test/plugins.test.mjs test/kernel.test.mjs
+node --test --test-concurrency=1 test/core.test.mjs test/ui-local.test.mjs test/ui-workbench.test.mjs test/desktop.test.mjs test/static.test.mjs test/plugins.test.mjs test/kernel.test.mjs test/v12.test.mjs
 ```
 
-`--test-concurrency=1` 表示按文件串行；每个文件内部测试用例逐个执行。全套约 55 秒，当前基线 **58 项全部通过**（49 个顶层测试 / 58 个测试点，其中 `kernel.test.mjs` 9 项 v1.1 内核验收、`ui-local.test.mjs` 2 项运行中心 UI 集成测试）。测试全程不驱动真实浏览器，不修改用户的真实桌面快捷方式（临时桌面目录通过环境变量隔离），但会真实启动 `boundlss.exe --server-only` / `--smoke-test` 与安装器窗口，因此请在无残留 `boundlss.exe` 进程时运行。v1.1 内核测试使用临时 `--server-only` 实例，数据目录自动隔离，不会污染 `%LOCALAPPDATA%\boundlss\audit`。
+`--test-concurrency=1` 表示按文件串行；每个文件内部测试用例逐个执行。当前基线 **68 项全部通过**（含 `kernel.test.mjs` 10 项 v1.1 内核验收、`plugins.test.mjs` 7 项 v1.2 插件平台验收、`v12.test.mjs` 6 项 v1.2.0 MCP/检查点/OpenAPI 验收、`ui-local.test.mjs` 2 项运行中心 UI 集成测试）。除 `kernel.test.mjs` 的内置无头浏览器验收会真实启动系统 Edge / Chrome headless（一次性临时 profile，测试结束调用 `browser close`）外，其余测试不驱动真实浏览器自动化工具；测试不修改用户的真实桌面快捷方式（临时桌面目录通过环境变量隔离），但会真实启动 `boundlss.exe --server-only` / `--smoke-test` 与安装器窗口，因此请在无残留 `boundlss.exe` 进程时运行。v1.1 内核测试与插件 v2 测试使用临时 `--server-only` 实例，数据目录自动隔离，不会污染 `%LOCALAPPDATA%\boundlss\audit` 或用户插件目录；`v12.test.mjs` 额外通过 `BOUNDLSS_DATA_DIR` / `BOUNDLSS_CHECKPOINT_DIR` 把检查点与 MCP 配置隔离到临时目录，并用真实 Node stdio 假 MCP 服务验证握手、工具发现、执行、RPC 与移除清理。`desktop.test.mjs` 会校验当前 `boundlss-self-extract.exe` 解压出的 `boundlss.exe` 与 `boundlss-desktop\boundlss.exe` 字节一致，因此**改完 Rust / 前端 / README 后必须重建桌面版与 SFX**，否则该断言会失败。
 
 > 建议在低 CPU 环境让测试以较低优先级运行，例如：
 
@@ -133,8 +133,9 @@ Get-Content test-out.log -Tail 30
 | `ui-workbench.test.mjs` | jsdom 冒烟 | 豆包工作台版宿主 `postMessage` 握手与 RPC，工作台清单/CSP 约束 |
 | `desktop.test.mjs` | 真实进程集成 | PE 头检查（x64、GUI 子系统、无控制台）、源码与体积约束、`--server-only` HTTP 契约（静态资源、404/405/413、HTTPS-only 代理、真实 GitHub API 代理）、`--smoke-test` 真实 WebView2 冒烟、最小化/还原/最大化、托盘后台运行（关闭窗口后进程存活、服务健康、二次启动唤醒、托盘退出）、SFX `--extract-only` 幂等/覆盖/越界拒绝与 GUI 安装器打开关闭、默认端口 `47913` |
 | `static.test.mjs` | 静态不变量 | 工作台清单/CSP/图标；桌面内嵌前端无外链/内联脚本，CSS 无 `url()`/`@import`；Rust 源码安全不变量（HTTPS-only、4 MB 上限、TLS 校验未关闭、右键过滤、文件夹选择、无 `cmd.exe`/外部浏览器）；旧 C# 源码与托管 DLL 已移除 |
-| `plugins.test.mjs` | 后端 + 运行时集成 | 临时 `--server-only` 实例的本地头/同源守卫、示例插件安装/冲突/覆盖/移除、DSH 扫描过滤与兼容预检、沙箱文件 API 与越界拒绝、插件静态资源与 8 个垫片；esbuild + Node 中加载 `plugins.js` 验证工具/提示词/钩子/热重载/清理/权限门控；jsdom 走通插件页卡片、配置、启停、植入、扫描与移除确认 |
-| `kernel.test.mjs` | v1.1 内核集成验收 | 真实 `--server-only` 实例：本地头/Origin 守卫；`/api/tools/catalog` 版本/六段流水线/7 个原生描述符/必填字段/5 档权限/5 种来源；五档权限 ×（7 原生 + 4 外部）= 55 格矩阵与磁盘未改动校验（`autoReview` 格携带 `reviewed:true`）；`autoReview` 联动验收：缺失 `reviewed` 返回 `AUTO_REVIEW_REQUIRED` 且不落盘、`reviewed:true` 记为 `reviewed`、`fullAccess` 记为 `auto`（无需审核）、`phase:"review"` 记录 `AUTO_REVIEW_DENIED / AUTO_REVIEW_FAILED` 失败任务与审计 `allowed:false`；`INVALID_ARGS / UNKNOWN_TOOL / UNKNOWN_MODE / WORKSPACE_SCOPE_DENIED`；审批 202 → 拒绝/批准 → 异步执行、封套、日志、产物；外部工具注册与 `track` 全生命周期（重复 finish 幂等、progress 100、摘要覆盖）；长命令刷新恢复、取消 API < 500 ms、执行器 1 秒内感知、Job Object 杀掉进程树、事件序列；SSE `text/event-stream` 与 `Last-Event-ID` 重连不重放旧事件；审计 tail/export（NDJSON 完整字段、各类结果均有记录、产物打开只接受任务产物）；旧 `/api/fs/*`、`/api/exec` 兼容并写入 `sessionId:"legacy"` 审计 |
+| `plugins.test.mjs` | 后端 + 运行时集成（7 项） | 临时 `--server-only` 实例的本地头/同源守卫、示例插件安装/冲突/覆盖/移除、DSH 扫描过滤与兼容预检、沙箱文件 API 与越界拒绝、插件静态资源与 8 个垫片；esbuild + Node 中加载 `plugins.js` 验证工具/提示词/钩子/热重载/清理/权限门控；jsdom 走通插件页卡片、配置、启停、植入、扫描与移除确认；**v1.2 新增**：清单 v2 预检（能力/贡献点/未知能力/不支持钩子/运行时版本/空贡献提示与「缺什么·为什么不能装」摘要）、安装/升级/回滚与 `.history` 历史备份、3 个官方示例与 4 文件模板、`CAPABILITY_DENIED / CONTRIBUTE_DENIED / SLOT_READONLY / SLOT_INTERACTIVE` 运行时门控、四类 UI 插槽（只读/交互、`view.setData/setDraft/toast`、输入区动作、结果渲染器与斜杠命令）、插件定时器禁用清理、坏插件隔离；jsdom 覆盖插件页 v2 卡片与能力 chip、设置页交互卡片保存、输入区动作写入草稿、`/` 命令、工具结果自定义渲染、预检嵌套结果解包与安装拦截、官方示例/模板按钮热插入 |
+| `kernel.test.mjs` | v1.1 内核集成验收 | 真实 `--server-only` 实例：本地头/Origin 守卫；`/api/tools/catalog` 版本/六段流水线/8 个原生描述符（含 `browser`）/必填字段/5 档权限/6 种来源（含 `mcp`）；五档权限 ×（7 个原有原生 + 4 外部）= 55 格矩阵与磁盘未改动校验（`autoReview` 格携带 `reviewed:true`）；内置无头浏览器全链路（系统 Edge headless：`chat` 拒绝、`readOnly` 快照/ref/只读动作、`readOnly` 拒绝点击、`workspaceWrite` 点击/输入/选择/脚本、PNG 截图与 `image` 产物、`target="_blank"` 新标签页附着、`wait` 选择器、`autoReview` 未复核拒绝与复核放行、`close` 释放）；`autoReview` 联动验收：缺失 `reviewed` 返回 `AUTO_REVIEW_REQUIRED` 且不落盘、`reviewed:true` 记为 `reviewed`、`fullAccess` 记为 `auto`（无需审核）、`phase:"review"` 记录 `AUTO_REVIEW_DENIED / AUTO_REVIEW_FAILED` 失败任务与审计 `allowed:false`；`INVALID_ARGS / UNKNOWN_TOOL / UNKNOWN_MODE / WORKSPACE_SCOPE_DENIED`；审批 202 → 拒绝/批准 → 异步执行、封套、日志、产物；外部工具注册与 `track` 全生命周期（重复 finish 幂等、progress 100、摘要覆盖）；长命令刷新恢复、取消 API < 500 ms、执行器 1 秒内感知、Job Object 杀掉进程树、事件序列；SSE `text/event-stream` 与 `Last-Event-ID` 重连不重放旧事件；审计 tail/export（NDJSON 完整字段、各类结果均有记录、产物打开只接受任务产物）；旧 `/api/fs/*`、`/api/exec` 兼容并写入 `sessionId:"legacy"` 审计 |
+| `v12.test.mjs` | v1.2.0 新能力验收（6 项） | 隔离数据目录启动 `--server-only`：`/api/health`（`edition:"无界"`、`version:"1.2.0"`、`toolHost:"v2"`、`capabilities/endpoints/permissionModes/toolSources`）与 `/api/openapi.json` 3.1 结构、关键路径、安全方案、未知 `/api/*` JSON 404；检查点在 `fs_edit` / `fs_write` 前自动快照、结果携带 `checkpoint`、任务详情与列表可查、回滚恢复原内容、新建文件回滚被删除、缺失任务 `CHECKPOINT_NOT_FOUND`、只读拒绝不落盘；真实 Node stdio 假 MCP 服务（`initialize`、`tools/list`、`tools/call`）经 `/api/mcp/add` 连接并发现 `mcp.test-echo.echo`，`inputSchema` 入 ToolHost 目录，`/api/tools/execute` 全权限执行并产生任务记录，`chat` 档拒绝，`/api/mcp/rpc` 的 `initialize / tools/list / tools/call`（含提权与拒绝路径），重连与移除后工具立即摘除；非法配置返回 `INVALID_ARGS` / `MCP_NOT_FOUND` |
 
 ### 4.2 常用定向运行
 
@@ -143,11 +144,14 @@ cd build-src
 node --test --test-concurrency=1 test/core.test.mjs
 node --test --test-concurrency=1 test/kernel.test.mjs
 node --test --test-concurrency=1 test/plugins.test.mjs
+node --test --test-concurrency=1 --test-name-pattern="local UI v2" test/plugins.test.mjs
 node --test --test-name-pattern="run center" test/ui-local.test.mjs
 node --test --test-name-pattern="tray" test/desktop.test.mjs
 ```
 
-> `desktop.test.mjs` 与 `plugins.test.mjs` 需要先生成 `boundlss.exe`、`boundlss-self-extract.exe`（即先执行 `npm run build:sfx`），否则会因产物缺失或版本过旧失败。
+> `desktop.test.mjs` 与 `plugins.test.mjs` 需要先生成 `boundlss.exe`、`boundlss-self-extract.exe`（即先执行 `npm run build:sfx`），否则会因产物缺失或版本过旧失败。低 CPU 环境构建时建议设置 `CARGO_BUILD_JOBS=2` 并以 `BelowNormal` 优先级运行构建脚本。
+
+> 只改了 Rust 源码（例如 `plugins.rs` 清理 warning 或官方示例 renderer）后，必须重新执行 `npm run build:desktop` 再执行 `npm run build:sfx`（或直接 `npm run build:sfx` 会先构建桌面），否则 `boundlss-desktop\boundlss.exe`、SFX 载荷、`SHA256SUMS.txt` 与测试断言会不一致。
 
 ### 4.3 自检参数
 
@@ -170,6 +174,14 @@ Invoke-RestMethod "http://127.0.0.1:$port/api/tools/execute" -Method Post -Conte
 # 导出工具审计 JSONL（需本地头）
 Invoke-WebRequest "http://127.0.0.1:$port/api/audit/export" -Headers @{ 'X-Boundlss-Local' = '1' } -OutFile "$env:TEMP\boundlss-audit.jsonl"
 
+# 查看 OpenAPI 3.1 文档与健康巡检
+Invoke-RestMethod "http://127.0.0.1:$port/api/health"
+Invoke-RestMethod "http://127.0.0.1:$port/api/openapi.json"
+
+# 查看 MCP 服务与检查点（需本地头）
+Invoke-RestMethod "http://127.0.0.1:$port/api/mcp/list" -Headers @{ 'X-Boundlss-Local' = '1' }
+Invoke-RestMethod "http://127.0.0.1:$port/api/checkpoints/list" -Headers @{ 'X-Boundlss-Local' = '1' }
+
 # 安装器只解压
 .\boundlss-self-extract.exe --extract-only "$env:TEMP\bls-extract-check"
 ```
@@ -178,25 +190,28 @@ Invoke-WebRequest "http://127.0.0.1:$port/api/audit/export" -Headers @{ 'X-Bound
 
 ## 5. 发布新版本清单
 
-1. 修改 `build-src/rust/src/lib.rs` 的 `APP_VERSION`（与 `Cargo.toml` 的 `version` 保持一致）。
+1. 修改 `build-src/rust/src/lib.rs` 的 `APP_VERSION`（与 `Cargo.toml` 的 `version` 保持一致）；若插件平台有破坏性变更，同时修改 `build-src/rust/src/plugins.rs` 与 `build-src/src/plugins.js` 的 `PLUGIN_RUNTIME_VERSION`，并同步官方示例的 `engines.boundlss`（当前为 `>=1.2.0`）。
 2. `npm run build:sfx`（内部会先构建桌面版，把 README 与二进制同步到 `boundlss-desktop/`、仓库根与桌面）。
-3. 运行全套 `npm test` 并保留通过记录。
-4. 更新 `README.md` / `docs/` 中与版本相关的数字（不要写入二进制自身的 SHA256，因为重新打包会改变二进制）。
-5. 提交并打标签（如 `v1.1.0`），推送仓库；在 GitHub Releases 创建同名 Release，上传仓库根的 `boundlss-self-extract.exe` 作为资产，并把 `SHA256` 写入 Release 说明与仓库根 `SHA256SUMS.txt`：
+3. 运行全套 `npm test` 并保留通过记录（当前基线 68 项）。
+4. 更新 `README.md` / `docs/` 中与版本相关的数字（不要写入二进制自身的 SHA256，因为重新打包会改变二进制）；重新计算并覆盖仓库根 `SHA256SUMS.txt`：
+   - 只保留最新构建产物与文档，不保留旧版副本；
+   - 如需显示图示，使用 `docs/assets/` 中随仓库维护的截图与 SVG。
+5. 提交并打标签（如 `v1.2.0`），推送仓库；在 GitHub Releases 创建同名 Release，上传仓库根的 `boundlss-self-extract.exe` 作为资产，并把 `SHA256` 写入 Release 说明与仓库根 `SHA256SUMS.txt`：
 
 ```powershell
 Get-FileHash .\boundlss-self-extract.exe, .\boundlss-desktop\boundlss.exe -Algorithm SHA256
 ```
 
-> v1.1.0 的本地发布流程与 GitHub 推送解耦：先在本地完成构建、测试与 `SHA256SUMS.txt`，确认后再手动推送/发布；若在本地重新构建了 `boundlss-desktop` 或 README，必须重新运行 `npm run build:sfx`，确保 SFX 内嵌载荷与 `boundlss-desktop/`、`SHA256SUMS.txt` 一致。
+> 本地发布流程与 GitHub 推送解耦：先在本地完成构建、测试与 `SHA256SUMS.txt`，确认后再手动推送/发布；若在本地重新构建了 `boundlss-desktop` 或 README，必须重新运行 `npm run build:sfx`，确保 SFX 内嵌载荷与 `boundlss-desktop/`、`SHA256SUMS.txt` 一致。
 
 6. 用另一台干净的 Windows x64 机器下载 Release 资产，双击安装并确认：
    - 原生安装器界面正常、可选择安装目录、可创建桌面快捷方式；
-   - 首次启动显示白色 UI 与蜜桃默认外观；
+   - 首次启动显示白色 UI 与调色器联动的默认外观；
    - 关闭窗口后托盘保留图标，再次启动可唤醒，托盘菜单可退出；
    - 设置中可填写 API Key 并连接模型；
-   - 插件页可安装示例插件并调用其工具；
-   - 运行中心可列出任务、审批/取消、打开产物并导出审计 JSONL；任务卡显示「人工审批 / 自动审查（已复核、已拒绝、审核失败、未复核）/ 完全权限：无需审核」；界面不显示版本号；托盘提示显示运行中任务数并在任务完成时弹出气泡。
+   - 插件页可一键植入 3 个官方示例与插件模板，卡片显示清单 v2 / 兼容徽章与能力 chip；交互设置卡片、右侧面板 Tab、输入区动作与工具结果自定义渲染可用；预检不通过的插件明确显示「缺什么 / 为什么不能装」并阻止植入；停用/启用彻底清理插槽与定时器；升级失败自动回滚；
+   - 运行中心可列出任务、审批/取消、打开产物并导出审计 JSONL；任务卡显示「人工审批 / 自动审查（已复核、已拒绝、审核失败、未复核）/ 完全权限：无需审核」；界面不显示版本号；托盘提示显示运行中任务数并在任务完成时弹出气泡；
+   - v1.2.0 新增：插件页「MCP 双向桥」可添加 stdio MCP 服务并看到已连接与工具 chip，移除二次确认后工具立即从工具表消失；`fs_edit / fs_write / fs_delete` 任务详情出现检查点摘要与「回滚此次修改」，点击后文件内容恢复或新建文件被删除；`GET /api/health` 显示 `edition:"无界"` 与 `toolHost:"v2"`，`GET /api/openapi.json` 可打开完整 3.1 文档。
 
 ## 6. 故障排查
 
@@ -209,4 +224,8 @@ Get-FileHash .\boundlss-self-extract.exe, .\boundlss-desktop\boundlss.exe -Algor
 | `--smoke-test` 超时或页面空白 | 确认系统 WebView2 Runtime 已安装；设置 `BOUNDLSS_RUST_DEBUG=1` 后查看 `%TEMP%\boundlss-rust-debug.log`；检查是否有代理/安全软件拦截 `http://127.0.0.1` |
 | 测试偶发端口占用 | 默认端口 `47913`，占用时自动回退至 `47914–47920`；确认 47913–47920 未被其它服务长期占用 |
 | 安装器界面文字模糊 | 应用为 Per-Monitor DPI 感知；请确认 Windows 显示缩放设置正常，或重新运行 `npm run build:sfx` 使用最新版本 |
+| `desktop.test.mjs` 报 `sfx extracts byte-identical boundlss.exe` | SFX 内嵌载荷比 `boundlss-desktop\boundlss.exe` 旧；重新执行 `npm run build:sfx`（或 `node run-ps.mjs build-self-extract.ps1 -SkipDesktopBuild`）后重算 `SHA256SUMS.txt` |
+| 插件预检失败 / 无法植入 | 打开「植入插件」弹窗查看预检面板的「缺什么 / 为什么不能装 / 建议」；按错误码修正清单（例如在 `capabilities` 补对应能力或在 `contributes` 声明工具名）；详见 [PLUGIN_GUIDE.md](PLUGIN_GUIDE.md) |
+| 插件运行时报 `CAPABILITY_DENIED` / `CONTRIBUTE_DENIED` | 清单 v2 要求能力与贡献点双重声明：先确认 `capabilities` 包含所需能力，再确认 `contributes` 列出具体工具/提示词/钩子/命令/插槽 id，然后重载或重启插件 |
+| 插件插槽报 `SLOT_READONLY` / `SLOT_INTERACTIVE` | 只读插槽不能注册或触发 `onAction`；交互插槽（面板/设置/渲染器）必须提供 `onAction`，输入区动作必须提供 `run`；让清单 `mode` 与运行时注册的 `mode` 保持一致 |
 | GitHub 下载慢 | 可先克隆仓库或使用代理下载 Release 资产；boundlss 自行代理模型请求时会沿用系统（含 VPN）代理设置 |

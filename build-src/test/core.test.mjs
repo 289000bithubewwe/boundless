@@ -80,7 +80,7 @@ function jsonResponse(obj, { status = 200, headers = {} } = {}) {
 test('state: initial state, providers, sanitize and backup restore', () => {
   resetAll();
   assert.equal(APP_NAME, 'boundlss');
-  assert.equal(APP_VERSION, '1.1.0');
+  assert.equal(APP_VERSION, '1.2.0');
   assert.equal(state.settings.provider, 'deepseek');
   assert.equal(state.settings.rememberKeys, false);
   assert.ok(state.workspaces.length >= 1);
@@ -981,8 +981,22 @@ test('permissions: five-tier presets, normalization, capability matrix and polic
   // readOnly: reading / GitHub / subagents allowed; all mutations and commands denied.
   assert.equal(checkToolPermission('readOnly', 'fs_read', { path: 'C:\\any\\a.txt' }, '').allowed, true);
   assert.equal(checkToolPermission('readOnly', 'fs_search', { query: 'x' }, 'C:\\Demo\\ws').allowed, true);
-  assert.equal(checkToolPermission('readOnly', 'github_search_repos', {}, '').allowed, true);
+  assert.ok(checkToolPermission('readOnly', 'github_search_repos', {}, '').allowed, true);
   assert.equal(checkToolPermission('readOnly', 'spawn_subagent', {}, '').allowed, true);
+  // built-in browser: read-only actions allowed under readOnly, page mutations need workspaceWrite+.
+  assert.equal(checkToolPermission('readOnly', 'browser', { action: 'open', url: 'https://example.com' }, '').allowed, true);
+  assert.equal(checkToolPermission('readOnly', 'browser', { action: 'read' }, '').allowed, true);
+  assert.equal(checkToolPermission('readOnly', 'browser', { action: 'screenshot' }, '').allowed, true);
+  for (const action of ['click', 'type', 'press', 'select', 'eval']) {
+    const g = checkToolPermission('readOnly', 'browser', { action, ref: 'e1', text: 'x', key: 'Enter', value: 'a', expression: '1' }, '');
+    assert.equal(g.allowed, false, `readOnly denies browser ${action}`);
+    assert.match(g.message, /只读操作/);
+  }
+  assert.equal(checkToolPermission('workspaceWrite', 'browser', { action: 'click', ref: 'e1' }, '').allowed, true);
+  assert.equal(checkToolPermission('workspaceWrite', 'browser', { action: 'type', ref: 'e1', text: 'x' }, '').allowed, true);
+  assert.equal(checkToolPermission('fullAccess', 'browser', { action: 'eval', expression: '1' }, '').allowed, true);
+  assert.equal(checkToolPermission('autoReview', 'browser', { action: 'click', ref: 'e1' }, '').allowed, true);
+  assert.equal(checkToolPermission('chat', 'browser', { action: 'open', url: 'https://example.com' }, '').allowed, false);
   for (const name of ['fs_write', 'fs_edit', 'fs_delete', 'run_command']) {
     const g = checkToolPermission('readOnly', name, { path: 'a.txt' }, 'C:\\Demo\\ws');
     assert.equal(g.allowed, false, `readOnly denies ${name}`);
@@ -1089,19 +1103,40 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
   assert.deepEqual(namesFor('chat'), []);
   const ro = namesFor('readOnly');
   assert.ok(ro.includes('fs_list') && ro.includes('fs_read') && ro.includes('fs_search'));
+  assert.ok(ro.includes('browser'), 'readOnly exposes the built-in browser');
   assert.ok(ro.includes('github_search_repos') && ro.includes('spawn_subagent'));
   assert.ok(!ro.includes('fs_write') && !ro.includes('fs_edit') && !ro.includes('fs_delete') && !ro.includes('run_command'));
   const ww = namesFor('workspaceWrite');
   assert.ok(ww.includes('fs_write') && ww.includes('fs_edit') && ww.includes('fs_delete'));
+  assert.ok(ww.includes('browser'));
   assert.ok(!ww.includes('run_command'));
   const fa = namesFor('fullAccess');
-  assert.ok(fa.includes('run_command') && fa.includes('fs_delete'));
+  assert.ok(fa.includes('run_command') && fa.includes('fs_delete') && fa.includes('browser'));
   const ar = namesFor('autoReview');
-  assert.ok(ar.includes('run_command') && ar.includes('fs_write'));
+  assert.ok(ar.includes('run_command') && ar.includes('fs_write') && ar.includes('browser'));
   assert.equal(localFsToolDefs('chat').length, 0);
-  assert.equal(localFsToolDefs('readOnly').length, 3);
-  assert.equal(localFsToolDefs('workspaceWrite').length, 6);
-  assert.equal(localFsToolDefs('fullAccess').length, 7);
+  assert.equal(localFsToolDefs('readOnly').length, 4);
+  assert.equal(localFsToolDefs('workspaceWrite').length, 7);
+  assert.equal(localFsToolDefs('fullAccess').length, 8);
+  const browserDef = localFsToolDefs('readOnly').find((d) => d.function?.name === 'browser');
+  assert.ok(browserDef && browserDef.function.parameters.required.includes('action'), 'browser def has action schema');
+  assert.ok(browserDef.function.parameters.properties.action.enum.includes('open'));
+
+  // Built-in browser plugin switch: when off every mode hides the tool, counts drop and calls fail before the bridge.
+  state.settings.enableBrowser = false;
+  try {
+    for (const mode of ['readOnly', 'workspaceWrite', 'fullAccess', 'autoReview']) {
+      assert.ok(!namesFor(mode).includes('browser'), `browser hidden when plugin switch is off (${mode})`);
+      assert.ok(!localFsToolDefs(mode).some((d) => d.function?.name === 'browser'), `browser def omitted when plugin switch is off (${mode})`);
+    }
+    assert.equal(localFsToolDefs('readOnly').length, 3);
+    assert.equal(localFsToolDefs('workspaceWrite').length, 6);
+    assert.equal(localFsToolDefs('fullAccess').length, 7);
+  } finally {
+    state.settings.enableBrowser = true;
+  }
+  assert.equal(sanitizeSettings({ enableBrowser: false }).enableBrowser, false);
+  assert.equal(sanitizeSettings({}).enableBrowser, true);
 
   // Local tool execution re-checks permissions before any bridge call.
   const originalWindow = globalThis.window;
@@ -1114,6 +1149,12 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
     throw new Error(`unexpected fetch ${url}`);
   };
   try {
+    state.settings.enableBrowser = false;
+    const offOut = await executeLocalFsTool('browser', { action: 'read' }, { mode: 'readOnly', workspaceFolder: ws.folderPath });
+    assert.equal(offOut.ok, false);
+    assert.equal(offOut.code, 'PLUGIN_DISABLED');
+    assert.equal(bridgeCalls, 0, 'disabled built-in browser never hits the bridge');
+    state.settings.enableBrowser = true;
     let out = await executeLocalFsTool('fs_write', { path: 'a.txt', content: 'x' }, { mode: 'chat', workspaceFolder: ws.folderPath });
     assert.equal(out.ok, false);
     assert.equal(out.code, 'PERMISSION_DENIED');
@@ -1476,6 +1517,7 @@ test('modes: original office/code presets plus five DSH-style modes with real ca
 
   const minimalTools = buildToolDefs(minimal).map((d) => d.function.name);
   assert.ok(minimalTools.includes('fs_list') && minimalTools.includes('fs_read') && minimalTools.includes('fs_search'));
+  assert.ok(minimalTools.includes('browser'), 'minimal mode keeps the built-in browser');
   assert.ok(minimalTools.includes('run_command'));
   assert.ok(!minimalTools.some((n) => /^fs_(write|edit|delete)$/.test(n)), 'minimal mode exposes no write tools');
   assert.ok(!minimalTools.includes('github_search_repos'), 'minimal mode exposes no GitHub tools');
@@ -1502,7 +1544,7 @@ test('modes: original office/code presets plus five DSH-style modes with real ca
   const chat = createSession({ workspaceId: ws.id, mode: 'chat', permissionMode: 'fullAccess', activate: false });
   const chatTools = buildToolDefs(chat).map((d) => d.function.name);
   assert.ok(chatTools.includes('github_search_repos'), 'chat mode may keep GitHub when allowed');
-  assert.ok(!chatTools.some((n) => /^fs_/.test(n) || n === 'run_command' || n.startsWith('spawn_subagent')), 'chat mode hides local and subagent tools');
+  assert.ok(!chatTools.some((n) => /^fs_/.test(n) || n === 'run_command' || n === 'browser' || n.startsWith('spawn_subagent')), 'chat mode hides local, browser and subagent tools');
   const chatPrompt = buildSystemPrompt(chat, ws, state.settings);
   assert.ok(chatPrompt.includes('当前模式：聊天模式'));
   assert.ok(!chatPrompt.includes('本地文件读取工具：'));

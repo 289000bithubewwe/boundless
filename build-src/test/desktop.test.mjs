@@ -143,7 +143,7 @@ test('desktop bundle: Rust x64 GUI subsystem exe, embedded assets, WebView2 load
   assert.equal(exe.readUInt16LE(pe + 4), 0x8664, 'x64 PE machine');
   assert.equal(exe.readUInt16LE(pe + 24), 0x20b, 'PE32+ optional header');
   assert.equal(exe.readUInt16LE(pe + 24 + 68), 2, 'Windows GUI subsystem (no console window)');
-  assert.ok(exe.length < 2 * 1024 * 1024, `Rust exe stays lightweight: ${exe.length}`);
+  assert.ok(exe.length < 2.5 * 1024 * 1024, `Rust exe stays lightweight (v1.2 MCP + checkpoints + OpenAPI + plugins 2.0): ${exe.length}`);
   assert.ok(exe.includes(Buffer.from('boundlss \u00b7 \u672c\u5730\u667a\u80fd\u5de5\u4f5c\u53f0')), 'embedded UI title present in exe');
   assert.ok(exe.includes(Buffer.from('window.__BOUNDLSS_DESKTOP__')), 'embedded WebView2 bootstrap script present');
   assert.ok(exe.includes(Buffer.from('BOUNDLSS_RUST_DEBUG')) || exe.includes(Buffer.from('desktop-webview2')), 'Rust desktop marker present');
@@ -205,7 +205,7 @@ test('desktop server: embedded static assets, health, guards, 4MB cap, HTTPS pro
   const health = await healthRes.json();
   assert.equal(health.ok, true);
   assert.equal(health.app, 'boundlss');
-  assert.equal(health.version, '1.1.0');
+  assert.equal(health.version, '1.2.0');
   assert.equal(health.proxy, 'https-only');
   assert.ok(!Number.isNaN(Date.parse(health.time)));
 

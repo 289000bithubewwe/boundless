@@ -9,7 +9,7 @@ import {
 import { DEFAULT_CHAT_MODE, normalizeChatMode } from './modes.js';
 
 export const APP_NAME = 'boundlss';
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 export const MAX_STEPS = 8;
 export const MAX_SUBAGENT_STEPS = 6;
 
@@ -725,6 +725,7 @@ function initialSettings() {
     keepRecentMessages: 6,
     enableGitHub: true,
     enableSubagents: true,
+    enableBrowser: true,
     defaultPermissionMode: DEFAULT_PERMISSION_MODE,
     maxSubagents: 3,
     maxSubagentDepth: 1,
@@ -1103,7 +1104,7 @@ export function replaceStateFromBackup(data, { keepSecrets = false, restoreActiv
     const s = { ...derived.settings };
     for (const key of [
       'provider', 'model', 'baseUrl', 'temperature', 'maxTokens', 'contextWindow', 'autoCompress',
-      'compressThreshold', 'keepRecentMessages', 'enableGitHub', 'enableSubagents', 'maxSubagents',
+      'compressThreshold', 'keepRecentMessages', 'enableGitHub', 'enableSubagents', 'enableBrowser', 'maxSubagents',
       'maxSubagentDepth', 'subagentModel', 'customSystemPrompt', 'rememberKeys', 'defaultPermissionMode',
       'bgColor', 'bgIntensity', 'bgDialogTint', 'bgBubbleTint',
     ]) {
@@ -1267,6 +1268,7 @@ export function sanitizeSettings(raw) {
   s.autoCompress = s.autoCompress !== false;
   s.enableGitHub = s.enableGitHub !== false;
   s.enableSubagents = s.enableSubagents !== false;
+  s.enableBrowser = s.enableBrowser !== false;
   s.defaultPermissionMode = normalizePermissionMode(s.defaultPermissionMode, DEFAULT_PERMISSION_MODE);
   if (!isDefaultablePermissionMode(s.defaultPermissionMode)) s.defaultPermissionMode = DEFAULT_PERMISSION_MODE;
   s.rememberKeys = s.rememberKeys === true;

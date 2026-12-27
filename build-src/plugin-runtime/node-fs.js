@@ -1,5 +1,14 @@
 // Node `node:fs` shim backed by boundlss' sandbox filesystem API.
+// 清单 v2 插件必须声明 fs.read / fs.write 才能通过能力门控；旧版兼容插件保持原行为。
+const WRITE_OPS = new Set(['writeFile', 'appendFile', 'mkdir', 'unlink', 'rm', 'rename', 'mkdtemp']);
+function checkCapability(op) {
+  const check = globalThis.__BOUNDLSS_CHECK_CAPABILITY__;
+  if (typeof check !== 'function') return;
+  check(WRITE_OPS.has(op) ? 'fs.write' : 'fs.read');
+}
+
 function call(op, payload) {
+  checkCapability(op);
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/plugins/sandbox/fs', false);
   xhr.setRequestHeader('Content-Type', 'application/json');
@@ -17,6 +26,7 @@ function call(op, payload) {
 }
 
 async function callAsync(op, payload) {
+  checkCapability(op);
   const res = await fetch('/api/plugins/sandbox/fs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-boundlss-local': '1' },
@@ -93,6 +103,7 @@ function encodeWrite(data, enc) {
 }
 
 function existsSync(p) {
+  checkCapability('stat');
   try {
     return !!call('stat', { path: String(p) }).exists;
   } catch {
@@ -123,6 +134,7 @@ function mkdirSync(p, opts) {
   try {
     call('mkdir', { path: String(p), recursive });
   } catch (err) {
+    if (err && /CAPABILITY_DENIED/.test(String(err.message || ''))) throw err;
     if (recursive && existsSync(p)) return;
     throw err;
   }
@@ -178,6 +190,7 @@ function rmSync(p, opts) {
   try {
     call('rm', { path: String(p), recursive });
   } catch (err) {
+    if (err && /CAPABILITY_DENIED/.test(String(err.message || ''))) throw err;
     if (force) return;
     throw err;
   }

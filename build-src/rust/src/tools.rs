@@ -178,6 +178,20 @@ pub fn native_descriptors() -> Vec<Json> {
             r#"{"type":"object","properties":{"command":{"type":"string"},"cwd":{"type":"string"},"timeout_ms":{"type":"integer","description":"1000-60000"}},"required":["command"]}"#,
             r#"{"type":"object","properties":{"ok":{"type":"boolean"},"cwd":{"type":"string"},"exitCode":{"type":"integer"},"timedOut":{"type":"boolean"},"cancelled":{"type":"boolean"},"stdout":{"type":"string"},"stderr":{"type":"string"}},"required":["ok"]}"#,
         ),
+        descriptor(
+            "browser",
+            "无头浏览器",
+            "Rust 原生内置无头浏览器（复用系统 Edge/Chrome，零额外运行时）：打开网页、读取紧凑页面快照、点击/输入/按键/选择/滚动/等待/前进后退/刷新/执行脚本/截图/关闭；后台保活并自动回收。",
+            "browser",
+            "browser",
+            "network",
+            45_000,
+            true,
+            false,
+            "browser",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["open","read","click","type","press","select","scroll","wait","back","forward","reload","eval","screenshot","close"],"description":"浏览器动作"},"url":{"type":"string","description":"open：网址（http/https/file/about:blank）"},"ref":{"type":"string","description":"元素引用（快照中的 e1/e2…）"},"selector":{"type":"string","description":"CSS 选择器（无 ref 时使用）"},"text":{"type":"string","description":"type：输入文本"},"key":{"type":"string","description":"press：按键，如 Enter/Escape/Tab/ArrowDown"},"value":{"type":"string","description":"select：选项值或显示文本"},"direction":{"type":"string","enum":["down","up","top","bottom"],"description":"scroll：方向"},"amount":{"type":"integer","description":"scroll：像素，默认 700"},"ms":{"type":"integer","description":"wait：等待毫秒，50-10000"},"expression":{"type":"string","description":"eval：JavaScript 表达式"},"full_page":{"type":"boolean","description":"screenshot：是否截整页"},"wait_ms":{"type":"integer","description":"动作后等待毫秒，默认 150-350，最大 10000"},"max_chars":{"type":"integer","description":"快照正文最多字符，默认 4000，范围 200-20000"}},"required":["action"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"url":{"type":"string"},"title":{"type":"string"},"text":{"type":"string"},"textLength":{"type":"integer"},"truncated":{"type":"boolean"},"interactive":{"type":"array"},"path":{"type":"string"}},"required":["ok","action"]}"#,
+        ),
     ]
 }
 
@@ -194,6 +208,7 @@ pub fn native_label(id: &str) -> String {
         "fs_edit" => "编辑文件",
         "fs_delete" => "删除文件",
         "run_command" => "运行 PowerShell",
+        "browser" => "无头浏览器",
         _ => id,
     }
     .to_string()
@@ -208,6 +223,7 @@ fn source_default_permission(source: &str) -> &'static str {
         "github" => "network",
         "subagent" => "subagent",
         "plugin" => "plugin",
+        "mcp" => "plugin",
         _ => "read",
     }
 }
@@ -217,6 +233,7 @@ fn source_default_effect(source: &str) -> &'static str {
         "github" => "network",
         "plugin" => "external",
         "subagent" => "external",
+        "mcp" => "external",
         _ => "read",
     }
 }
@@ -308,6 +325,39 @@ fn upsert_external(desc: Json) -> bool {
     }
     tools.push(desc);
     true
+}
+
+/// Replace every ToolHost entry whose source is `mcp` with the current discovered MCP tools.
+/// Called by the MCP manager after connect / refresh / remove.
+pub fn sync_mcp_tools(raw_tools: Vec<Json>) {
+    let mut ids: Vec<String> = Vec::new();
+    {
+        let mut tools = lock_external();
+        tools.retain(|t| t.str_field("source") != "mcp");
+        for raw in raw_tools {
+            let id = raw.str_field("id");
+            if !valid_tool_id(&id) || id.starts_with("__") {
+                continue;
+            }
+            if tools.len() >= MAX_EXTERNAL_TOOLS {
+                break;
+            }
+            ids.push(id.clone());
+            tools.push(normalize_external_descriptor("mcp", &id, Some(&raw)));
+        }
+    }
+    events::emit(
+        "tools.updated",
+        "",
+        vec![
+            ("source", Json::Str("mcp".to_string())),
+            (
+                "registered",
+                Json::Arr(ids.iter().cloned().map(Json::Str).collect()),
+            ),
+            ("externalCount", Json::Num(lock_external().len() as f64)),
+        ],
+    );
 }
 
 pub fn register_external(payload: &Json) -> Result<Json, String> {
@@ -454,6 +504,21 @@ fn extract_args(payload: &Json) -> Json {
         "replaceAll",
         "maxResults",
         "timeoutMs",
+        "action",
+        "url",
+        "ref",
+        "selector",
+        "text",
+        "key",
+        "value",
+        "direction",
+        "amount",
+        "ms",
+        "expression",
+        "full_page",
+        "fullPage",
+        "wait_ms",
+        "waitMs",
     ] {
         if let Some(v) = payload.get(key) {
             items.push((key.to_string(), v.clone()));
@@ -585,6 +650,82 @@ fn validate_native_args(tool: &str, args: &Json) -> Result<(), (String, String)>
             val_optional_str(args, &["cwd"], 1000)?;
             val_optional_number(args, &["timeout_ms", "timeoutMs"])?;
         }
+        "browser" => {
+            let action = val_required_str(args, &["action"], "浏览器动作", 32)?.trim().to_ascii_lowercase();
+            const ACTIONS: [&str; 14] = [
+                "open", "read", "click", "type", "press", "select", "scroll", "wait", "back", "forward",
+                "reload", "eval", "screenshot", "close",
+            ];
+            if !ACTIONS.contains(&action.as_str()) {
+                return Err(v_err(format!(
+                    "不支持的浏览器动作：{}（可用：{}）",
+                    action,
+                    ACTIONS.join(" / ")
+                )));
+            }
+            val_optional_str(args, &["url"], 4096)?;
+            val_optional_str(args, &["ref"], 64)?;
+            val_optional_str(args, &["selector"], 512)?;
+            val_optional_str(args, &["text"], 10_000)?;
+            val_optional_str(args, &["key"], 32)?;
+            val_optional_str(args, &["value"], 500)?;
+            val_optional_str(args, &["direction"], 16)?;
+            val_optional_str(args, &["expression"], 20_000)?;
+            val_optional_number(args, &["amount", "ms", "wait_ms", "waitMs", "max_chars", "maxChars"])?;
+            val_optional_bool(args, &["full_page", "fullPage"])?;
+            match action.as_str() {
+                "open" => {
+                    val_required_str(args, &["url"], "网址", 4096)?;
+                }
+                "click" => {
+                    let has_ref = get_any(args, &["ref"]).and_then(|v| match v { Json::Str(s) => Some(!s.trim().is_empty()), _ => None }).unwrap_or(false);
+                    let has_sel = get_any(args, &["selector"]).and_then(|v| match v { Json::Str(s) => Some(!s.trim().is_empty()), _ => None }).unwrap_or(false);
+                    if !has_ref && !has_sel {
+                        return Err(v_err("click 需要 ref（来自页面快照）或 selector（CSS 选择器）"));
+                    }
+                }
+                "type" => {
+                    let has_ref = get_any(args, &["ref"]).and_then(|v| match v { Json::Str(s) => Some(!s.trim().is_empty()), _ => None }).unwrap_or(false);
+                    let has_sel = get_any(args, &["selector"]).and_then(|v| match v { Json::Str(s) => Some(!s.trim().is_empty()), _ => None }).unwrap_or(false);
+                    if !has_ref && !has_sel {
+                        return Err(v_err("type 需要 ref（来自页面快照）或 selector（CSS 选择器）"));
+                    }
+                    match get_any(args, &["text"]) {
+                        Some(Json::Str(s)) => {
+                            if s.chars().count() > 10_000 {
+                                return Err(v_err("参数 text 过长（上限 10000 字符）"));
+                            }
+                        }
+                        _ => return Err(v_err("type 需要字符串参数 text（要输入的内容）")),
+                    }
+                }
+                "press" => {
+                    val_required_str(args, &["key"], "按键", 32)?;
+                }
+                "select" => {
+                    let has_ref = get_any(args, &["ref"]).and_then(|v| match v { Json::Str(s) => Some(!s.trim().is_empty()), _ => None }).unwrap_or(false);
+                    let has_sel = get_any(args, &["selector"]).and_then(|v| match v { Json::Str(s) => Some(!s.trim().is_empty()), _ => None }).unwrap_or(false);
+                    if !has_ref && !has_sel {
+                        return Err(v_err("select 需要 ref（来自页面快照）或 selector（CSS 选择器）"));
+                    }
+                    val_required_str(args, &["value"], "选项值", 500)?;
+                }
+                "scroll" => {
+                    if let Some(d) = get_any(args, &["direction"]) {
+                        if let Json::Str(s) = d {
+                            let low = s.trim().to_ascii_lowercase();
+                            if !low.is_empty() && !matches!(low.as_str(), "down" | "up" | "top" | "bottom") {
+                                return Err(v_err("direction 仅支持 down / up / top / bottom"));
+                            }
+                        }
+                    }
+                }
+                "eval" => {
+                    val_required_str(args, &["expression"], "JavaScript 表达式", 20_000)?;
+                }
+                _ => {}
+            }
+        }
         _ => return Err(v_err(format!("未注册的原生工具：{}", tool))),
     }
     Ok(())
@@ -607,6 +748,8 @@ fn arg_to_native(args: &Json, mode: &str, workspace_root: &str) -> Json {
                 "new_text" => "newText",
                 "replace_all" => "replaceAll",
                 "timeout_ms" => "timeoutMs",
+                "wait_ms" => "waitMs",
+                "full_page" => "fullPage",
                 "mode" | "workspaceRoot" => continue,
                 other => other,
             };
@@ -630,6 +773,11 @@ fn file_label(path: &str) -> String {
         .filter(|s| !s.is_empty())
         .unwrap_or(path)
         .to_string()
+}
+
+/// Public label helper used by checkpoints for human-readable summaries.
+pub fn file_label_pub(path: &str) -> String {
+    file_label(path)
 }
 
 fn flatten_line(s: &str, max: usize) -> String {
@@ -739,6 +887,16 @@ fn build_artifacts(tool: &str, res: &Json) -> Vec<Json> {
                 ]));
             }
         }
+        "browser" => {
+            if res.str_field("action") == "screenshot" && !path.is_empty() {
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("image".to_string())),
+                    ("label", Json::Str("网页截图".to_string())),
+                    ("path", Json::Str(path)),
+                    ("action", Json::Str("screenshot".to_string())),
+                ]));
+            }
+        }
         _ => {}
     }
     out
@@ -795,30 +953,63 @@ fn execute_resolved(
     mode: &str,
     workspace_root: &str,
 ) -> Json {
+    let mcp_route = crate::mcp::lookup_route(tool);
+    let source = if mcp_route.is_some() { "mcp" } else { "native" };
     if cancel.load(Ordering::SeqCst) {
         return finish_to_envelope(
             job_id,
             tool,
-            "native",
+            source,
             JobFinish::cancelled("CANCELLED", "用户取消了任务", "任务已取消"),
         );
     }
     let native_payload = arg_to_native(args, mode, workspace_root);
-    let outcome = server::execute_native_direct(tool, &native_payload, Some(cancel.as_ref()));
+    // Snapshot file mutations before execution so the user can roll back from 运行中心.
+    let mut checkpoint: Option<Json> = None;
+    if mcp_route.is_none() && matches!(tool, "fs_write" | "fs_edit" | "fs_delete") {
+        match crate::checkpoints::snapshot_before(job_id, tool, args, workspace_root) {
+            Ok(v) => {
+                if let Some(cp) = &v {
+                    let s = cp.str_field("summary");
+                    if !s.is_empty() {
+                        jobs::add_log(job_id, "info", &format!("检查点：{}", s));
+                    }
+                }
+                checkpoint = v;
+            }
+            Err(msg) => {
+                jobs::add_log(job_id, "warn", &format!("检查点未创建：{}", msg));
+            }
+        }
+    }
+    let outcome = if mcp_route.is_some() {
+        crate::mcp::call_tool(tool, args)
+    } else {
+        server::execute_native_direct(tool, &native_payload, Some(cancel.as_ref()))
+    };
     match outcome {
         Err(msg) => finish_to_envelope(
             job_id,
             tool,
-            "native",
+            source,
             JobFinish::failed("TOOL_ERROR", &msg, &msg),
         ),
         Ok(res) => {
+            let mut res = res;
+            if res.bool_field("ok") {
+                if let Some(cp) = checkpoint.clone() {
+                    if let Json::Obj(items) = &mut res {
+                        items.retain(|(k, _)| k != "checkpoint");
+                        items.push(("checkpoint".to_string(), cp));
+                    }
+                }
+            }
             if res.bool_field("cancelled") {
                 jobs::add_log(job_id, "warn", "执行器已响应取消请求并终止进程树");
                 return finish_to_envelope(
                     job_id,
                     tool,
-                    "native",
+                    source,
                     JobFinish {
                         state: "cancelled".to_string(),
                         code: "CANCELLED".to_string(),
@@ -841,7 +1032,7 @@ fn execute_resolved(
                 return finish_to_envelope(
                     job_id,
                     tool,
-                    "native",
+                    source,
                     JobFinish {
                         state: "failed".to_string(),
                         code,
@@ -851,7 +1042,7 @@ fn execute_resolved(
                     },
                 );
             }
-            if tool == "run_command" {
+            if tool == "run_command" && mcp_route.is_none() {
                 let exit = res.int_field("exitCode", -1);
                 let timed_out = res.bool_field("timedOut");
                 let stdout = flatten_line(&res.str_field("stdout"), 240);
@@ -867,16 +1058,57 @@ fn execute_resolved(
                 }
                 jobs::add_log(job_id, if exit == 0 { "info" } else { "warn" }, &line);
             }
-            let artifacts = build_artifacts(tool, &res);
+            if tool == "browser" && mcp_route.is_none() {
+                let action = res.str_field("action");
+                let url = res.str_field("url");
+                let title = res.str_field("title");
+                let mut line = format!("浏览器动作 {}", if action.is_empty() { "browser" } else { &action });
+                if !title.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(&title);
+                }
+                if !url.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(&url);
+                }
+                jobs::add_log(job_id, "info", &line);
+            }
+            let artifacts = if mcp_route.is_some() {
+                Vec::new()
+            } else {
+                build_artifacts(tool, &res)
+            };
             for art in &artifacts {
                 jobs::add_artifact(job_id, art.clone());
             }
-            let summary = if tool == "run_command" {
+            let summary = if let Some((_, _, title)) = &mcp_route {
+                let text = res.str_field("text");
+                let flat = flatten_line(&text, 160);
+                if flat.is_empty() {
+                    format!("MCP {} 完成", title)
+                } else {
+                    format!("MCP {} · {}", title, flat)
+                }
+            } else if tool == "run_command" {
                 format!(
                     "退出码 {}{}",
                     res.int_field("exitCode", -1),
                     if res.bool_field("timedOut") { "（超时）" } else { "" }
                 )
+            } else if tool == "browser" {
+                let action = res.str_field("action");
+                let url = res.str_field("url");
+                let title = res.str_field("title");
+                let mut s = format!("浏览器 {}", if action.is_empty() { "browser" } else { &action });
+                if !title.is_empty() {
+                    s.push_str(" · ");
+                    s.push_str(&title);
+                }
+                if !url.is_empty() {
+                    s.push_str(" · ");
+                    s.push_str(&url);
+                }
+                s
             } else {
                 let p = res.str_field("path");
                 if p.is_empty() { String::new() } else { p }
@@ -884,7 +1116,7 @@ fn execute_resolved(
             finish_to_envelope(
                 job_id,
                 tool,
-                "native",
+                source,
                 JobFinish {
                     state: "succeeded".to_string(),
                     code: String::new(),
@@ -897,12 +1129,12 @@ fn execute_resolved(
     }
 }
 
-fn pending_envelope(job_id: &str, tool: &str, note: &str) -> Json {
+fn pending_envelope(job_id: &str, tool: &str, source: &str, note: &str) -> Json {
     Json::obj(vec![
         ("ok", Json::Bool(true)),
         ("jobId", Json::Str(job_id.to_string())),
         ("tool", Json::Str(tool.to_string())),
-        ("source", Json::Str("native".to_string())),
+        ("source", Json::Str(source.to_string())),
         ("state", Json::Str("waiting_approval".to_string())),
         ("code", Json::Str(String::new())),
         ("error", Json::Str(String::new())),
@@ -918,14 +1150,20 @@ fn pending_envelope(job_id: &str, tool: &str, note: &str) -> Json {
     ])
 }
 
-/// Fixed pipeline entry for native tools: validate -> policy -> approval -> execute -> envelope -> audit.
+/// Fixed pipeline entry for native + MCP tools: validate -> policy -> approval -> execute -> envelope -> audit.
 /// Returns `(http_status, body)`.
 pub fn execute_http(payload: &Json) -> (u32, Json) {
     let mut tool = payload.str_field("tool").trim().to_string();
     if tool.is_empty() {
         tool = payload.str_field("name").trim().to_string();
     }
-    let Some(desc) = (if tool.is_empty() { None } else { native_descriptor(&tool) }) else {
+    let native_desc = if tool.is_empty() { None } else { native_descriptor(&tool) };
+    let mcp_route = if native_desc.is_none() {
+        if tool.is_empty() { None } else { crate::mcp::lookup_route(&tool) }
+    } else {
+        None
+    };
+    if native_desc.is_none() && mcp_route.is_none() {
         return (
             200,
             err_json(
@@ -933,8 +1171,14 @@ pub fn execute_http(payload: &Json) -> (u32, Json) {
                 &format!("未注册的工具：{}", if tool.is_empty() { "（缺少 tool）" } else { &tool }),
             ),
         );
+    }
+    let is_mcp = mcp_route.is_some();
+    let source = if is_mcp { "mcp" } else { "native" };
+    let title = if let Some((_, _, t)) = &mcp_route {
+        t.clone()
+    } else {
+        native_label(&tool)
     };
-    let title = native_label(&tool);
     let args = extract_args(payload);
     let mode = payload.str_field("mode").trim().to_string();
     let workspace_root = payload.str_field("workspaceRoot").trim().to_string();
@@ -949,9 +1193,15 @@ pub fn execute_http(payload: &Json) -> (u32, Json) {
             "auto".to_string()
         }
     };
-    let mut spec = JobSpec::new(&tool, "native", &title, &mode, &session_id, args.clone());
+    let mut spec = JobSpec::new(&tool, source, &title, &mode, &session_id, args.clone());
     spec.id = payload.str_field("jobId");
-    spec.descriptor = Some(desc);
+    spec.descriptor = native_desc.or_else(|| {
+        Some(Json::obj(vec![
+            ("id", Json::Str(tool.clone())),
+            ("source", Json::Str("mcp".to_string())),
+            ("title", Json::Str(title.clone())),
+        ]))
+    });
     spec.reviewed = reviewed;
     spec.approval_mode = approval_mode.clone();
     if needs_review && approval_mode != "required" {
@@ -961,16 +1211,33 @@ pub fn execute_http(payload: &Json) -> (u32, Json) {
     let handle = jobs::create(spec, "queued", None);
 
     // 1) argument validation
-    if let Err((code, msg)) = validate_native_args(&tool, &args) {
+    if is_mcp {
+        if !matches!(args, Json::Obj(_)) {
+            jobs::add_log(&handle.id, "error", "参数校验失败：参数 args 必须是 JSON 对象");
+            return (
+                200,
+                finish_to_envelope(
+                    &handle.id,
+                    &tool,
+                    source,
+                    JobFinish::failed("INVALID_ARGS", "参数 args 必须是 JSON 对象", "参数校验失败"),
+                ),
+            );
+        }
+    } else if let Err((code, msg)) = validate_native_args(&tool, &args) {
         jobs::add_log(&handle.id, "error", &format!("参数校验失败：{}", msg));
         return (
             200,
-            finish_to_envelope(&handle.id, &tool, "native", JobFinish::failed(&code, &msg, "参数校验失败")),
+            finish_to_envelope(&handle.id, &tool, source, JobFinish::failed(&code, &msg, "参数校验失败")),
         );
     }
 
     // 2) policy check
-    let decision = policy::check_native(&mode, &tool, &args, &workspace_root);
+    let decision = if is_mcp {
+        policy::check_external(&mode, "mcp", &tool)
+    } else {
+        policy::check_native(&mode, &tool, &args, &workspace_root)
+    };
     if !decision.allowed {
         jobs::add_log(&handle.id, "error", &format!("权限判定拒绝：{}", decision.message));
         return (
@@ -978,7 +1245,7 @@ pub fn execute_http(payload: &Json) -> (u32, Json) {
             finish_to_envelope(
                 &handle.id,
                 &tool,
-                "native",
+                source,
                 JobFinish::failed(&decision.code, &decision.message, "权限判定拒绝"),
             ),
         );
@@ -996,7 +1263,7 @@ pub fn execute_http(payload: &Json) -> (u32, Json) {
             finish_to_envelope(
                 &handle.id,
                 &tool,
-                "native",
+                source,
                 JobFinish::failed(
                     "AUTO_REVIEW_REQUIRED",
                     "自动审查尚未通过：自动审查权限下必须先由自动审查器复核（reviewed=true）后才会执行。",
@@ -1018,11 +1285,14 @@ pub fn execute_http(payload: &Json) -> (u32, Json) {
         ]);
         let note = "该工具调用要求人工审批（approvalMode=required）";
         jobs::mark_waiting_approval(&handle.id, pending, note);
-        return (202, pending_envelope(&handle.id, &tool, note));
+        return (202, pending_envelope(&handle.id, &tool, source, note));
     }
 
     // 5) execute
-    jobs::mark_running(&handle.id, "开始执行原生工具");
+    jobs::mark_running(
+        &handle.id,
+        if is_mcp { "开始执行 MCP 工具" } else { "开始执行原生工具" },
+    );
     let envelope = execute_resolved(&handle.id, &handle.cancel, &tool, &args, &mode, &workspace_root);
     (200, envelope)
 }

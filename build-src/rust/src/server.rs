@@ -265,19 +265,63 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
         let mut st = SYSTEMTIME::default();
         unsafe { win::GetSystemTime(&mut st) };
         let time = win::format_system_time_utc(&st);
-        let payload = format!(
-            "{{\"ok\":true,\"app\":\"boundlss\",\"version\":\"{}\",\"proxy\":\"https-only\",\"toolHost\":\"v1\",\"time\":\"{}\"}}",
-            APP_VERSION, time
-        );
+        let mut payload = Json::obj(vec![
+            ("ok", Json::Bool(true)),
+            ("app", Json::Str("boundlss".to_string())),
+            ("edition", Json::Str("无界".to_string())),
+            ("version", Json::Str(APP_VERSION.to_string())),
+            ("proxy", Json::Str("https-only".to_string())),
+            ("toolHost", Json::Str("v2".to_string())),
+            ("time", Json::Str(time)),
+            (
+                "capabilities",
+                Json::obj(vec![
+                    ("toolKernel", Json::Bool(true)),
+                    ("checkpoints", Json::Bool(true)),
+                    ("mcpClient", Json::Bool(true)),
+                    ("mcpServer", Json::Bool(true)),
+                    ("openapi", Json::Bool(true)),
+                    ("plugins", Json::Str("2.0".to_string())),
+                    ("headlessBrowser", Json::Bool(true)),
+                    ("sse", Json::Bool(true)),
+                    ("audit", Json::Bool(true)),
+                ]),
+            ),
+            (
+                "endpoints",
+                Json::obj(vec![
+                    ("openapi", Json::Str("/api/openapi.json".to_string())),
+                    ("mcpRpc", Json::Str("/api/mcp/rpc".to_string())),
+                    ("events", Json::Str("/api/events".to_string())),
+                    ("checkpoints", Json::Str("/api/checkpoints/list".to_string())),
+                ]),
+            ),
+        ]);
+        if let Json::Obj(items) = &mut payload {
+            items.push((
+                "permissionModes".to_string(),
+                Json::Arr(crate::policy::PERMISSION_MODES.iter().map(|m| Json::Str((*m).to_string())).collect()),
+            ));
+            items.push((
+                "toolSources".to_string(),
+                Json::Arr(crate::policy::TOOL_SOURCES.iter().map(|m| Json::Str((*m).to_string())).collect()),
+            ));
+        }
         return send_bytes(
             stream,
             200,
             "OK",
             "application/json; charset=utf-8",
-            payload.as_bytes(),
-            "Cache-Control: no-store\r\n",
+            json::to_string(&payload).as_bytes(),
+            "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\n",
             false,
         );
+    }
+    if req.path == "/api/openapi.json" {
+        if req.method != "GET" && req.method != "HEAD" {
+            return send_json(stream, 405, "{\"error\":{\"message\":\"仅支持 GET\",\"type\":\"method_not_allowed\"}}");
+        }
+        return send_json_obj(stream, 200, &crate::openapi::document());
     }
     if req.path == "/api/proxy" {
         return handle_proxy(stream, &req);
@@ -288,6 +332,8 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
     if req.path.starts_with("/api/tools/")
         || req.path.starts_with("/api/jobs")
         || req.path.starts_with("/api/audit/")
+        || req.path.starts_with("/api/checkpoints")
+        || req.path.starts_with("/api/mcp")
         || req.path == "/api/events/poll"
     {
         return handle_tool_kernel(stream, &req, port);
@@ -618,6 +664,12 @@ fn handle_tool_kernel(stream: &mut TcpStream, req: &RequestData, port: u16) -> i
             | "/api/jobs/cancel"
             | "/api/jobs/approve"
             | "/api/jobs/clear"
+            | "/api/checkpoints/restore"
+            | "/api/mcp/add"
+            | "/api/mcp/remove"
+            | "/api/mcp/refresh"
+            | "/api/mcp/call"
+            | "/api/mcp/rpc"
     );
     if needs_post && !is_post {
         return send_json_obj(stream, 405, &kernel_error("仅支持 POST", "METHOD_NOT_ALLOWED"));
@@ -683,6 +735,20 @@ fn handle_tool_kernel(stream: &mut TcpStream, req: &RequestData, port: u16) -> i
         }
         "/api/jobs/approve" => send_json_obj(stream, 200, &crate::tools::approve_http(&payload)),
         "/api/jobs/clear" => send_json_obj(stream, 200, &crate::tools::jobs_clear()),
+        "/api/checkpoints/list" => send_json_obj(stream, 200, &crate::checkpoints::list(q_limit())),
+        "/api/checkpoints/restore" => {
+            let run_id = {
+                let id = payload.str_field("jobId").trim().to_string();
+                if id.is_empty() { payload.str_field("id").trim().to_string() } else { id }
+            };
+            send_json_obj(stream, 200, &crate::checkpoints::restore(&run_id))
+        }
+        "/api/mcp/list" => send_json_obj(stream, 200, &crate::mcp::list_http()),
+        "/api/mcp/add" => send_json_obj(stream, 200, &crate::mcp::add_http(&payload)),
+        "/api/mcp/remove" => send_json_obj(stream, 200, &crate::mcp::remove_http(&payload)),
+        "/api/mcp/refresh" => send_json_obj(stream, 200, &crate::mcp::refresh_http(&payload)),
+        "/api/mcp/call" => send_json_obj(stream, 200, &crate::mcp::call_http(&payload)),
+        "/api/mcp/rpc" => send_json_obj(stream, 200, &crate::mcp::rpc_http(&payload)),
         "/api/events/poll" => {
             let since_raw = get_query_param(&req.query, "since");
             let since = if since_raw.trim().is_empty() {
@@ -1662,6 +1728,7 @@ pub(crate) fn execute_native_direct(tool: &str, p: &Json, cancel: Option<&Atomic
         "fs_edit" => fs_edit(p),
         "fs_delete" => fs_delete(p),
         "run_command" => exec_command_cancel(p, cancel),
+        "browser" => crate::browser::execute(p, cancel),
         other => Err(format!("未知本地工具：{}", other)),
     }
 }

@@ -1370,6 +1370,7 @@ pub fn main_entry() -> i32 {
             let _ = fs::create_dir_all(&base);
             std::env::set_var("BOUNDLSS_DATA_DIR", &base);
         }
+        crate::mcp::startup_sync();
         let port = requested_port.filter(|p| *p >= 0).unwrap_or(0) as u16;
         match LocalServer::new(port, true) {
             Ok(server) => {
@@ -1420,6 +1421,7 @@ pub fn main_entry() -> i32 {
         return 0;
     }
 
+    crate::mcp::startup_sync();
     let server = match requested_port.filter(|p| *p >= 0) {
         Some(port) => match LocalServer::new(port as u16, false) {
             Ok(s) => s,

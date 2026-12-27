@@ -5,7 +5,7 @@ use crate::json::Json;
 use crate::server;
 
 pub const PERMISSION_MODES: [&str; 5] = ["chat", "readOnly", "workspaceWrite", "fullAccess", "autoReview"];
-pub const TOOL_SOURCES: [&str; 5] = ["native", "github", "plugin", "subagent", "builtin"];
+pub const TOOL_SOURCES: [&str; 6] = ["native", "github", "plugin", "subagent", "builtin", "mcp"];
 
 #[derive(Clone, Debug)]
 pub struct PolicyDecision {
@@ -69,6 +69,18 @@ pub fn is_write_tool(tool: &str) -> bool {
 
 pub fn is_command_tool(tool: &str) -> bool {
     tool == "run_command"
+}
+
+pub fn is_browser_tool(tool: &str) -> bool {
+    tool == "browser"
+}
+
+/// Browser actions that only observe pages (allowed under readOnly).
+pub fn is_browser_read_action(action: &str) -> bool {
+    matches!(
+        action,
+        "open" | "read" | "screenshot" | "wait" | "scroll" | "back" | "forward" | "reload" | "close"
+    )
 }
 
 fn error_code(msg: &str, fallback: &str) -> String {
@@ -153,6 +165,26 @@ pub fn check_native(mode: &str, tool: &str, args: &Json, workspace_root: &str) -
             Err(msg) => deny_from_error(mode, msg, "PERMISSION_DENIED"),
         };
     }
+    if is_browser_tool(tool) {
+        if let Err(msg) = server::check_read_mode(mode) {
+            return deny_from_error(mode, msg, "PERMISSION_DENIED");
+        }
+        let action = args.str_field("action").trim().to_ascii_lowercase();
+        if is_browser_read_action(&action) {
+            return PolicyDecision::allow(mode);
+        }
+        if !matches!(mode, "workspaceWrite" | "fullAccess" | "autoReview") {
+            return PolicyDecision::deny(
+                mode,
+                "PERMISSION_DENIED",
+                &format!(
+                    "当前权限「{}」只允许无头浏览器的只读操作（open / read / screenshot / wait 等）；点击、输入、按键、选择和执行脚本需要「工作区内修改」或更高权限。",
+                    permission_label(mode)
+                ),
+            );
+        }
+        return PolicyDecision::allow(mode);
+    }
     PolicyDecision::deny(mode, "UNKNOWN_TOOL", &format!("未注册的原生工具：{}", tool))
 }
 
@@ -168,10 +200,10 @@ pub fn check_external(mode: &str, source: &str, tool: &str) -> PolicyDecision {
     match source {
         "github" => PolicyDecision::deny(mode, "PERMISSION_DENIED", &format!("当前权限「{}」不允许调用外部工具。", label)),
         "subagent" => PolicyDecision::deny(mode, "PERMISSION_DENIED", &format!("当前权限「{}」不允许派发子智能体。", label)),
-        "plugin" => PolicyDecision::deny(
+        "plugin" | "mcp" => PolicyDecision::deny(
             mode,
             "PERMISSION_DENIED",
-            &format!("当前权限「{}」不允许调用插件工具；请切换到「仅可查看」或更高权限。", label),
+            &format!("当前权限「{}」不允许调用扩展工具（插件 / MCP）；请切换到「仅可查看」或更高权限。", label),
         ),
         _ => PolicyDecision::deny(
             mode,

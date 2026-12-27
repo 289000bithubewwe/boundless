@@ -7,7 +7,7 @@ import {
   permissionCapabilities,
   permissionInfo,
   checkToolPermission,
-  isLocalFsTool,
+  isNativeLocalTool,
 } from './permissions.js';
 import { localFsToolDefs, executeLocalFsTool } from './local-fs.js';
 import { pluginToolDefs, pluginSystemSections, isPluginTool, executePluginTool, runPluginPostExecute } from './plugins.js';
@@ -37,7 +37,7 @@ function subagentToolSource(name) {
   if (n.startsWith('github_')) return 'github';
   if (n === 'spawn_subagent' || n === 'spawn_subagents') return 'subagent';
   if (isPluginTool(n)) return 'plugin';
-  if (isLocalFsTool(n) || n === 'run_command') return 'native';
+  if (isNativeLocalTool(n)) return 'native';
   return 'builtin';
 }
 
@@ -257,6 +257,7 @@ function subagentSystemPrompt(run, workspaceContext, workspaceFolder = '') {
     toolLine.push('本地读取工具 fs_list / fs_read / fs_search');
     if (caps.fsWrite) toolLine.push(caps.fsWriteScope === 'workspace' ? '工作区内写入工具 fs_write / fs_edit / fs_delete' : '本地写入工具 fs_write / fs_edit / fs_delete');
     if (caps.command) toolLine.push('本机 PowerShell 命令工具 run_command');
+    if (state.settings?.enableBrowser !== false) toolLine.push(caps.fsWrite ? '内置无头浏览器 browser（可打开网页、读取快照、点击/输入/截图）' : '内置无头浏览器 browser（只读：open / read / screenshot / wait）');
   }
   if (caps.subagents) toolLine.push('子智能体派发工具（如果深度允许）');
   lines.push(toolLine.length ? `5. 你可以使用：${toolLine.join('、')}。被权限拒绝时如实说明，不要反复重试。` : '5. 本次任务没有任何可用工具，请仅基于已有上下文与通用知识回答，并说明不确定性。');
@@ -448,7 +449,7 @@ async function executeSubagentRun(run, { signal, onUpdate, workspaceContext = ''
               } else if (call.name.startsWith('github_')) {
                 if (!run.useGithub) out = permissionDeniedResult(call.name, 'GitHub 工具在当前子智能体未启用。', 'TOOL_DISABLED');
                 else out = await executeGithubTool(call.name, args, { signal });
-              } else if (isLocalFsTool(call.name) || call.name === 'run_command') {
+              } else if (isNativeLocalTool(call.name)) {
                 out = await executeLocalFsTool(call.name, args, { mode: runMode, workspaceFolder: rootFolder, signal, sessionId: run.parentSessionId || '', reviewed });
               } else if (isPluginTool(call.name)) {
                 out = await executePluginTool(call.name, args, {
@@ -494,7 +495,7 @@ async function executeSubagentRun(run, { signal, onUpdate, workspaceContext = ''
           ev.status = out.ok ? 'done' : 'error';
           ev.error = out.ok ? '' : out.error || (out.ui && out.ui.message) || '执行失败';
           ev.modelText = out.modelText || '';
-          const bigResult = isLocalFsTool(call.name) || call.name === 'run_command' || isPluginTool(call.name);
+          const bigResult = isNativeLocalTool(call.name) || isPluginTool(call.name);
           ev.resultText = String(out.modelText || ev.error || '').slice(0, bigResult ? 12000 : 4000);
           ev.result = out.ui || null;
           ev.finishedAt = nowMs();
@@ -507,7 +508,7 @@ async function executeSubagentRun(run, { signal, onUpdate, workspaceContext = ''
         role: 'user',
         content: `【工具执行结果】\n${toolResults
           .map((r, i) => {
-            const bigResult = isLocalFsTool(r.call.name) || r.call.name === 'run_command';
+            const bigResult = isNativeLocalTool(r.call.name);
             return `${i + 1}. ${r.call.name} → ${r.out.ok ? '成功' : '失败'}\n${String(r.out.modelText || '').slice(0, bigResult ? 8000 : 6000)}`;
           })
           .join('\n\n')}\n\n请基于以上结果继续完成子任务；若信息已经足够，请直接给出最终结果。`,

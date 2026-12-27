@@ -19,12 +19,12 @@ npm test
 
 ## 提交前检查
 
-1. 运行 `npm test`（58 项测试，低 CPU 环境可让命令保持在 `BelowNormal` 优先级执行），确保全部通过。
+1. 运行 `npm test`（62 项测试，低 CPU 环境可让命令保持在 `BelowNormal` 优先级执行），确保全部通过。
 2. 不要提交 `node_modules/`、`build-src/rust/target/`、生成的 `app.res`、`sfx_payload.bin` 或个人路径、API Key、Token。
 3. 修改 Rust 代码时保持 **零第三方 crate** 与 `unsafe` FFI 的显式注释；新增 Win32/COM 调用请确认 x64 结构体对齐与句柄释放。
-4. 修改插件兼容层时同步更新 `build-src/plugin-runtime/` 下的垫片、`docs/PLUGIN_GUIDE.md` 与 `build-src/test/plugins.test.mjs`。
+4. 修改插件平台时同步更新 `build-src/rust/src/plugins.rs` 的清单 v2 预检、`build-src/src/plugins.js` 的能力/贡献点门控与 UI 插槽运行时、`build-src/plugin-runtime/` 下的垫片、`docs/PLUGIN_GUIDE.md` 与 `build-src/test/plugins.test.mjs`；界面颜色使用 `--accent*` / 中性变量，确保背景调色器联动。
 5. 涉及界面的改动请附上脱敏截图（不要包含个人用户名路径或密钥）。
-6. 请保持“白色 UI + 蜜桃默认外观 + 简洁布局”的设计基调；新主题请通过外观设置扩展，不覆盖用户已保存的偏好。
+6. 请保持“白色 UI + 可调色器联动的主色变量 + 简洁布局”的设计基调；新主题请通过外观设置扩展，不覆盖用户已保存的偏好。
 
 ## 提交 Issue
 

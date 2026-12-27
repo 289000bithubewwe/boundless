@@ -1,6 +1,11 @@
 // Local filesystem / command tools backed by the boundlss desktop bridge.
 // Tool exposure is permission-driven; native endpoints re-check mode and path boundaries.
 import { checkToolPermission, permissionCapabilities, normalizePermissionMode } from './permissions.js';
+import { state } from './state.js';
+
+export function builtinBrowserEnabled() {
+  return state.settings?.enableBrowser !== false;
+}
 
 export function localBridgeAvailable() {
   try {
@@ -15,7 +20,7 @@ export function localBridgeAvailable() {
 
 async function callToolHost(name, args, mode, workspaceRoot, sessionId, signal, reviewed = false) {
   if (!localBridgeAvailable()) {
-    throw new Error('本地文件与命令工具仅在 boundlss 桌面版可用。');
+    throw new Error('本地工具仅在 boundlss 桌面版可用。');
   }
   let res;
   try {
@@ -180,6 +185,40 @@ export function localFsToolDefs(mode) {
       },
     });
   }
+  if (builtinBrowserEnabled()) {
+    defs.push({
+      type: 'function',
+      function: {
+        name: 'browser',
+        description:
+          '内置无头浏览器（Rust 原生自带插件，自动复用系统 Edge/Chrome，零额外安装）：每次调用执行一个动作。open 打开网址并返回紧凑页面快照（正文 + 可交互元素引用，如 e3）；read 重新读取当前页面快照；click / type / press / select 用快照中的 ref 操作元素（ref 失效时先 read）；scroll / wait / back / forward / reload 控制页面；screenshot 保存网页截图到本地；eval 执行页面 JavaScript（需「工作区内修改」或更高权限）；close 关闭浏览器释放资源。open/read/screenshot/wait/scroll/back/forward/reload/close 在「仅可查看」及以上可用；click/type/press/select/eval 需要「工作区内修改」及以上。浏览器在后台保活复用，空闲 5 分钟自动回收。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['open', 'read', 'click', 'type', 'press', 'select', 'scroll', 'wait', 'back', 'forward', 'reload', 'eval', 'screenshot', 'close'],
+              description: '要执行的浏览器动作',
+            },
+            url: { type: 'string', description: 'open：要打开的网址（http/https/file/about:blank；省略协议时自动补全）' },
+            ref: { type: 'string', description: '元素引用，来自最近一次页面快照，如 e3（click/type/select/scroll 使用）' },
+            selector: { type: 'string', description: 'CSS 选择器（没有 ref 时用于定位元素）' },
+            text: { type: 'string', description: 'type：要填入输入框的文本（会替换原内容）' },
+            key: { type: 'string', description: 'press：按键，如 Enter / Escape / Tab / Backspace / ArrowDown / PageDown / 单个字符' },
+            value: { type: 'string', description: 'select：要选择的选项值或显示文本' },
+            direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom'], description: 'scroll：滚动方向，默认 down' },
+            amount: { type: 'integer', description: 'scroll：滚动像素，默认 700' },
+            ms: { type: 'integer', description: 'wait：等待或条件等待的超时毫秒数（50–10000）' },
+            expression: { type: 'string', description: 'eval：要执行的 JavaScript 表达式（支持 await，返回结果转为文本）' },
+            full_page: { type: 'boolean', description: 'screenshot：是否截取整页，默认 false' },
+            wait_ms: { type: 'integer', description: '动作完成后额外等待的毫秒数（默认 150–350，最大 10000）' },
+            max_chars: { type: 'integer', description: '快照正文最多返回字符数，默认 4000，范围 200–20000' },
+          },
+          required: ['action'],
+        },
+      },
+    });
+  }
   return defs;
 }
 
@@ -200,6 +239,7 @@ export async function executeLocalFsTool(name, args, { mode, workspaceFolder = '
   const gate = checkToolPermission(curMode, name, a, workspaceFolder);
   if (!gate.allowed) return fail(gate.message, gate.code);
   const root = String(workspaceFolder || '').trim();
+  if (name === 'browser' && !builtinBrowserEnabled()) return fail('内置无头浏览器插件已停用，请到「插件」页重新开启后再试。', 'PLUGIN_DISABLED');
   if (signal?.aborted) return fail('已手动停止', 'ABORTED');
 
   try {
@@ -263,6 +303,80 @@ export async function executeLocalFsTool(name, args, { mode, workspaceFolder = '
       if (!data.stdout && !data.stderr) parts.push('（无输出）');
       const text = parts.join('\n');
       return { ok: true, modelText: text.slice(0, 16000), ui: { kind: 'plain', exitCode: data.exitCode, timedOut: !!data.timedOut, cancelled: !!data.cancelled } };
+    }
+    if (name === 'browser') {
+      const action = String(data.action || a.action || '').trim().toLowerCase();
+      const url = String(data.url || '');
+      const title = String(data.title || '');
+      if (action === 'close') {
+        const text = data.summary || (data.closed ? '无头浏览器已关闭并释放资源。' : '无头浏览器未启动，无需关闭。');
+        return { ok: true, modelText: text, ui: { kind: 'browser', action, closed: !!data.closed } };
+      }
+      if (action === 'screenshot') {
+        const text = `已保存网页截图：${data.path}\n网页：${title || '（无标题）'}\nURL：${url}\n大小：${fmtBytes(data.bytes)}${data.fullPage && Number(data.height) > 0 ? ` · 整页 ${Math.round(data.width)}×${Math.round(data.height)}` : ''}`;
+        return {
+          ok: true,
+          modelText: text.slice(0, 4000),
+          ui: { kind: 'browser', action, url, title, path: data.path || '', text: `已保存网页截图：${data.path}` },
+        };
+      }
+      if (action === 'type') {
+        const tgt = data.target && typeof data.target === 'object' ? data.target : {};
+        const label = tgt.label ? ` "${tgt.label}"` : '';
+        const text = data.summary || `已填写 ${tgt.tag || '输入框'}${label}（${String(a.text ?? '').length} 字符）`;
+        return { ok: true, modelText: text.slice(0, 4000), ui: { kind: 'browser', action, url, title, text } };
+      }
+      if (action === 'eval') {
+        const val = String(data.text ?? '');
+        const text = `页面脚本结果${data.truncated ? '（已截断）' : ''}：\n${val || 'undefined'}`;
+        return { ok: true, modelText: text.slice(0, 12000), ui: { kind: 'browser', action, url, title, text: val.slice(0, 1200), truncated: !!data.truncated } };
+      }
+      const lines = [];
+      if (title || url) lines.push(`网页：${title || '（无标题）'}`, `URL：${url}`);
+      if (action === 'open') lines.push(`已打开网页：${title || url}`);
+      if (action === 'click') {
+        const tgt = data.target && typeof data.target === 'object' ? data.target : {};
+        lines.push(`已点击：${tgt.label || tgt.tag || '元素'}${data.newTab ? '（打开新标签页）' : ''}`);
+      }
+      if (action === 'select') {
+        const tgt = data.target && typeof data.target === 'object' ? data.target : {};
+        lines.push(`已选择：${tgt.label || tgt.value || ''}`);
+      }
+      if (action === 'press' && data.key) lines.push(`已按键：${data.key}`);
+      if (action === 'scroll' && data.scroll && typeof data.scroll === 'object') {
+        const y = Number(data.scroll.y);
+        const max = Number(data.scroll.max);
+        if (Number.isFinite(y)) lines.push(`滚动位置：${y}${Number.isFinite(max) ? ` / ${max}` : ''}`);
+      }
+      const textBody = String(data.text ?? '');
+      if (textBody) {
+        const meta = data.truncated ? `（正文已截断，共 ${data.textLength ?? textBody.length} 字符，仅展示前 ${textBody.length} 字符）` : '';
+        lines.push(`正文${meta}：\n${textBody}`);
+      } else {
+        lines.push('（页面没有可见正文）');
+      }
+      const items = Array.isArray(data.interactive) ? data.interactive : [];
+      if (items.length) {
+        lines.push(`可交互元素（${items.length}）：`);
+        for (const it of items.slice(0, 60)) {
+          let line = `[${it.ref || '?'}] ${it.role || it.tag || 'element'}`;
+          if (it.name) line += ` "${it.name}"`;
+          if (it.type) line += ` (${it.type})`;
+          if (it.placeholder) line += ` placeholder="${it.placeholder}"`;
+          if (it.value) line += ` value="${it.value}"`;
+          if (it.href) line += ` → ${it.href}`;
+          if (it.disabled) line += ' [禁用]';
+          lines.push(line);
+        }
+      }
+      if (action === 'wait' && data.matched === false) lines.push('提示：等待条件超时，已返回当前页面快照。');
+      else if (data.note) lines.push(`提示：${data.note}`);
+      const text = lines.join('\n');
+      return {
+        ok: true,
+        modelText: text.slice(0, 16000),
+        ui: { kind: 'browser', action, url, title, text: textBody.slice(0, 1200), truncated: !!data.truncated, interactiveCount: items.length },
+      };
     }
     return fail(`未知工具：${name}`);
   } catch (err) {

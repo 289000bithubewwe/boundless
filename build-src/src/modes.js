@@ -124,5 +124,6 @@ export function isToolAllowedInChatMode(mode, toolName) {
   if (/^fs_(list|read|search)$/.test(name)) return caps.fsRead;
   if (/^fs_(write|edit|delete)$/.test(name)) return caps.fsWrite;
   if (name === 'run_command') return caps.command;
+  if (name === 'browser') return caps.fsRead;
   return true;
 }

@@ -137,6 +137,20 @@ export function isLocalWriteTool(name) {
   return /^fs_(write|edit|delete)$/.test(String(name || ''));
 }
 
+export function isBrowserTool(name) {
+  return String(name || '') === 'browser';
+}
+
+// Browser actions that only observe pages; readOnly may use these.
+export function isBrowserReadOnlyAction(action) {
+  return ['open', 'read', 'screenshot', 'wait', 'scroll', 'back', 'forward', 'reload', 'close'].includes(String(action || '').trim().toLowerCase());
+}
+
+// Every tool executed by the native Rust ToolHost (filesystem, command, built-in browser).
+export function isNativeLocalTool(name) {
+  return isLocalFsTool(name) || String(name || '') === 'run_command' || isBrowserTool(name);
+}
+
 export function isAbsoluteLocalPath(p) {
   const s = String(p || '').trim();
   return /^[A-Za-z]:[\\/]/.test(s) || /^\\\\[^\\]+\\[^\\]+/.test(s) || /^\//.test(s);
@@ -219,6 +233,22 @@ export function checkToolPermission(mode, toolName, args = {}, workspaceFolder =
       return deny(`当前权限「${info.label}」不允许执行本机命令；请切换到「完全权限」或「自动审查」。`);
     }
     return { allowed: true, mode: cur };
+  }
+  if (name === 'browser') {
+    if (!caps.fsRead) {
+      return deny(`当前权限「${info.label}」不允许使用无头浏览器；请切换到「仅可查看」或更高权限。`);
+    }
+    const action = String(args && typeof args === 'object' ? args.action : '').trim().toLowerCase();
+    if (!isBrowserReadOnlyAction(action) && !caps.fsWrite) {
+      return deny(`当前权限「${info.label}」只允许无头浏览器的只读操作（open / read / screenshot / wait 等）；点击、输入、按键、选择和执行脚本需要「工作区内修改」或更高权限。`);
+    }
+    return { allowed: true, mode: cur };
+  }
+  if (/^mcp\./i.test(name)) {
+    if (!caps.fsRead) {
+      return deny(`当前权限「${info.label}」不允许调用 MCP 工具；请切换到「仅可查看」或更高权限。`);
+    }
+    return { allowed: true, mode: cur, mcp: true };
   }
   if (pluginToolPredicate && pluginToolPredicate(name)) {
     if (!caps.fsRead) {
