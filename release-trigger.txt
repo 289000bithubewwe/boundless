@@ -1,0 +1,3 @@
+URL=https://temp.sh/Mhyzd/boundlss-v120-payload.tar.gz
+SHA256=78785cfb84697f16fa77c93f20cf1a217905bc38f00af39bc39acb9ba0d822be
+METHOD=POST
