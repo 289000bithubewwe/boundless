@@ -1,0 +1,2 @@
+URL=https://envs.sh/sUccXtkA.gz
+SHA256=4c0c276a89efe1116a9d6fdd9897e2ea8faf9c538883c027392337abb1edd141
