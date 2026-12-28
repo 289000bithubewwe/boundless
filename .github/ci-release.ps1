@@ -24,7 +24,7 @@ if (git tag -l $tag) {
 Invoke-Checked 'sync main' { git pull --ff-only origin main }
 git add -A
 if (-not (git diff --cached --quiet)) {
-  git commit -m "feat: boundlss $version (plugin platform 2.0, MCP bridge, checkpoints, OpenAPI)"
+  git commit -m "feat: boundlss $version (Rust core framework 3.1, polyglot runtime, settings center)"
   Invoke-Checked 'push source payload' { git push origin HEAD:main }
 }
 
@@ -44,81 +44,154 @@ $lines = @("$sfx  boundlss-self-extract.exe", "$exe  boundlss-desktop/boundlss.e
 [System.IO.File]::WriteAllLines((Join-Path $root 'SHA256SUMS.txt'), $lines, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "sfx=$sfx exe=$exe"
 
+$releaseUrl = "https://github.com/289000bithubewwe/boundlss/releases/tag/$tag"
+$learningUrl = 'https://github.com/289000bithubewwe/boundlss/blob/main/docs/LEARNING_PATH.md'
+$v120Url = 'https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.0'
+$v110Url = 'https://github.com/289000bithubewwe/boundlss/releases/tag/v1.1.0'
+$v100Url = 'https://github.com/289000bithubewwe/boundlss/releases/tag/v1.0.0'
+
 $notes = @(
-  '## 无界 boundlss v1.2.0 · 插件平台 2.0',
+  '# 🚀 无界 boundlss v1.2.1 — Rust 原生全栈 AI 工作台底座，炸场登场！',
   '',
-  '> 当前最新版本：**无界 boundlss v1.2.0**。v1.1.0 与 v1.0.0 作为**学习版**继续保留在 Releases 中。',
+  '> **不是小修小补，是一次底层换代。** 浏览器操作、电脑操作、代码诊断修复、多语言运行时——还有原本占着插件位的插件转换器——现在全部编译进 `boundlss.exe`，成为 `boundlss-core-rust 3.1` 原生框架的一部分。不是可选插件，不是散落提示词，是 AI 工作台的发动机本身。',
+  '>',
+  '> **Rust 是骨骼，老牌语言是战场。** 新增 Rust 原生多语言运行时 `polyglot`：探测本机 26 项工具链、分析 10 种主流语言项目、自动生成并执行 `install / build / run / test / lint` 命令、对 14+ 类跨语言报错给出分类和修复建议。Python、Java、Kotlin、C#/.NET、C/C++、JavaScript/TypeScript、Go、Ruby、PHP、Rust 项目，都能在这张工作台上被 AI 分析、运行、排查。',
   '',
-  '### ✨ 本版重点新功能',
+  '## ⚡ 为什么这一版值得立刻更新',
   '',
-  '- **插件平台 2.0**：清单 v2 强制能力声明 `capabilities` 与贡献点声明 `contributes`（工具、提示词、钩子、右侧面板、设置项、命令、输入区动作、结果渲染器）；支持右侧面板 Tab、设置页卡片、输入区动作、工具结果自定义渲染四类 UI 插槽；支持安装、升级、失败自动回滚、历史版本回滚、禁用彻底清理；内置插件模板与 3 个官方示例（文本工具、HTTPS 查询、工作区报告生成），预检明确写出「缺什么 / 为什么不能装」。',
-  '- **MCP 双向桥（客户端 + 服务端）**：插件页新增「MCP 双向桥」面板，可连接任意 stdio MCP 服务，自动发现工具并以 `mcp.<服务>.<工具>` 注册进 ToolHost，共用五档权限、自动审查 / 审批、任务中心与 JSONL 审计；同时提供本地 JSON-RPC 2.0 服务端 `POST /api/mcp/rpc`（`initialize` / `ping` / `tools/list` / `tools/call`），可被 Claude Desktop、Cline、Codex CLI 等 MCP 客户端调用。',
-  '- **工作区检查点与一键回滚**：`fs_write` / `fs_edit` / `fs_delete` 执行前自动创建快照，运行中心任务详情显示「回滚此次修改」；新建文件回滚自动删除，覆盖 / 编辑 / 删除回滚恢复原内容，并写入事件与审计。',
-  '- **OpenAPI 3.1 与健康巡检**：`GET /api/openapi.json` 输出完整 OpenAPI 3.1 文档；`GET /api/health` 返回 `edition:"无界"`、`version`、`toolHost:"v2"`、`capabilities`、`endpoints` 等结构化信息。',
-  '- **延续 v1.1 能力**：平台工具内核 ToolHost、JobCenter 任务中心、EventBus SSE、运行中心、五档权限矩阵、自动审查与 JSONL 审计、Rust 原生无头浏览器插件、背景调色器联动。',
-  '- **保留 DSH / Cordis 兼容**：8 个兼容垫片与 `node:fs` 沙箱继续保留，旧版清单自动进入兼容模式并按能力集授权。',
+  '- **🔥 底层框架化：四大能力 + 一项核心服务直接长进 exe**',
+  '  - `browser-operator` → 原生无头浏览器 `browser`（复用系统 Edge / Chrome，零 Node/Playwright 依赖，紧凑页面快照 + 元素引用 + 截图产物）',
+  '  - `computer-operator` → 原生电脑操作 `computer`（Win32 窗口枚举 / 控件树 / PNG 截图 / 键鼠输入，归一化坐标 0–1000）',
+  '  - `coding-diagnose-fix` → 原生诊断修复基线 `diagnose`（git 状态 + 复现命令 + 稳定指纹 + JSON 证据 + `verify` 复验）',
+  '  - `polyglot-runtime` → 原生多语言运行时 `polyglot`（始终启用，不占插件位）',
+  '  - `plugin-converter` → 核心插件转换服务（`converter.rs`）：插件页不再有转换器卡片，安装 / 扫描 / 预检时内部自动调用，支持 CommonJS / ESM / DSH / Cordis / 清单 v2 / 无清单脚本转换',
+  '- **🌍 多语言通吃：老牌语言项目也能分析、运行、排障**',
+  '  - `detect`：一次性索引 PATH + 并行探测 **26 项**运行时/包管理器/编译器版本，列出可用项、路径与缺失安装建议',
+  '  - `analyze`：BFS 扫描项目（深度 6 / 最多 3200 文件），识别 **10 种语言**、框架、入口、依赖清单，生成五类推荐命令',
+  '  - `run`：传 `command` 或 `task`（`install / build / run / test / lint`）受控执行，复用 Job Object 进程树管理与取消超时',
+  '  - `troubleshoot`：跨语言报错分类（模块缺失、端口占用、JDK 版本、链接错误、.NET SDK / NuGet、Go 模块、测试失败、超时等）并给出证据与修复建议',
+  '- **🎛️ 设置中心归位：MCP 服务 + 归档对话**',
+  '  - MCP 双向桥从插件页迁入 **设置 → MCP 服务**：stdio 服务配置独立保存、即时生效，支持工具发现、重连、移除与失败原因展示；本地 JSON-RPC 2.0 服务端继续可用',
+  '  - 豆包 / DeepSeek Harness 同款 **归档对话** 入驻 **设置 → 归档对话**：侧栏会话悬停归档、独立标签页带数量角标、搜索、只读查看完整历史、一键恢复、二次确认删除；侧栏底部不再占位',
+  '- **🧱 全部硬实力完整继承**',
+  '  - 插件平台 2.0：清单 v2 `capabilities` / `contributes` 门控、四类 UI 插槽、安装/升级/回滚/禁用隔离、3 个官方示例与插件模板、8 个 DSH / Cordis 兼容垫片',
+  '  - 工作区检查点与一键回滚（上限 600 文件 / 32 MB，超出标记不完整并拒绝不安全回滚）',
+  '  - OpenAPI 3.1 文档 + `/api/health` 健康巡检 + `/api/framework` 能力发现接口',
+  '  - ToolHost 六段执行链路、五档权限 + 自动审查 + JSONL 审计、JobCenter + SSE + 运行中心、系统托盘后台运行',
   '',
-  '### 📦 下载资产',
+  '## 🧠 这一版教给开发者的三件事',
   '',
-  '- `boundlss-self-extract.exe` —— 单文件自解压安装包（推荐，Windows 10/11 x64）',
-  '- `boundlss-desktop/boundlss.exe` —— 免安装绿色目录主程序',
+  '1. **基础设施要长在核心里，第三方扩展才走插件。** 浏览器、电脑、诊断、多语言、转换器如果被做成可随手关闭的插件，权限、提示词、审计和模型工具表就会被拆散；下沉为底层框架后，`/api/framework`、`/api/health`、OpenAPI、工具目录与运行中心共享同一份元数据。',
+  '2. **Rust 写的工具，必须能服务不是 Rust 写的世界。** `polyglot.rs` 不靠模型猜命令，而是真实扫描项目文件与工具链，给出可执行的推荐命令和跨语言排障建议。',
+  '3. **信息架构按用户心智归位。** 连接配置（MCP）与数据管理（归档）归「设置」，第三方扩展归「插件页」，执行证据与任务归「运行中心」。',
+  '',
+  '## 🎓 学习版与学习/开发路线（本次重点升级）',
+  '',
+  '> **v1.2.0、v1.1.0、v1.0.0 全部作为学习版长期保留**，且本次统一更新了更完整的「学习版说明」：每个版本都写清“这一版真正教什么、先读哪个文件、怎么动手练、如何过渡到下一版”。',
+  '',
+  '| 版本 | 定位 | 学习重点 |',
+  '| --- | --- | --- |',
+  "| [v1.2.0 学习版]($v120Url) | 插件平台 2.0 的转折点 | 清单 v2 能力/贡献点门控、UI 插槽、生命周期与 .history 回滚、MCP 双向桥、检查点回滚、OpenAPI 3.1；对照 v1.2.1 思考哪些能力应下沉底层 |",
+  "| [v1.1.0 学习版]($v110Url) | 平台工具内核的起点 | ToolHost 六段执行链路、ToolDescriptor、五档权限矩阵、自动审查、JobCenter / EventBus / SSE、JSONL 审计、运行中心 |",
+  "| [v1.0.0 最老学习版]($v100Url) | 最小原生桌面壳 | Win32 + WebView2 + 内嵌前端、本地 HTTP、HTTPS-only 代理、单文件自解压安装器、零 .NET/Electron 依赖 |",
+  '',
+  "- 📚 **完整学习与开发路线**：[docs/LEARNING_PATH.md]($learningUrl) —— 四版阶梯、源码地图、推荐阅读顺序、逐版本开发思路、动手练习、自检清单、从 0 复刻的 12 步路线。",
+  '- 🎓 学习版源码分支：[learning-edition](https://github.com/289000bithubewwe/boundlss/tree/learning-edition)',
+  '',
+  '## 📦 下载资产',
+  '',
+  '- `boundlss-self-extract.exe` —— 单文件自解压安装包（推荐，Windows 10/11 x64，系统需 WebView2 Runtime）',
+  '- `boundlss-desktop/boundlss.exe` —— 免安装绿色目录主程序（与 `WebView2Loader.dll`、`README.md` 同目录使用）',
   '- `SHA256SUMS.txt` —— 资产校验和',
   '',
   '```text',
-  'SHA256 (boundlss-self-extract.exe): ' + $sfx,
-  'SHA256 (boundlss-desktop/boundlss.exe): ' + $exe,
+  "SHA256 (boundlss-self-extract.exe): $sfx",
+  "SHA256 (boundlss-desktop/boundlss.exe): $exe",
   '```',
   '',
-  '### 🎓 学习版',
+  '## 🧪 验证结果',
   '',
-  '- [v1.1.0 学习版](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.1.0)：平台工具内核 · 运行中心 · 自动审查与审计',
-  '- [v1.0.0 最老学习版](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.0.0)：Rust x64 原生桌面智能工作台基础版',
-  '- [learning-edition 源码分支](https://github.com/289000bithubewwe/boundlss/tree/learning-edition)',
+  '- **自动化测试：74 / 74 通过**（8 个测试文件串行：`core / ui-local / ui-workbench / desktop / static / plugins / kernel / v12`）。',
+  '- 覆盖真实 Edge headless 无头浏览器全链路、原生电脑操作枚举/截图、诊断基线与复验、多语言运行时 detect/analyze/run/troubleshoot、55 格权限矩阵、MCP 双向桥、检查点回滚、插件平台 2.0 后端与前端集成、设置内 MCP 面板、设置内归档对话、SFX 字节一致解压与真实 WebView2 冒烟。',
+  '- 版本号：`Cargo.toml` / `Cargo.lock` / `APP_VERSION` / 插件运行时版本统一为 `1.2.1`，`GET /api/health` 与 OpenAPI `info.version` 同步为 `1.2.1`。',
   '',
-  '### 🧪 验证',
+  '## 🛠️ 升级建议',
   '',
-  '- 自动化测试：68 / 68 通过（含 MCP 双向桥、检查点回滚、OpenAPI / 健康巡检、插件平台 2.0 与运行中心 UI）',
-  '- 完整说明见仓库 [README.md](https://github.com/289000bithubewwe/boundlss#readme)'
+  '- 直接下载并运行新的 `boundlss-self-extract.exe`，选择原安装目录覆盖安装即可；本地会话、工作区、插件、MCP 配置、归档对话与检查点数据保留。',
+  '- 升级后可在 `GET /api/framework` 查看四项底层能力与 `coreServices`，在「设置 → MCP 服务」「设置 → 归档对话」体验归位后的设置中心。',
+  '',
+  '---',
+  '',
+  "**无界 boundlss v1.2.1 · 本地优先 · Rust 原生 · BYOK · MIT Open Source**"
 ) -join "`n"
 [System.IO.File]::WriteAllText((Join-Path $root 'release-notes.md'), $notes, (New-Object System.Text.UTF8Encoding($false)))
+
+$title = "无界 boundlss v$version — Rust 原生全栈 AI 工作台底座 · 核心框架 3.1 · 多语言运行时 · 四大底层能力"
 Invoke-Checked 'create release' {
-  gh release create $tag boundlss-self-extract.exe boundlss-desktop/boundlss.exe SHA256SUMS.txt --title "无界 boundlss v$version — 插件平台 2.0 · MCP 双向桥 · 检查点回滚 · OpenAPI" --notes-file release-notes.md --latest
+  gh release create $tag boundlss-self-extract.exe boundlss-desktop/boundlss.exe SHA256SUMS.txt --title $title --notes-file release-notes.md --latest
 }
 
-$raw = gh release view v1.1.0 --json title,body
-if ($LASTEXITCODE -eq 0) {
+function Set-ReleaseLearningNote {
+  param(
+    [string]$ReleaseTag,
+    [string]$ReleaseTitle,
+    [string]$LearningFocus,
+    [string]$ReadingOrder
+  )
+  $raw = gh release view $ReleaseTag --json title,body 2>$null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "$ReleaseTag release not found; skip"
+    return
+  }
   $rel = $raw | ConvertFrom-Json
-  if ($rel.title -notmatch '学习版') {
-    Invoke-Checked 'retitle v1.1.0' { gh release edit v1.1.0 --title 'boundlss v1.1.0 · 学习版 — 平台工具内核 · 运行中心 · 自动审查与审计' }
+  $body = [string]$rel.body
+  $marker = '<!-- boundlss-learning-note:v121 -->'
+  $body = [regex]::Replace($body, '(?s)<!-- boundlss-learning-note(?::[^>]*)? -->.*?<!-- /boundlss-learning-note -->\r?\n*', '')
+  $body = [regex]::Replace($body, '(?m)^> 🎓 \*\*学习版说明\*\*[^\r\n]*\r?\n(?:\r?\n)*', '')
+  $body = $body.TrimStart()
+
+  $block = @(
+    $marker,
+    "> 🎓 **学习版说明（v1.2.1 学习路线版）**：本版本作为**学习版**长期保留，不是过期的废稿，而是 boundlss 从 0 到 1 的完整教材。最新版请查看 [v1.2.1（无界）]($releaseUrl)。",
+    '>',
+    "> **这一版重点学什么**：$LearningFocus",
+    '>',
+    "> **建议阅读顺序**：$ReadingOrder",
+    '>',
+    "> 📚 完整学习与开发路线（四版阶梯、源码地图、开发思路、动手练习、自检清单、从 0 复刻的 12 步路线）：[docs/LEARNING_PATH.md]($learningUrl)",
+    '<!-- /boundlss-learning-note -->',
+    '',
+    ''
+  ) -join "`n"
+
+  $newBody = $block + $body
+  $tmp = Join-Path $root ("release-notes-$ReleaseTag.md")
+  [System.IO.File]::WriteAllText($tmp, $newBody, (New-Object System.Text.UTF8Encoding($false)))
+  try {
+    if ($rel.title -notmatch '学习版') {
+      Invoke-Checked "retitle $ReleaseTag" { gh release edit $ReleaseTag --title $ReleaseTitle }
+    }
+    Invoke-Checked "annotate $ReleaseTag" { gh release edit $ReleaseTag --notes-file $tmp }
+  } finally {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
   }
-  if ($rel.body -notmatch '学习版说明') {
-    $note = @(
-      '> 🎓 **学习版说明**：本版本作为学习版长期保留，适合对照阅读 v1.1 的平台工具内核、运行中心、五档权限与插件插槽实现；最新功能请查看 [v1.2.0（无界）](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.0)。',
-      '',
-      ''
-    ) -join "`n"
-    [System.IO.File]::WriteAllText((Join-Path $root 'old-v110-notes.md'), ($note + $rel.body), (New-Object System.Text.UTF8Encoding($false)))
-    Invoke-Checked 'annotate v1.1.0' { gh release edit v1.1.0 --notes-file old-v110-notes.md }
-  }
-} else {
-  Write-Host 'v1.1.0 release not found; skip'
+  Write-Host "learning note updated for $ReleaseTag"
 }
 
-$raw0 = gh release view v1.0.0 --json title,body
-if ($LASTEXITCODE -eq 0) {
-  $rel0 = $raw0 | ConvertFrom-Json
-  if ($rel0.body -notmatch '学习版说明') {
-    $note0 = @(
-      '> 🎓 **学习版说明**：本版本是最早的 Rust x64 版本，作为学习版长期保留；最新功能请查看 [v1.2.0（无界）](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.0)。',
-      '',
-      ''
-    ) -join "`n"
-    [System.IO.File]::WriteAllText((Join-Path $root 'old-v100-notes.md'), ($note0 + $rel0.body), (New-Object System.Text.UTF8Encoding($false)))
-    Invoke-Checked 'annotate v1.0.0' { gh release edit v1.0.0 --notes-file old-v100-notes.md }
-  }
-} else {
-  Write-Host 'v1.0.0 release not found; skip'
-}
+Set-ReleaseLearningNote -ReleaseTag 'v1.2.0' `
+  -ReleaseTitle 'boundlss v1.2.0 · 学习版 — 插件平台 2.0 · MCP 双向桥 · 检查点回滚 · OpenAPI' `
+  -LearningFocus '插件平台 2.0（清单 v2 的 capabilities / contributes 门控、四类 UI 插槽、安装/升级/回滚/禁用隔离）、MCP 客户端与服务端、工作区检查点与一键回滚、OpenAPI 3.1 与健康巡检；这是从“可扩展工作台”走向“平台化”的转折点。对照 v1.2.1 思考：为什么浏览器、电脑操作、诊断修复、多语言运行时与插件转换器应该下沉为 Rust 底层框架，而不是继续做成插件卡片？' `
+  -ReadingOrder '先读 `plugins.rs` 与 `plugins.js` 理解扩展边界，再读 `mcp.rs`、`checkpoints.rs`、`openapi.rs`；对照 `README.md` 的 v1.2.0 章节，最后看 v1.2.1 如何把关键能力收进 `framework.rs`。'
+
+Set-ReleaseLearningNote -ReleaseTag 'v1.1.0' `
+  -ReleaseTitle 'boundlss v1.1.0 · 学习版 — 平台工具内核 · 运行中心 · 自动审查与审计' `
+  -LearningFocus '统一工具内核 ToolHost 与六段执行链路（validate → policy → approval → execute → envelope → audit）、五档权限矩阵与 PermissionBroker、JobCenter 任务生命周期、EventBus / SSE、JSONL 审计、运行中心与托盘任务联动；这是整个平台“所有工具都必须走同一条受控流水线”的地基。' `
+  -ReadingOrder '先读 v1.0.0 的桌面壳与本地服务，再按 `tools.rs` → `policy.rs` → `jobs.rs` → `events.rs` → `audit.rs` 顺序读，最后看 `run-center.js` 如何映射内核状态；配合 `kernel.test.mjs` 的 55 格权限矩阵与取消/恢复测试理解契约。'
+
+Set-ReleaseLearningNote -ReleaseTag 'v1.0.0' `
+  -ReleaseTitle 'boundlss v1.0.0 · 学习版 — Rust x64 原生桌面智能工作台基础版' `
+  -LearningFocus '最小可用的 Rust 原生桌面壳：Win32 + WebView2 宿主、内嵌前端资源、本地 HTTP 服务（仅回环 + 本地头/同源守卫）、HTTPS-only 流式代理、系统托盘、单文件自解压安装器（BLSF）；这是“不依赖 .NET / Electron / 常驻 Node，也能把整个工作台装进一个 exe”的起点。' `
+  -ReadingOrder '从 `bin/boundlss.rs`、`desktop.rs`、`webview.rs` 看启动链，再读 `server.rs` 与 `proxy.rs` 理解本地服务边界，最后读 `sfx.rs` 与 `pack-sfx.mjs` 理解 BLSF 自解压；对照 v1.1.0 看工具如何从零散接口演进为 ToolHost。'
 
 git add -A -- boundlss-self-extract.exe boundlss-desktop SHA256SUMS.txt
 if (-not (git diff --cached --quiet)) {

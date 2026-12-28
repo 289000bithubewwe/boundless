@@ -158,6 +158,7 @@ function hydrate() {
       ? data.expandedWorkspaceIds.filter((id) => next.workspaces.some((w) => w.id === id))
       : [state.activeWorkspaceId];
     if (!state.expandedWorkspaceIds.includes(state.activeWorkspaceId)) state.expandedWorkspaceIds.push(state.activeWorkspaceId);
+    if (state.activeSessionId && state.sessions[state.activeSessionId]?.archived) state.activeSessionId = null;
     state.view = state.activeSessionId && state.sessions[state.activeSessionId] ? 'chat' : 'home';
     state.github = {
       ...state.github,

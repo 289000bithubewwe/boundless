@@ -151,7 +151,7 @@ test('v1.2 无界: OpenAPI/health, workspace checkpoints and MCP bridge', { skip
     assert.equal(h.data.ok, true);
     assert.equal(h.data.app, 'boundlss');
     assert.equal(h.data.edition, '无界');
-    assert.equal(h.data.version, '1.2.0');
+    assert.equal(h.data.version, '1.2.1');
     assert.equal(h.data.toolHost, 'v2');
     assert.equal(h.data.capabilities.toolKernel, true);
     assert.equal(h.data.capabilities.checkpoints, true);
@@ -159,22 +159,62 @@ test('v1.2 无界: OpenAPI/health, workspace checkpoints and MCP bridge', { skip
     assert.equal(h.data.capabilities.mcpServer, true);
     assert.equal(h.data.capabilities.openapi, true);
     assert.equal(h.data.capabilities.plugins, '2.0');
+    assert.equal(h.data.capabilities.computerOperator, true);
+    assert.equal(h.data.capabilities.codingDiagnoseFix, true);
+    assert.equal(h.data.capabilities.polyglotRuntime, true);
+    assert.equal(h.data.capabilities.pluginConverterCore, true);
+    assert.equal(h.data.framework?.engine, 'boundlss-core-rust');
+    assert.equal(h.data.framework?.version, '3.1');
+    assert.deepEqual(h.data.framework?.tools, ['browser', 'computer', 'diagnose', 'polyglot']);
+    assert.deepEqual(h.data.framework?.capabilities, ['browser-operator', 'computer-operator', 'coding-diagnose-fix', 'polyglot-runtime']);
+    assert.deepEqual(h.data.framework?.coreServices, ['plugin-converter']);
     assert.deepEqual(h.data.permissionModes, ['chat', 'readOnly', 'workspaceWrite', 'fullAccess', 'autoReview']);
     assert.ok(h.data.toolSources.includes('mcp'));
     assert.equal(h.data.endpoints.openapi, '/api/openapi.json');
     assert.equal(h.data.endpoints.mcpRpc, '/api/mcp/rpc');
     assert.equal(h.data.endpoints.checkpoints, '/api/checkpoints/list');
+    assert.equal(h.data.endpoints.framework, '/api/framework');
+
+    const fw = await get('/api/framework');
+    assert.equal(fw.status, 200);
+    assert.equal(fw.data.ok, true);
+    assert.equal(fw.data.engine, 'boundlss-core-rust');
+    assert.equal(fw.data.version, '3.1');
+    assert.equal(fw.data.native, true);
+    assert.equal(fw.data.capabilityCount, 4);
+    assert.deepEqual(fw.data.capabilities.map((c) => c.id), ['browser-operator', 'computer-operator', 'coding-diagnose-fix', 'polyglot-runtime']);
+    assert.deepEqual(fw.data.capabilities.map((c) => c.tool), ['browser', 'computer', 'diagnose', 'polyglot']);
+    assert.deepEqual(fw.data.capabilities.map((c) => c.setting), ['enableBrowser', 'enableComputer', 'enableDiagnoseFix', '']);
+    assert.deepEqual(fw.data.capabilities.map((c) => c.module), ['browser.rs', 'computer.rs', 'diagnose.rs', 'polyglot.rs']);
+    assert.ok(fw.data.capabilities.every((c) => c.native === true && c.engine === 'rust' && typeof c.prompt === 'string' && c.prompt.length > 40));
+    assert.ok(fw.data.capabilities[1].actions.includes('screenshot') && fw.data.capabilities[1].readOnlyActions.includes('list_windows'));
+    assert.deepEqual(fw.data.capabilities[2].actions, ['baseline', 'verify']);
+    assert.deepEqual(fw.data.capabilities[3].actions, ['detect', 'analyze', 'run', 'troubleshoot']);
+    assert.ok(fw.data.capabilities[3].languages.includes('python') && fw.data.capabilities[3].languages.includes('java') && fw.data.capabilities[3].languages.includes('csharp') && fw.data.capabilities[3].languages.includes('cpp'));
+    assert.equal(Array.isArray(fw.data.coreServices), true);
+    const convSvc = fw.data.coreServices.find((s) => s.id === 'plugin-converter');
+    assert.ok(convSvc, 'plugin-converter core service described');
+    assert.equal(convSvc.module, 'converter.rs');
+    assert.equal(convSvc.alwaysOn, true);
+    assert.ok(convSvc.endpoints.includes('/api/framework/convert/analyze') && convSvc.endpoints.includes('/api/framework/convert/run'));
+    assert.ok(convSvc.usedBy.includes('plugin-install') && convSvc.usedBy.includes('plugin-scan') && convSvc.usedBy.includes('plugin-preflight-preview'));
 
     const spec = await get('/api/openapi.json', { marker: false });
     assert.equal(spec.status, 200);
     assert.match(spec.data.openapi, /^3\.1\./);
-    assert.equal(spec.data.info.version, '1.2.0');
+    assert.equal(spec.data.info.version, '1.2.1');
     assert.match(spec.data.info.title, /无界/);
-    for (const p of ['/api/health', '/api/openapi.json', '/api/tools/execute', '/api/checkpoints/list', '/api/checkpoints/restore', '/api/mcp/rpc', '/api/mcp/add', '/api/mcp/list']) {
+    for (const p of ['/api/health', '/api/openapi.json', '/api/framework', '/api/framework/convert/analyze', '/api/framework/convert/run', '/api/tools/execute', '/api/checkpoints/list', '/api/checkpoints/restore', '/api/mcp/rpc', '/api/mcp/add', '/api/mcp/list']) {
       assert.ok(spec.data.paths[p], `openapi path ${p}`);
     }
     assert.ok(spec.data.components.securitySchemes.LocalMarker, 'security scheme');
     assert.equal(spec.data['x-boundlss'].toolHost, 'v2');
+    assert.equal(spec.data['x-boundlss'].capabilities.computerOperator, true);
+    assert.equal(spec.data['x-boundlss'].capabilities.codingDiagnoseFix, true);
+    assert.equal(spec.data['x-boundlss'].capabilities.polyglotRuntime, true);
+    assert.equal(spec.data['x-boundlss'].capabilities.pluginConverterCore, true);
+    assert.equal(spec.data['x-boundlss'].capabilities.framework, 'boundlss-core-rust');
+    assert.deepEqual(spec.data['x-boundlss'].frameworkCapabilities.map((c) => c.id), ['browser-operator', 'computer-operator', 'coding-diagnose-fix', 'polyglot-runtime']);
 
     const missing = await get('/api/definitely-missing');
     assert.equal(missing.status, 404);

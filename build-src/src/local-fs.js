@@ -7,6 +7,14 @@ export function builtinBrowserEnabled() {
   return state.settings?.enableBrowser !== false;
 }
 
+export function builtinComputerEnabled() {
+  return state.settings?.enableComputer !== false;
+}
+
+export function builtinDiagnoseFixEnabled() {
+  return state.settings?.enableDiagnoseFix !== false;
+}
+
 export function localBridgeAvailable() {
   try {
     if (typeof window === 'undefined') return false;
@@ -219,6 +227,88 @@ export function localFsToolDefs(mode) {
       },
     });
   }
+  if (builtinComputerEnabled()) {
+    defs.push({
+      type: 'function',
+      function: {
+        name: 'computer',
+        description:
+          'Rust 原生电脑操作（Win32 API，零外部运行时）：每次调用执行一个动作。先用 list_apps / list_windows 找到目标窗口，再用 state 读取窗口与 Win32 控件树快照（返回 e1/e2… 控件引用）；click / type / press / set_value 优先用 ref，坐标 x/y 按目标窗口归一化 0-1000（x=0 最左、y=0 最上、500 居中）；screenshot 保存窗口 PNG 截图；drag / scroll 控制鼠标拖拽和滚轮；activate 激活窗口；close 清除会话绑定（不会关闭真实窗口）。关键操作后调用一次 state 或 screenshot 观察。只读动作 list_apps/list_windows/state/screenshot/close 在「仅可查看」及以上可用；activate/click/type/press/set_value/scroll/drag 需要「工作区内修改」及以上。Chromium/Electron/游戏自绘界面子控件不完整时，结合 screenshot 用归一化坐标操作。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['list_apps', 'list_windows', 'state', 'screenshot', 'activate', 'click', 'type', 'press', 'set_value', 'scroll', 'drag', 'close'],
+              description: '要执行的电脑操作动作',
+            },
+            app: { type: 'string', description: '应用选择器：进程名 / 路径 / 窗口标题片段，或 pid:1234' },
+            window: { type: 'string', description: '目标窗口 id（来自 list_windows，如 0x1A2B）；省略时使用当前绑定窗口' },
+            ref: { type: 'string', description: '控件引用 e1/e2…（来自 state）；click / type 可选，set_value 必填' },
+            x: { type: 'number', description: '窗口内归一化 X 坐标 0-1000（click / scroll 可选）' },
+            y: { type: 'number', description: '窗口内归一化 Y 坐标 0-1000' },
+            button: { type: 'string', enum: ['left', 'right', 'middle'], description: 'click：鼠标按键，默认 left' },
+            count: { type: 'integer', description: 'click：点击次数 1-4，默认 1' },
+            text: { type: 'string', description: 'type：要输入的文本（支持中文/Unicode）' },
+            key: { type: 'string', description: 'press：按键或组合键，如 Enter / Tab / ctrl+a / alt+F4；逗号分隔可发送多个' },
+            value: { type: 'string', description: 'set_value：要设置的控件文本（可为空字符串）' },
+            direction: { type: 'string', enum: ['up', 'down'], description: 'scroll：滚动方向，默认 down' },
+            amount: { type: 'integer', description: 'scroll：滚动格数 1-30，默认 3' },
+            from_x: { type: 'number', description: 'drag：起点归一化 X 0-1000' },
+            from_y: { type: 'number', description: 'drag：起点归一化 Y 0-1000' },
+            to_x: { type: 'number', description: 'drag：终点归一化 X 0-1000' },
+            to_y: { type: 'number', description: 'drag：终点归一化 Y 0-1000' },
+            include_elements: { type: 'boolean', description: 'state：是否枚举 Win32 子控件，默认 true' },
+            max_elements: { type: 'integer', description: 'state：最多返回控件数，默认 120' },
+          },
+          required: ['action'],
+        },
+      },
+    });
+  }
+  if (builtinDiagnoseFixEnabled()) {
+    defs.push({
+      type: 'function',
+      function: {
+        name: 'diagnose',
+        description:
+          'Rust 原生代码故障诊断基线：action=baseline 采集 git HEAD/分支/改动状态，并可通过 command 运行复现或测试命令，返回退出码、stdout/stderr、稳定指纹与 JSON 证据文件；修复后用 action=verify 并传入 baseline_fingerprint 与同一 command 复验。静态基线（不传 command）在「仅可查看」及以上可用；运行复现/测试命令需要「完全权限」或「自动审查」。配合 fs_read / fs_search / fs_edit / fs_write / 检查点完成根因级修复与回归验证。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['baseline', 'verify'], description: 'baseline：修复前基线；verify：修复后复验并与基线指纹比对' },
+            cwd: { type: 'string', description: '项目/工作目录；省略时使用当前工作区文件夹' },
+            command: { type: 'string', description: '复现命令或测试命令（PowerShell）；省略则只记录静态基线' },
+            timeout_ms: { type: 'integer', description: '复现命令超时毫秒，1000-60000，默认 20000' },
+            label: { type: 'string', description: '可选标签，用于标记本次基线' },
+            baseline_fingerprint: { type: 'string', description: 'verify：baseline 返回的 fingerprint，用于判断失败指纹是否仍在' },
+          },
+          required: ['action'],
+        },
+      },
+    });
+  }
+  defs.push({
+      type: 'function',
+      function: {
+        name: 'polyglot',
+        description:
+          'Rust 原生多语言运行时与排障（底层核心能力，始终启用；不限于 Rust）：支持 JavaScript/TypeScript、Python、Java、Kotlin、C#/.NET、C/C++、Go、Ruby、PHP、Rust 等主流语言项目。action=detect 检测本机已安装的运行时与包管理器版本；action=analyze 扫描项目目录，自动识别主语言、框架、入口文件、依赖清单、推荐的 install/build/run/test/lint 命令与缺失工具链；action=run 执行项目命令并返回退出码、stdout/stderr、耗时与失败排障提示（可传 command，或传 task 由工具按语言选择主流包管理器命令，可加 language 指定语言）；action=troubleshoot 对项目与/或报错文本做离线+可选执行排障，返回错误分类、原因与修复建议。detect/analyze/静态 troubleshoot 在「仅可查看」及以上可用；run 与带 command/task 的 troubleshoot 需要「完全权限」或「自动审查」。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: { type: 'string', enum: ['detect', 'analyze', 'run', 'troubleshoot'], description: 'detect：检测运行时；analyze：分析项目；run：运行项目命令；troubleshoot：排查问题' },
+            cwd: { type: 'string', description: '项目目录；省略时使用当前工作区文件夹' },
+            language: { type: 'string', description: '可选语言标识（如 javascript / python / java / kotlin / csharp / cpp / go / ruby / php / rust），run 按 task 选命令时尤其有用' },
+            task: { type: 'string', enum: ['install', 'build', 'run', 'test', 'lint'], description: 'run/troubleshoot：要执行的项目任务，自动选择对应语言的推荐命令' },
+            command: { type: 'string', description: 'run/troubleshoot：直接指定要执行的命令（PowerShell）；不传则按 task 自动解析' },
+            error: { type: 'string', description: 'troubleshoot：要分析的报错文本或日志片段' },
+            timeout_ms: { type: 'integer', description: 'run/troubleshoot 执行命令的超时毫秒数，1000-60000，默认 60000' },
+          },
+          required: ['action'],
+        },
+      },
+    });
   return defs;
 }
 
@@ -240,6 +330,8 @@ export async function executeLocalFsTool(name, args, { mode, workspaceFolder = '
   if (!gate.allowed) return fail(gate.message, gate.code);
   const root = String(workspaceFolder || '').trim();
   if (name === 'browser' && !builtinBrowserEnabled()) return fail('内置无头浏览器插件已停用，请到「插件」页重新开启后再试。', 'PLUGIN_DISABLED');
+  if (name === 'computer' && !builtinComputerEnabled()) return fail('Rust 电脑操作能力已停用，请到「插件」页重新开启后再试。', 'PLUGIN_DISABLED');
+  if (name === 'diagnose' && !builtinDiagnoseFixEnabled()) return fail('Rust 诊断修复能力已停用，请到「插件」页重新开启后再试。', 'PLUGIN_DISABLED');
   if (signal?.aborted) return fail('已手动停止', 'ABORTED');
 
   try {
@@ -376,6 +468,70 @@ export async function executeLocalFsTool(name, args, { mode, workspaceFolder = '
         ok: true,
         modelText: text.slice(0, 16000),
         ui: { kind: 'browser', action, url, title, text: textBody.slice(0, 1200), truncated: !!data.truncated, interactiveCount: items.length },
+      };
+    }
+    if (name === 'computer') {
+      const action = String(data.action || a.action || '').trim().toLowerCase();
+      const text = String(data.text || '');
+      const win = data.window && typeof data.window === 'object' ? data.window : {};
+      if (action === 'screenshot') {
+        const summary = text || `已截取窗口截图：${data.path || ''}`;
+        return {
+          ok: true,
+          modelText: summary.slice(0, 4000),
+          ui: {
+            kind: 'computer',
+            action,
+            path: data.path || '',
+            title: win.title || '',
+            text: `已保存窗口截图：${data.path || ''}`,
+          },
+        };
+      }
+      const fallback = action === 'list_apps' ? '已读取当前可见应用。' : action === 'list_windows' ? '已读取当前可见窗口。' : `电脑操作 ${action || 'computer'} 已完成。`;
+      const modelText = (text || fallback).slice(0, 16000);
+      return {
+        ok: true,
+        modelText,
+        ui: { kind: 'computer', action, title: win.title || '', text: modelText.slice(0, 1200) },
+      };
+    }
+    if (name === 'diagnose') {
+      const action = String(data.action || a.action || 'baseline').trim().toLowerCase();
+      const cls = String(data.classification || '');
+      const fp = String(data.fingerprint || '');
+      const head = `诊断${action === 'verify' ? '复验' : '基线'} · ${cls || 'unknown'} · 指纹 ${fp || '（无）'}`;
+      const text = String(data.text || '');
+      const modelText = (text || head).slice(0, 16000);
+      return {
+        ok: true,
+        modelText,
+        ui: {
+          kind: 'diagnose',
+          action,
+          classification: cls,
+          fingerprint: fp,
+          path: data.path || '',
+          text: modelText.slice(0, 1600),
+        },
+      };
+    }
+    if (name === 'polyglot') {
+      const action = String(data.action || a.action || 'analyze').trim().toLowerCase();
+      const text = String(data.text || '');
+      const modelText = (text || `多语言运行时 ${action} 已完成。`).slice(0, 16000);
+      return {
+        ok: true,
+        modelText,
+        ui: {
+          kind: 'polyglot',
+          action,
+          cwd: data.cwd || '',
+          primaryLanguage: data.primaryLanguage || '',
+          command: data.command || '',
+          exitCode: data.exitCode === undefined ? null : data.exitCode,
+          text: modelText.slice(0, 2400),
+        },
       };
     }
     return fail(`未知工具：${name}`);

@@ -95,6 +95,30 @@ pub fn document() -> Json {
         get_path("本 OpenAPI 文档", "返回当前本机 API 的 OpenAPI 3.1 描述。", "system"),
     ));
     paths.push((
+        "/api/framework",
+        get_path(
+            "Rust 核心框架能力",
+            "返回编译进 Rust 核心的四项底层能力（browser-operator / computer-operator / coding-diagnose-fix / polyglot-runtime）、对应原生工具、动作列表与内置方法论提示词，以及始终启用的核心服务（plugin-converter 插件转换内核）。",
+            "system",
+        ),
+    ));
+    paths.push((
+        "/api/framework/convert/analyze",
+        post_path(
+            "核心转换内核 · 分析",
+            "分析源插件文件夹：识别 boundlss 清单 v2 / DSH Cordis ESM / CommonJS / 普通 JS 脚本等来源，返回转换计划与预检预测。",
+            "framework",
+        ),
+    ));
+    paths.push((
+        "/api/framework/convert/run",
+        post_path(
+            "核心转换内核 · 转换并植入",
+            "调用 Rust 核心转换服务生成兼容插件，复检后写入插件插槽；不修改原插件目录。",
+            "framework",
+        ),
+    ));
+    paths.push((
         "/api/tools/catalog",
         path_item(
             Some(op("工具目录", "返回原生工具、插件工具与 MCP 工具描述符、五档权限矩阵与工具来源。", "tools", false, true)),
@@ -217,10 +241,16 @@ pub fn document() -> Json {
                         ("mcpServer", Json::Bool(true)),
                         ("plugins", Json::Str("2.0".to_string())),
                         ("headlessBrowser", Json::Bool(true)),
+                        ("computerOperator", Json::Bool(true)),
+                        ("codingDiagnoseFix", Json::Bool(true)),
+                        ("polyglotRuntime", Json::Bool(true)),
+                        ("pluginConverterCore", Json::Bool(true)),
+                        ("framework", Json::Str(crate::framework::FRAMEWORK_ENGINE.to_string())),
                         ("sse", Json::Bool(true)),
                         ("audit", Json::Bool(true)),
                     ]),
                 ),
+                ("frameworkCapabilities", Json::Arr(crate::framework::capabilities())),
             ]),
         ),
     ])

@@ -551,6 +551,11 @@ fn run_install_worker(hwnd: win::HWND, target: &str, shortcut: bool) -> InstallR
             target: target.to_string(),
         };
     }
+    // 覆盖旧文件时清除可能残留的 Mark of the Web，避免下次打开 EXE / 快捷方式触发安全警告。
+    let base = target.trim_end_matches('\\');
+    for name in ["boundlss.exe", "WebView2Loader.dll", "README.md"] {
+        win::clear_zone_identifier(&format!("{}\\{}", base, name));
+    }
     let mut warning = String::new();
     if shortcut {
         unsafe {

@@ -8,6 +8,8 @@ import {
   getActiveWorkspace,
   getWorkspaceForSession,
   sessionsForWorkspace,
+  archivedSessionsSorted,
+  archivedSessionCount,
   providerReady,
   settingsCatalogKey,
   modelDisplayName,
@@ -149,7 +151,8 @@ function renderSidebar() {
               return `<div class="session-row ${active ? 'active' : ''}" data-action="open-session" data-id="${attr(s.id)}" role="button" tabindex="0">
                 ${icon('message', 15)}
                 <span class="session-title" title="${attr(s.title)}">${esc(s.title)}</span>
-                <button type="button" class="icon-btn xs session-del" data-action="delete-session-confirm" data-id="${attr(s.id)}" title="删除会话">${icon('trash', 13)}</button>
+                <button type="button" class="icon-btn xs session-archive" data-action="archive-session" data-id="${attr(s.id)}" title="归档会话" aria-label="归档会话">${icon('archive', 13)}</button>
+                <button type="button" class="icon-btn xs session-del" data-action="delete-session-confirm" data-id="${attr(s.id)}" title="删除会话" aria-label="删除会话">${icon('trash', 13)}</button>
               </div>`;
             })
             .join('')
@@ -635,6 +638,15 @@ function renderHeroComposer() {
 }
 
 function renderChatComposer(session) {
+  if (session.archived) {
+    return `<div class="chat-composer-wrap">
+      <div class="composer archived-composer">
+        <span class="archived-composer-ic">${icon('archive', 17)}</span>
+        <div class="archived-composer-text"><strong>此对话已归档</strong><span>历史消息保留完整，恢复后可继续提问、重新生成或引用消息。</span></div>
+        <button type="button" class="btn btn-sm btn-primary-soft" data-action="unarchive-session" data-id="${attr(session.id)}">${icon('refresh', 13)} 恢复对话</button>
+      </div>
+    </div>`;
+  }
   const settings = state.settings;
   const draft = session.draft || '';
   const slash = computeSlash(draft, state.skills, state.ui.slash.index, state.ui.slash.dismissed);
@@ -746,6 +758,9 @@ function toolLabel(name) {
       fs_delete: '删除本地文件',
       run_command: '执行 PowerShell 命令',
       browser: '无头浏览器',
+      computer: '电脑操作',
+      diagnose: '诊断与修复基线',
+      polyglot: '多语言运行时',
     }[name] || name
   );
 }
@@ -762,6 +777,9 @@ function toolIcon(name) {
   if (name === 'fs_delete') return 'trash';
   if (name === 'run_command') return 'terminal';
   if (name === 'browser') return 'globe';
+  if (name === 'computer') return 'monitor';
+  if (name === 'diagnose') return 'pulse';
+  if (name === 'polyglot') return 'layers';
   if (String(name || '').startsWith('mcp.')) return 'layers';
   return 'bolt';
 }
@@ -778,6 +796,34 @@ function toolArgsLine(ev) {
   if (ev.name === 'fs_write') return `${clip(a.path || '', 54)}${a.append ? ' · 追加' : a.overwrite ? ' · 覆盖' : ' · 新建'}`;
   if (ev.name === 'fs_edit') return `${clip(a.path || '', 54)}${a.replace_all ? ' · 全部替换' : ''}`;
   if (ev.name === 'run_command') return clip(a.command || '', 70);
+  if (ev.name === 'computer') {
+    const action = String(a.action || 'computer').toLowerCase();
+    if (action === 'click') return `点击 ${a.ref || `(${a.x ?? '?'},${a.y ?? '?'})`}${a.button && a.button !== 'left' ? ` · ${a.button}` : ''}`;
+    if (action === 'type') return `输入 ${a.ref ? `${a.ref}：` : ''}${clip(a.text || '', 36)}`;
+    if (action === 'press') return `按键 ${a.key || ''}`;
+    if (action === 'set_value') return `${a.ref || '控件'} = ${clip(a.value || '', 34)}`;
+    if (action === 'drag') return `拖动 (${a.from_x ?? a.x1 ?? '?'},${a.from_y ?? a.y1 ?? '?'}) → (${a.to_x ?? a.x2 ?? '?'},${a.to_y ?? a.y2 ?? '?'})`;
+    if (action === 'scroll') return `滚动 ${a.direction || 'down'} ${a.amount || 3} 格`;
+    if (action === 'screenshot') return '窗口截图';
+    if (action === 'list_windows') return clip(a.app || '全部窗口', 42);
+    if (action === 'state' || action === 'activate') return a.window ? `窗口 ${a.window}` : clip(a.app || '当前绑定窗口', 42);
+    return action;
+  }
+  if (ev.name === 'diagnose') {
+    const action = String(a.action || 'baseline').toLowerCase();
+    return `${action === 'verify' ? '复验' : '基线'}${a.command ? ` · ${clip(a.command, 52)}` : ' · 静态'}`;
+  }
+  if (ev.name === 'polyglot') {
+    const action = String(a.action || 'analyze').toLowerCase();
+    const labels = { detect: '检测运行时', analyze: '分析项目', run: '运行任务', troubleshoot: '排查问题' };
+    const bits = [labels[action] || action];
+    if (a.cwd) bits.push(clip(a.cwd, 42));
+    if (a.language) bits.push(String(a.language));
+    if (a.task) bits.push(`任务 ${a.task}`);
+    if (a.command) bits.push(clip(a.command, 42));
+    if (action === 'troubleshoot' && a.error) bits.push(clip(a.error, 36));
+    return bits.join(' · ');
+  }
   if (ev.name === 'browser') {
     const action = String(a.action || 'browser').toLowerCase();
     if (action === 'open') return `打开 ${clip(a.url || '', 60)}`;
@@ -944,6 +990,25 @@ function renderToolCard(ev) {
     const d = ev.result || {};
     const head = [d.action ? `动作 ${d.action}` : '', d.title || '', d.url || ''].filter(Boolean).join(' · ');
     body = `<div class="tool-result-meta">${icon('globe', 13)} ${esc(clip(head || '无头浏览器', 120))}</div><pre class="tool-raw">${esc(clip(ev.resultText || '', 4000))}</pre>`;
+  } else if (kind === 'computer') {
+    const d = ev.result || {};
+    const head = [d.action ? `动作 ${d.action}` : '', d.title || '', d.path || ''].filter(Boolean).join(' · ');
+    body = `<div class="tool-result-meta">${icon('monitor', 13)} ${esc(clip(head || '电脑操作', 140))}</div><pre class="tool-raw">${esc(clip(ev.resultText || d.text || '', 4000))}</pre>`;
+  } else if (kind === 'diagnose') {
+    const d = ev.result || {};
+    const head = [d.action ? `动作 ${d.action}` : '', d.classification || '', d.fingerprint ? `指纹 ${d.fingerprint}` : ''].filter(Boolean).join(' · ');
+    body = `<div class="tool-result-meta">${icon('pulse', 13)} ${esc(clip(head || '诊断与修复基线', 140))}</div><pre class="tool-raw">${esc(clip(d.text || ev.resultText || '', 4000))}</pre>`;
+  } else if (kind === 'polyglot') {
+    const d = ev.result || {};
+    const head = [
+      d.action ? `动作 ${d.action}` : '',
+      d.primaryLanguage ? `主语言 ${d.primaryLanguage}` : '',
+      d.command ? `命令 ${clip(d.command, 70)}` : '',
+      Number.isFinite(Number(d.exitCode)) && d.exitCode !== null && d.exitCode !== undefined && d.action === 'run' ? `退出码 ${d.exitCode}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    body = `<div class="tool-result-meta">${icon('layers', 13)} ${esc(clip(head || '多语言运行时与排障', 160))}</div><pre class="tool-raw">${esc(clip(d.text || ev.resultText || '', 6000))}</pre>`;
   } else if (ev.error) {
     body = `<div class="error-inline">${icon('alert', 15)}<span>${esc(ev.error)}</span></div>`;
   } else {
@@ -1085,7 +1150,7 @@ function renderChatView(session) {
       <div class="chat-crumb">
         <button type="button" class="crumb-ws" data-action="open-workspace" data-id="${attr(ws.id)}" title="管理工作区">${icon('folder', 14)} ${esc(ws.name)}</button>
         <span class="crumb-sep">/</span>
-        <button type="button" class="crumb-title" data-action="rename-session-open" title="点击重命名会话">${esc(session.title)} ${icon('edit', 12)}</button>
+        ${session.archived ? `<span class="crumb-title archived-title" title="已归档对话">${esc(session.title)}</span><span class="archived-tag">${icon('archive', 11)} 已归档</span>` : `<button type="button" class="crumb-title" data-action="rename-session-open" title="点击重命名会话">${esc(session.title)} ${icon('edit', 12)}</button>`}
       </div>
       <div class="chat-top-actions">
         <span class="chat-mode-badge" title="会话模式在创建时已锁定，之后不可更改">${icon(modeInfo(session.mode).icon, 14)} ${esc(modeInfo(session.mode).label)}</span>
@@ -1098,6 +1163,7 @@ function renderChatView(session) {
         <button type="button" class="icon-btn" data-action="open-settings" data-tab="model" title="设置">${icon('settings', 18)}</button>
       </div>
     </header>
+    ${session.archived ? `<div class="archived-banner" id="archived-banner">${icon('archive', 16)}<div class="archived-banner-text"><strong>已归档对话</strong><span>归档于 ${esc(fmtDateTime(session.archivedAt || session.updatedAt))} · 仅可查看历史记录，恢复后可继续对话。</span></div><div class="archived-banner-actions"><button type="button" class="btn btn-sm" data-action="open-archive">${icon('archive', 13)} 返回归档</button><button type="button" class="btn btn-sm btn-primary-soft" data-action="unarchive-session" data-id="${attr(session.id)}">${icon('refresh', 13)} 恢复对话</button></div></div>` : ''}
     <div class="chat-layout">
       <div class="chat-main" id="chat-scroll">
         <div class="chat-thread" id="chat-thread">${messagesHtml}</div>
@@ -1418,6 +1484,7 @@ function renderPluginCard(p) {
   if (p.rendererCount) caps.push(`${icon('sparkles', 12)} 结果渲染 ${p.rendererCount}`);
   if (p.commandCount) caps.push(`${icon('terminal', 12)} 命令 ${p.commandCount}`);
   const declaredCaps = Array.isArray(p.capabilities) ? p.capabilities.filter((c) => typeof c === 'string' && c) : [];
+  const conversion = p.conversion && typeof p.conversion === 'object' ? p.conversion : null;
   const backups = Array.isArray(p.history) ? p.history : [];
   const backupCount = Math.max(Number(p.backupCount) || 0, backups.length);
   const preflightProblems = preflight && Array.isArray(preflight.problems) ? preflight.problems : [];
@@ -1437,6 +1504,7 @@ function renderPluginCard(p) {
           <span class="plugin-version">v${esc(p.version || '0.0.0')}</span>
           <span class="plugin-kind ${p.kind === 'dsh' ? 'dsh' : 'native'}">${esc(kindLabel)}</span>
           ${isV2 ? `<span class="plugin-kind v2" title="清单 v2：能力声明 + 扩展点 + UI 插槽">${icon('shieldCheck', 11)} 清单 v2</span>` : ''}
+          ${conversion ? `<span class="plugin-kind v2" title="由底层核心转换内核自动转换">${icon('bolt', 11)} 内核转换</span>` : ''}
           <span class="plugin-status ${attr(meta.cls)}">${meta.cls === 'loading' ? '<span class="spinner-dot sm"></span>' : ''}${esc(meta.label)}</span>
           <label class="switch plugin-switch" title="${attr(toggleTitle)}">
             <input type="checkbox" data-change="plugin-toggle" data-id="${attr(p.id)}" ${p.enabled ? 'checked' : ''} ${blocked ? 'disabled' : ''} aria-label="启用 ${attr(p.name || p.id)}">
@@ -1449,6 +1517,7 @@ function renderPluginCard(p) {
           ${shimmed.length ? `<span class="plugin-shim" title="运行时兼容层：${attr(shimmed.join('、'))}">${icon('shieldCheck', 12)} 兼容垫片 ${shimmed.length}</span>` : ''}
         </div>
         ${declaredCaps.length ? `<div class="plugin-declared-caps" title="插件清单 v2 声明的能力；未声明即不可调用"><span class="plugin-declared-label">capabilities</span>${declaredCaps.slice(0, 12).map((c) => `<code class="plugin-cap-code">${esc(c)}</code>`).join('')}${declaredCaps.length > 12 ? `<span class="muted">+${declaredCaps.length - 12}</span>` : ''}</div>` : ''}
+        ${conversion ? `<div class="plugin-conversion-note" title="插件来源格式与核心转换结果">${icon('bolt', 12)} 核心转换自 ${esc(conversion.sourceFormatLabel || conversion.sourceFormat || '未知格式')}${conversion.engine ? ` · 引擎 ${esc(String(conversion.engine))}${conversion.engineVersion ? ` ${esc(String(conversion.engineVersion))}` : ''}` : ''}</div>` : ''}
         ${tools.length ? `<div class="plugin-tool-chips">${tools.slice(0, 8).map((n) => `<code>${esc(n)}</code>`).join('')}${tools.length > 8 ? `<span class="muted">+${tools.length - 8}</span>` : ''}</div>` : ''}
         ${preflight && (!preflight.ok || warnings.length) && !p.error ? `<div class="plugin-preflight-line ${preflight.installable === false ? 'bad' : 'warn'}">${icon(preflight.installable === false ? 'alert' : 'info', 13)}<span>${esc(clip(pluginPreflightText(preflight), 260))}</span></div>` : ''}
         ${p.error ? `<div class="plugin-error">${icon('alert', 14)}<span>${esc(clip(p.error, 320))}</span></div>` : ''}
@@ -1484,7 +1553,7 @@ function renderBuiltinBrowserCard() {
           <span class="plugin-kind native">Rust 原生 · 内置</span>
           <span class="plugin-status ${enabled ? 'active' : 'off'}">${statusLabel}</span>
           <label class="switch plugin-switch" title="${attr(toggleTitle)}">
-            <input type="checkbox" data-change="builtin-plugin-toggle" ${enabled ? 'checked' : ''} aria-label="启用内置无头浏览器">
+            <input type="checkbox" data-change="builtin-plugin-toggle" data-plugin="browser" ${enabled ? 'checked' : ''} aria-label="启用内置无头浏览器">
             <span class="switch-track"></span>
           </label>
         </div>
@@ -1502,6 +1571,101 @@ function renderBuiltinBrowserCard() {
       </div>
     </div>
   </article>`;
+}
+
+function renderBuiltinComputerCard() {
+  const enabled = state.settings?.enableComputer !== false;
+  const statusLabel = enabled ? '运行中' : '已停用';
+  const toggleTitle = enabled ? '点击停用 Rust 电脑操作' : '点击启用 Rust 电脑操作';
+  return `<article class="native-plugin-card card${enabled ? '' : ' is-off'}" data-native-plugin="computer">
+    <div class="plugin-main">
+      <div class="plugin-emblem">
+        ${icon('monitor', 22)}
+        <span class="plugin-led ${enabled ? 'active' : 'off'}" title="内置${statusLabel}"></span>
+      </div>
+      <div class="plugin-info">
+        <div class="plugin-title-row">
+          <strong class="plugin-name">电脑操作</strong>
+          <span class="plugin-kind native">Rust 原生 · 内置</span>
+          <span class="plugin-status ${enabled ? 'active' : 'off'}">${statusLabel}</span>
+          <label class="switch plugin-switch" title="${attr(toggleTitle)}">
+            <input type="checkbox" data-change="builtin-plugin-toggle" data-plugin="computer" ${enabled ? 'checked' : ''} aria-label="启用 Rust 电脑操作">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <p class="plugin-desc">Rust 原生桌面控制核心：直接调用 Win32 API 枚举应用与窗口、读取 Win32 控件树快照与控件引用、窗口 PNG 截图、激活窗口，以及鼠标点击/拖拽/滚动与键盘输入/组合键。坐标按目标窗口归一化 0-1000，完整接入 ToolHost 权限判定、自动审查、审计日志与运行中心。${enabled ? '' : ' 开关已关闭：AI 工具列表与提示词中不再暴露 computer，重新开启立即恢复。'}</p>
+        <div class="plugin-card-meta">
+          <div class="plugin-caps">
+            <span class="plugin-cap">${icon('terminal', 12)} 工具 ${enabled ? 1 : 0}</span>
+            <span class="plugin-cap">${icon('monitor', 12)} 窗口/控件树</span>
+            <span class="plugin-cap">${icon('shieldCheck', 12)} 五档权限</span>
+            <span class="plugin-cap">${icon('bolt', 12)} Win32 原生</span>
+          </div>
+          <div class="plugin-tool-chips"><code>computer</code></div>
+          <span class="native-plugin-badge">${icon('sparkles', 13)} ${enabled ? '开箱即用' : '开关已关'}</span>
+        </div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderBuiltinDiagnoseCard() {
+  const enabled = state.settings?.enableDiagnoseFix !== false;
+  const statusLabel = enabled ? '运行中' : '已停用';
+  const toggleTitle = enabled ? '点击停用 Rust 诊断修复' : '点击启用 Rust 诊断修复';
+  return `<article class="native-plugin-card card${enabled ? '' : ' is-off'}" data-native-plugin="diagnose">
+    <div class="plugin-main">
+      <div class="plugin-emblem">
+        ${icon('pulse', 22)}
+        <span class="plugin-led ${enabled ? 'active' : 'off'}" title="内置${statusLabel}"></span>
+      </div>
+      <div class="plugin-info">
+        <div class="plugin-title-row">
+          <strong class="plugin-name">诊断与修复基线</strong>
+          <span class="plugin-kind native">Rust 原生 · 内置</span>
+          <span class="plugin-status ${enabled ? 'active' : 'off'}">${statusLabel}</span>
+          <label class="switch plugin-switch" title="${attr(toggleTitle)}">
+            <input type="checkbox" data-change="builtin-plugin-toggle" data-plugin="diagnose" ${enabled ? 'checked' : ''} aria-label="启用 Rust 诊断修复">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <p class="plugin-desc">Rust 原生代码故障诊断基线：采集 git HEAD/分支/改动状态，运行复现或测试命令并保存退出码、stdout/stderr、稳定指纹与 JSON 证据文件；修复后用 verify 与基线指纹比对复验。配合文件工具与自动检查点完成「先证明失败、再定位根因、最后原入口复验」闭环。${enabled ? '' : ' 开关已关闭：AI 工具列表与提示词中不再暴露 diagnose。'}</p>
+        <div class="plugin-card-meta">
+          <div class="plugin-caps">
+            <span class="plugin-cap">${icon('terminal', 12)} 工具 ${enabled ? 1 : 0}</span>
+            <span class="plugin-cap">${icon('pulse', 12)} 失败指纹</span>
+            <span class="plugin-cap">${icon('shieldCheck', 12)} 五档权限</span>
+            <span class="plugin-cap">${icon('clock', 12)} 基线证据留档</span>
+          </div>
+          <div class="plugin-tool-chips"><code>diagnose</code></div>
+          <span class="native-plugin-badge">${icon('sparkles', 13)} ${enabled ? '开箱即用' : '开关已关'}</span>
+        </div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderPluginConversionPlan(plan) {
+  if (!plan || typeof plan !== 'object') return '';
+  const already = plan.alreadyUsable === true;
+  const ok = plan.convertible === true;
+  const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  const blockers = Array.isArray(plan.blockers) ? plan.blockers : [];
+  const features = Array.isArray(plan.features) ? plan.features : [];
+  const targetLabel = plan.targetManifestLabel || (Number(plan.targetManifest) === 2 ? '清单 v2' : '兼容模式清单 v1');
+  return `<div class="plugin-conversion ${already ? 'ok' : ok ? 'ready' : 'bad'}" data-conversion-plan="1">
+    <div class="plugin-conversion-head">
+      ${icon(already ? 'shieldCheck' : ok ? 'bolt' : 'alert', 15)}
+      <strong>${already ? '已是可用插件' : ok ? '核心转换计划' : '暂不能自动转换'}</strong>
+      ${plan.sourceFormatLabel ? `<span class="plugin-conversion-format">${esc(plan.sourceFormatLabel)}</span>` : ''}
+      ${ok || already ? `<span class="plugin-conversion-target">${icon('sliders', 11)} 目标：${esc(targetLabel)}</span>` : ''}
+    </div>
+    ${plan.summary ? `<p class="plugin-conversion-summary">${esc(plan.summary)}</p>` : ''}
+    ${steps.length ? `<ol class="plugin-conversion-steps">${steps.map((s) => `<li><b>${esc(s.title || '')}</b><span>${esc(s.detail || '')}</span></li>`).join('')}</ol>` : ''}
+    ${features.length ? `<div class="plugin-conversion-tags">${features.slice(0, 10).map((f) => `<span class="plugin-cap">${esc(f)}</span>`).join('')}</div>` : ''}
+    ${blockers.length ? `<ul class="plugin-conversion-blockers">${blockers.slice(0, 20).map((b) => `<li>${icon('alert', 12)}<span>${esc(b)}</span></li>`).join('')}${blockers.length > 20 ? `<li>${icon('alert', 12)}<span>另有 ${blockers.length - 20} 项阻断未显示</span></li>` : ''}</ul>` : ''}
+    ${plan.targetReason ? `<p class="plugin-conversion-reason">${esc(plan.targetReason)}</p>` : ''}
+  </div>`;
 }
 
 function renderPluginStarterRow() {
@@ -1547,7 +1711,9 @@ function renderPluginsView() {
   const loading = !!state.ui.pluginsLoading;
   const error = state.ui.pluginsError || '';
   const plugins = state.plugins || [];
-  const builtinCard = isLocal() ? renderBuiltinBrowserCard() : '';
+  const builtinCard = isLocal()
+    ? renderBuiltinBrowserCard() + renderBuiltinComputerCard() + renderBuiltinDiagnoseCard()
+    : '';
   const pageActions = `<button type="button" class="btn" data-action="plugin-scan-dsh" ${!isLocal() ? 'disabled' : ''}>${icon('search', 15)} 扫描 DSH 插件</button><button type="button" class="btn btn-primary" data-action="plugin-install-open" ${!isLocal() ? 'disabled' : ''}>${icon('plus', 15)} 植入插件</button>`;
   let listHtml = '';
   if (!isLocal()) {
@@ -1598,8 +1764,71 @@ function renderPluginsView() {
       ${error && plugins.length ? `<div class="plugin-inline-error">${icon('alert', 14)} ${esc(error)} <button type="button" class="link-btn" data-action="plugin-refresh">重新读取</button></div>` : ''}
       ${loading && plugins.length ? `<div class="plugin-inline-loading"><span class="spinner-dot"></span> 正在整理插件插槽…</div>` : ''}
       ${listHtml}
-      ${renderMcpPanel()}
     </div>
+  </section>`;
+}
+
+/* ---------------------------------- Archive --------------------------------- */
+
+function renderArchivePanel() {
+  const archived = archivedSessionsSorted();
+  const query = String(state.ui.archiveQuery || '').trim().toLowerCase();
+  let visibleCount = 0;
+  const rows = archived
+    .map((s) => {
+      const ws = state.workspaces.find((w) => w.id === s.workspaceId);
+      const msgs = Array.isArray(s.messages) ? s.messages : [];
+      const lastText = [...msgs]
+        .reverse()
+        .find((m) => m && (m.type === 'user' || m.type === 'assistant') && String(m.content || '').trim());
+      const preview = lastText ? clip(String(lastText.content || '').replace(/\s+/g, ' ').trim(), 96) : '暂无消息内容';
+      const archivedAt = Number(s.archivedAt) || Number(s.updatedAt) || Date.now();
+      const haystack = [s.title, ws ? ws.name : '', lastText ? lastText.content : ''].join('\n').toLowerCase();
+      const show = !query || haystack.includes(query);
+      if (show) visibleCount++;
+      return `<article class="archive-card card" data-session-id="${attr(s.id)}" data-search="${attr(haystack)}" ${show ? '' : 'hidden'}>
+        <div class="archive-card-main">
+          <div class="archive-card-head">
+            <button type="button" class="archive-card-title" data-action="open-session" data-id="${attr(s.id)}" title="打开查看已归档对话">${esc(s.title)}</button>
+            <span class="archive-tag">${icon('archive', 11)} 已归档</span>
+          </div>
+          <p class="archive-card-preview">${esc(preview)}</p>
+          <div class="archive-card-meta">
+            <span>${icon('folder', 12)} ${esc(ws ? ws.name : '已删除工作区')}</span>
+            <span>${icon('message', 12)} ${msgs.length} 条消息</span>
+            <span>${icon('clock', 12)} 归档于 ${esc(fmtDateTime(archivedAt))}</span>
+          </div>
+        </div>
+        <div class="archive-card-actions">
+          <button type="button" class="btn btn-sm" data-action="open-session" data-id="${attr(s.id)}">${icon('eye', 13)} 查看</button>
+          <button type="button" class="btn btn-sm btn-primary-soft" data-action="unarchive-session" data-id="${attr(s.id)}">${icon('refresh', 13)} 恢复</button>
+          <button type="button" class="btn btn-sm btn-danger-soft" data-action="delete-session-confirm" data-id="${attr(s.id)}" title="永久删除该已归档对话">${icon('trash', 13)} 删除</button>
+        </div>
+      </article>`;
+    })
+    .join('');
+  return `<section class="settings-section settings-archive" aria-label="归档对话">
+    <div class="settings-archive-head">
+      <div class="settings-archive-heading">
+        <h3>${icon('archive', 16)} 归档对话</h3>
+        <p>归档只是从工作区会话列表收起，不会删除任何消息；可在这里只读查看、恢复或永久删除。</p>
+      </div>
+      <span class="archive-total">${icon('archive', 14)} 共 ${archived.length} 条</span>
+    </div>
+    ${
+      archived.length
+        ? `<div class="archive-toolbar card">
+            <div class="search-input-wrap">${icon('search', 16)}<input id="archive-search" type="text" data-input="archive-search" value="${attr(state.ui.archiveQuery || '')}" placeholder="搜索归档对话标题或消息内容…" autocomplete="off" aria-label="搜索归档对话"></div>
+            <span class="archive-toolbar-hint">${icon('info', 13)} 「查看」只读浏览；「恢复」放回原工作区。</span>
+          </div>
+          <div class="archive-list" id="archive-list">${rows}</div>
+          <div class="archive-no-match card" id="archive-no-match" ${visibleCount ? 'hidden' : ''}>${icon('search', 16)} <span id="archive-no-match-text">没有匹配「${esc(state.ui.archiveQuery || '')}」的归档对话</span></div>`
+        : `<div class="empty-state archive-empty">
+            <span class="entity-ic">${icon('archive', 26)}</span>
+            <h3>还没有归档对话</h3>
+            <p>把鼠标移到侧栏某个会话上，点击归档图标即可把它收进这里；归档对话不会出现在工作区会话列表中，随时可以回来查看、恢复或删除。</p>
+          </div>`
+    }
   </section>`;
 }
 
@@ -1850,8 +2079,9 @@ function renderWorkspaceView() {
 /* ---------------------------------- Modals ---------------------------------- */
 
 function settingsTabNav(d, tabs) {
+  const archivedCount = archivedSessionCount();
   return `<nav class="settings-nav">${tabs
-    .map(([id, label, ic]) => `<button type="button" class="settings-nav-item ${state.ui.settingsTab === id ? 'active' : ''}" data-action="settings-tab" data-tab="${id}">${icon(ic, 15)}<span>${label}</span></button>`)
+    .map(([id, label, ic]) => `<button type="button" class="settings-nav-item ${state.ui.settingsTab === id ? 'active' : ''}" data-action="settings-tab" data-tab="${id}">${icon(ic, 15)}<span>${label}</span>${id === 'archive' && archivedCount ? `<span class="settings-nav-count">${archivedCount}</span>` : ''}</button>`)
     .join('')}</nav>`;
 }
 
@@ -2196,26 +2426,38 @@ function renderSettingsModal(d) {
   const tabs = [
     ['model', '模型接入', 'key'],
     ['appearance', '外观', 'palette'],
+    ...(isLocal() ? [['mcp', 'MCP 服务', 'layers']] : []),
     ...(isLocal() || pluginSettings.length ? [['plugins', '插件扩展', 'puzzle']] : []),
     ['github', 'GitHub', 'github'],
     ['generation', '生成与压缩', 'sliders'],
     ['subagents', '子智能体', 'bot'],
     ['data', '数据', 'download'],
+    ['archive', '归档对话', 'archive'],
     ['about', '关于', 'info'],
   ];
   let panel = '';
   if (state.ui.settingsTab === 'appearance') panel = settingsAppearancePanel(d);
+  else if (state.ui.settingsTab === 'mcp' && isLocal()) panel = `<div class="settings-mcp-wrap"><div class="settings-section-note">${icon('info', 14)} <span>MCP 服务配置独立保存在本机 JSON 文件中，添加、重连或移除后立即生效，无需点击「保存设置」。</span></div>${renderMcpPanel()}</div>`;
   else if (state.ui.settingsTab === 'plugins') panel = settingsPluginsPanel();
   else if (state.ui.settingsTab === 'github') panel = settingsGithubPanel(d);
   else if (state.ui.settingsTab === 'generation') panel = settingsGenerationPanel(d);
   else if (state.ui.settingsTab === 'subagents') panel = settingsSubagentsPanel(d);
   else if (state.ui.settingsTab === 'data') panel = settingsDataPanel(d);
+  else if (state.ui.settingsTab === 'archive') panel = renderArchivePanel();
   else if (state.ui.settingsTab === 'about') panel = settingsAboutPanel();
   else panel = settingsModelPanel(d);
+  const footNote =
+    state.ui.settingsTab === 'archive'
+      ? '归档操作即时生效，无需点击保存设置'
+      : state.ui.settingsTab === 'mcp' && isLocal()
+        ? 'MCP 操作即时生效，无需点击保存设置'
+        : isLocal()
+          ? '桌面版：修改需点击保存后生效'
+          : '工作台版：设置在本次会话内有效';
   return `<div class="modal-overlay" data-overlay="settings">
     <div class="modal settings-modal" role="dialog" aria-modal="true" aria-label="设置">
       <div class="modal-head">
-        <div><h2>设置</h2><p>模型接入、外观、GitHub、上下文压缩与数据管理</p></div>
+        <div><h2>设置</h2><p>模型接入、外观、MCP 服务、插件扩展、GitHub、上下文压缩、数据与归档管理</p></div>
         <button type="button" class="icon-btn" data-action="modal-close" title="关闭">${icon('x', 19)}</button>
       </div>
       <div class="settings-layout">
@@ -2223,7 +2465,7 @@ function renderSettingsModal(d) {
         <div class="settings-panel" id="settings-panel">${panel}</div>
       </div>
       <div class="modal-foot">
-        <span class="modal-foot-note">${isLocal() ? '桌面版：修改需点击保存后生效' : '工作台版：设置在本次会话内有效'}</span>
+        <span class="modal-foot-note">${footNote}</span>
         <div class="modal-foot-actions">
           <button type="button" class="btn" data-action="modal-close">取消</button>
           <button type="button" class="btn btn-primary" data-action="settings-save">${icon('save', 14)} 保存设置</button>
@@ -2339,40 +2581,64 @@ function renderPrimaryModal() {
   if (m.type === 'plugin-install') {
     const d = state.drafts.pluginInstall || { path: '', error: '', busy: false };
     const upgrade = d.mode === 'upgrade';
+    const convert = d.mode === 'convert';
     const pf = d.preflight && typeof d.preflight === 'object' ? d.preflight : null;
     const pfProblems = pf && Array.isArray(pf.problems) ? pf.problems : [];
     const pfBlocked = !!(pf && pf.installable === false);
+    const convPlan = pf && pf.conversionPlan && typeof pf.conversionPlan === 'object' ? pf.conversionPlan : null;
+    const convReady = !!(convPlan && convPlan.convertible === true);
+    const planHtml = (pfBlocked || convert) && convPlan ? renderPluginConversionPlan(convPlan) : '';
+    const convertCta = !convert && pfBlocked && convReady
+      ? `<div class="plugin-conversion-cta">${icon('bolt', 15)}<div><strong>可由内置转换内核自动转换为可用插件</strong><span>底层 Rust 核心转换服务（converter.rs）自动改写模块 / 补齐垫片 / 生成清单，再走同一套预检植入；原插件目录不会被修改。</span></div><button type="button" class="btn btn-sm btn-primary" data-action="plugin-convert-submit" ${d.busy ? 'disabled' : ''}>${icon('bolt', 13)} 自动转换并植入</button></div>`
+      : '';
+    const pfTitle = convert
+      ? (pfBlocked ? (convReady ? '已识别：可自动转换为可用插件' : '已识别：暂不能自动转换') : (convPlan?.alreadyUsable ? '已是可用插件，可直接植入' : '预检通过，可以植入'))
+      : (pfBlocked ? (upgrade ? '预检未通过，不能升级' : '预检未通过，不能植入') : pfProblems.length ? (upgrade ? '预检通过（有提示），可以升级' : '预检通过（有提示），可以植入') : (upgrade ? '预检通过，可以升级' : '预检通过，可以植入'));
+    const pfClass = pfBlocked ? (convert && convReady ? 'warn' : 'bad') : pfProblems.length ? 'warn' : 'ok';
+    const pfIcon = pfBlocked ? (convert && convReady ? 'bolt' : 'alert') : pfProblems.length ? 'info' : 'shieldCheck';
     const pfHtml = pf
-      ? `<div class="plugin-preflight ${pfProblems.length ? (pfBlocked ? 'bad' : 'warn') : 'ok'}">
+      ? `<div class="plugin-preflight ${pfClass}">
           <div class="plugin-preflight-head">
-            ${icon(pfBlocked ? 'alert' : pfProblems.length ? 'info' : 'shieldCheck', 15)}
-            <strong>${pfBlocked ? (upgrade ? '预检未通过，不能升级' : '预检未通过，不能植入') : pfProblems.length ? (upgrade ? '预检通过（有提示），可以升级' : '预检通过（有提示），可以植入') : (upgrade ? '预检通过，可以升级' : '预检通过，可以植入')}</strong>
+            ${icon(pfIcon, 15)}
+            <strong>${pfTitle}</strong>
             <span class="plugin-preflight-count">错误 ${Number(pf.errorCount) || 0} · 提示 ${Number(pf.warningCount) || 0}</span>
           </div>
           <p class="plugin-preflight-summary">${esc(pf.summary || pluginPreflightText(pf))}</p>
           ${pfProblems.length ? `<ul class="plugin-preflight-list">${pfProblems.slice(0, 10).map((x) => `<li class="sev-${attr(x.severity || 'warning')}"><b>${esc(x.title || '预检问题')}</b>${x.missing ? `<span><em>缺什么</em>${esc(x.missing)}</span>` : ''}${x.reason ? `<span><em>为什么不能装</em>${esc(x.reason)}</span>` : ''}${x.fix ? `<span><em>建议</em>${esc(x.fix)}</span>` : ''}</li>`).join('')}</ul>` : ''}
         </div>`
       : '';
+    const modalTitle = convert ? '内置转换并植入' : upgrade ? `升级插件${d.name ? ` · ${esc(d.name)}` : ''}` : '植入插件';
+    const modalIcon = convert ? 'bolt' : upgrade ? 'upload' : 'puzzle';
+    const noteHtml = convert
+      ? '选择任意插件文件夹：底层 Rust 核心转换服务会自动分辨 CommonJS / ESM / DSH 兼容 / 清单 v2 / 无清单脚本，自动改写模块与依赖、补齐垫片并生成可用清单，预检通过后直接植入插件插槽。原文件夹不会被改动。'
+      : upgrade
+        ? '选择新版本插件目录（清单 v2：<code>capabilities</code> + <code>contributes</code>）或旧版 DSH 插件目录；升级前会自动备份当前版本，升级失败自动回滚到旧版本。'
+        : '选一个清单 v2 插件目录（<code>plugin.json</code> / <code>package.json</code>）、旧版 DSH 插件目录或 boundlss 原生插件目录；会整个复制进插件插槽，不影响原目录。';
+    const hintHtml = convert
+      ? '预检会同时返回内部转换计划（来源格式、改写文件、垫片、目标清单、阻断原因）；点「识别并预检」可以先看计划，再一键转换。'
+      : '预检会检查清单字段、<code>capabilities</code> 能力声明、<code>contributes</code> 扩展点与兼容性，并明确写出「缺什么 / 为什么不能装」；通过后才能植入或升级。';
     return `<div class="modal-overlay" data-overlay="plugin-install">
-      <div class="modal medium-modal plugin-modal" role="dialog" aria-modal="true" aria-label="${upgrade ? '升级插件' : '植入插件'}">
-        <div class="modal-head"><h2>${icon(upgrade ? 'upload' : 'puzzle', 18)} ${upgrade ? `升级插件${d.name ? ` · ${esc(d.name)}` : ''}` : '植入插件'}</h2><button type="button" class="icon-btn" data-action="modal-close" ${d.busy ? 'disabled' : ''}>${icon('x', 18)}</button></div>
+      <div class="modal medium-modal plugin-modal" role="dialog" aria-modal="true" aria-label="${attr(modalTitle)}">
+        <div class="modal-head"><h2>${icon(modalIcon, 18)} ${modalTitle}</h2><button type="button" class="icon-btn" data-action="modal-close" ${d.busy ? 'disabled' : ''}>${icon('x', 18)}</button></div>
         <div class="modal-body">
           <div class="plugin-install-note">
-            <span class="plugin-install-badge">${icon('folderPlus', 14)} 本地文件夹</span>
-            <p>${upgrade ? '选择新版本插件目录（清单 v2：<code>capabilities</code> + <code>contributes</code>）或旧版 DSH 插件目录；升级前会自动备份当前版本，升级失败自动回滚到旧版本。' : '选一个清单 v2 插件目录（<code>plugin.json</code> / <code>package.json</code>）、旧版 DSH 插件目录或 boundlss 原生插件目录；会整个复制进插件插槽，不影响原目录。'}</p>
+            <span class="plugin-install-badge">${icon(convert ? 'bolt' : 'folderPlus', 14)} ${convert ? '核心转换内核' : '本地文件夹'}</span>
+            <p>${noteHtml}</p>
           </div>
           <div class="field"><span>插件文件夹路径</span>
             <div class="input-with-btn">
               <input id="plugin-install-path" type="text" data-input="plugin-install" data-field="path" data-key="plugin-install-submit" value="${attr(d.path || '')}" placeholder="${upgrade ? '选择新版本所在的文件夹' : '例如 C:\\Users\\Asus\\.dsh\\plugins\\dsh-token-saver'}" spellcheck="false" ${d.busy ? 'disabled' : ''}>
               <button type="button" class="btn btn-sm" data-action="plugin-install-pick" ${d.busy ? 'disabled' : ''}>${icon('folder', 14)} 选择文件夹</button>
-              <button type="button" class="btn btn-sm" data-action="plugin-preflight-run" title="只做预检，不改动插件插槽" ${d.busy || d.preflighting ? 'disabled' : ''}>${icon('shieldCheck', 14)} ${d.preflighting ? '预检中…' : '预检'}</button>
+              <button type="button" class="btn btn-sm" data-action="plugin-preflight-run" title="只做识别与预检，不改动插件插槽" ${d.busy || d.preflighting ? 'disabled' : ''}>${icon('shieldCheck', 14)} ${d.preflighting ? (convert ? '识别中…' : '预检中…') : (convert ? '识别并预检' : '预检')}</button>
             </div>
-            <div class="field-hint">预检会检查清单字段、<code>capabilities</code> 能力声明、<code>contributes</code> 扩展点与兼容性，并明确写出「缺什么 / 为什么不能装」；通过后才能植入或升级。</div>
+            <div class="field-hint">${hintHtml}</div>
           </div>
           ${pfHtml}
+          ${planHtml}
+          ${convertCta}
           ${d.error ? `<div class="plugin-error">${icon('alert', 14)}<span>${esc(d.error)}</span></div>` : ''}
         </div>
-        <div class="modal-foot"><span class="modal-foot-note">${d.busy ? '<span class="spinner-dot sm"></span> 正在处理插件…' : upgrade ? '升级失败会自动回滚，历史备份保留在插件插槽 .history 中' : '植入后可随时停用、配置、升级或移除'}</span><div class="modal-foot-actions"><button type="button" class="btn" data-action="modal-close" ${d.busy ? 'disabled' : ''}>取消</button><button type="button" class="btn btn-primary" data-action="plugin-install-submit" ${d.busy ? 'disabled' : ''}>${icon(upgrade ? 'upload' : 'puzzle', 14)} ${d.busy ? (upgrade ? '升级中…' : '植入中…') : upgrade ? '升级插件' : '植入插件'}</button></div></div>
+        <div class="modal-foot"><span class="modal-foot-note">${d.busy ? `<span class="spinner-dot sm"></span> ${convert ? '核心转换内核正在识别、改写、复检并植入…' : '正在处理插件…'}` : convert ? '转换由 Rust 底层架构完成：自动识别 → 模块改写 → 垫片补齐 → 清单生成 → 预检植入' : upgrade ? '升级失败会自动回滚，历史备份保留在插件插槽 .history 中' : '植入后可随时停用、配置、升级或移除'}</span><div class="modal-foot-actions"><button type="button" class="btn" data-action="modal-close" ${d.busy ? 'disabled' : ''}>取消</button><button type="button" class="btn btn-primary" data-action="plugin-install-submit" ${d.busy ? 'disabled' : ''}>${icon(modalIcon, 14)} ${d.busy ? (convert ? '转换并植入中…' : upgrade ? '升级中…' : '植入中…') : convert ? '转换并植入' : upgrade ? '升级插件' : '植入插件'}</button></div></div>
       </div>
     </div>`;
   }
@@ -2433,25 +2699,34 @@ function renderPrimaryModal() {
     } else {
       content = `<div class="plugin-scan-list">${d.candidates
         .map((c) => {
-          const blocked = c.compat?.ok === false;
+          const plan = c.conversionPlan && typeof c.conversionPlan === 'object' ? c.conversionPlan : null;
+          const blocked = c.compat?.ok === false || c.preflight?.installable === false;
           const busy = d.busyId === c.id;
+          const convertible = !c.installed && !!plan && plan.convertible === true;
           const kindLabel = c.kind === 'dsh' ? 'DSH 兼容' : 'boundlss 原生';
-          return `<article class="plugin-scan-row ${c.installed ? 'is-installed' : ''}" data-scan-id="${attr(c.id)}">
+          const unsupported = (c.compat?.unsupported || []).map((u) => u.specifier).join('、');
+          return `<article class="plugin-scan-row ${c.installed ? 'is-installed' : ''} ${convertible ? 'is-convertible' : ''}" data-scan-id="${attr(c.id)}">
             <span class="plugin-scan-ic">${icon('puzzle', 17)}</span>
             <div class="plugin-scan-info">
               <div class="plugin-title-row">
                 <strong>${esc(c.name || c.id)}</strong>
                 <span class="plugin-version">v${esc(c.version || '0.0.0')}</span>
                 <span class="plugin-kind ${c.kind === 'dsh' ? 'dsh' : 'native'}">${esc(kindLabel)}</span>
+                ${convertible ? `<span class="plugin-kind v2">${icon('bolt', 11)} 可自动转换</span>` : ''}
                 ${c.installed ? `<span class="plugin-status active">已植入</span>` : ''}
                 ${blocked ? `<span class="plugin-status blocked">不兼容</span>` : ''}
               </div>
               <p class="plugin-desc">${esc(c.description || '没有填写说明')}</p>
               <div class="plugin-scan-path" title="${attr(c.sourcePath || '')}">${icon('folder', 12)} ${esc(clip(c.sourcePath || '', 72))}</div>
-              ${blocked ? `<div class="plugin-error">${icon('alert', 13)}<span>可先植入但不会启用：${esc((c.compat?.unsupported || []).map((u) => u.specifier).join('、'))}</span></div>` : ''}
+              ${blocked && unsupported && !convertible ? `<div class="plugin-error">${icon('alert', 13)}<span>可先植入但不会启用：${esc(unsupported)}</span></div>` : ''}
+              ${plan && !c.installed ? `<div class="plugin-scan-conv ${convertible ? 'ready' : 'bad'}">${icon(convertible ? 'bolt' : 'alert', 12)}<span>${esc(clip(plan.summary || (convertible ? '可由内置转换内核自动转换为可用插件' : '暂不能自动转换'), 180))}</span></div>` : ''}
             </div>
             <div class="plugin-scan-act">
-              ${c.installed ? `<span class="muted small">已植入</span>` : `<button type="button" class="btn btn-sm btn-primary-soft" data-action="plugin-scan-install" data-id="${attr(c.id)}" data-path="${attr(c.sourcePath || '')}" ${busy ? 'disabled' : ''}>${icon('plus', 13)} ${busy ? '植入中…' : '植入'}</button>`}
+              ${c.installed
+                ? `<span class="muted small">已植入</span>`
+                : convertible
+                  ? `<button type="button" class="btn btn-sm btn-primary" data-action="plugin-scan-convert" data-id="${attr(c.id)}" data-path="${attr(c.sourcePath || '')}" ${busy ? 'disabled' : ''}>${icon('bolt', 13)} ${busy ? '转换中…' : '转换并植入'}</button>`
+                  : `<button type="button" class="btn btn-sm btn-primary-soft" data-action="plugin-scan-install" data-id="${attr(c.id)}" data-path="${attr(c.sourcePath || '')}" ${busy ? 'disabled' : ''}>${icon('plus', 13)} ${busy ? '植入中…' : '植入'}</button>`}
             </div>
           </article>`;
         })

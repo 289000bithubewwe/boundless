@@ -1009,6 +1009,14 @@ pub unsafe fn vtable_fn<T>(obj: *mut c_void, index: usize) -> T {
 // ---------------------------------------------------------------------------
 // Shell link (.lnk) creation via IShellLinkW + IPersistFile
 // ---------------------------------------------------------------------------
+/// 清除指定文件的 Zone.Identifier 备用数据流（Mark of the Web），避免打开时弹出 Internet 安全警告。
+pub fn clear_zone_identifier(path: &str) {
+    if path.is_empty() {
+        return;
+    }
+    let _ = std::fs::remove_file(format!("{}:Zone.Identifier", path));
+}
+
 pub fn create_shortcut(
     shortcut_path: &str,
     target: &str,
@@ -1074,6 +1082,10 @@ pub fn create_shortcut(
             if hrs < 0 {
                 return Err("无法保存桌面快捷方式".to_string());
             }
+            // 覆盖旧快捷方式时 IPersistFile::Save 会保留原有的 Zone.Identifier 备用流，
+            // 导致 Windows 打开时弹出「来自 Internet 的文件」安全警告；创建后显式清除。
+            clear_zone_identifier(shortcut_path);
+            clear_zone_identifier(target);
             Ok(())
         }
     })();

@@ -1,6 +1,6 @@
 # 构建与测试指南
 
-本文档面向从源码构建、运行自动化测试与发布新版本的开发者。日常下载安装见根目录 [README](../README.md)。
+本文档面向从源码构建、运行自动化测试与发布新版本的开发者。日常下载安装见根目录 [README](../README.md)，按版本学习与开发思路见 [LEARNING_PATH.md](LEARNING_PATH.md)。
 
 ## 1. 环境要求
 
@@ -113,7 +113,7 @@ npm test
 node --test --test-concurrency=1 test/core.test.mjs test/ui-local.test.mjs test/ui-workbench.test.mjs test/desktop.test.mjs test/static.test.mjs test/plugins.test.mjs test/kernel.test.mjs test/v12.test.mjs
 ```
 
-`--test-concurrency=1` 表示按文件串行；每个文件内部测试用例逐个执行。当前基线 **68 项全部通过**（含 `kernel.test.mjs` 10 项 v1.1 内核验收、`plugins.test.mjs` 7 项 v1.2 插件平台验收、`v12.test.mjs` 6 项 v1.2.0 MCP/检查点/OpenAPI 验收、`ui-local.test.mjs` 2 项运行中心 UI 集成测试）。除 `kernel.test.mjs` 的内置无头浏览器验收会真实启动系统 Edge / Chrome headless（一次性临时 profile，测试结束调用 `browser close`）外，其余测试不驱动真实浏览器自动化工具；测试不修改用户的真实桌面快捷方式（临时桌面目录通过环境变量隔离），但会真实启动 `boundlss.exe --server-only` / `--smoke-test` 与安装器窗口，因此请在无残留 `boundlss.exe` 进程时运行。v1.1 内核测试与插件 v2 测试使用临时 `--server-only` 实例，数据目录自动隔离，不会污染 `%LOCALAPPDATA%\boundlss\audit` 或用户插件目录；`v12.test.mjs` 额外通过 `BOUNDLSS_DATA_DIR` / `BOUNDLSS_CHECKPOINT_DIR` 把检查点与 MCP 配置隔离到临时目录，并用真实 Node stdio 假 MCP 服务验证握手、工具发现、执行、RPC 与移除清理。`desktop.test.mjs` 会校验当前 `boundlss-self-extract.exe` 解压出的 `boundlss.exe` 与 `boundlss-desktop\boundlss.exe` 字节一致，因此**改完 Rust / 前端 / README 后必须重建桌面版与 SFX**，否则该断言会失败。
+`--test-concurrency=1` 表示按文件串行；每个文件内部测试用例逐个执行。当前基线 **74 项全部通过**（含 `kernel.test.mjs` 14 项 v1.1 内核验收 + 原生多语言运行时验收、`plugins.test.mjs` 7 项 v1.2 插件平台验收、`v12.test.mjs` 6 项 v1.2.0 MCP/检查点/OpenAPI 验收、`ui-local.test.mjs` 运行中心 UI 集成测试与新增的设置内 MCP 面板 / 归档对话测试、`core.test.mjs` 归档状态与备份兼容测试）。除 `kernel.test.mjs` 的内置无头浏览器验收会真实启动系统 Edge / Chrome headless（一次性临时 profile，测试结束调用 `browser close`）外，其余测试不驱动真实浏览器自动化工具；测试不修改用户的真实桌面快捷方式（临时桌面目录通过环境变量隔离），但会真实启动 `boundlss.exe --server-only` / `--smoke-test` 与安装器窗口，因此请在无残留 `boundlss.exe` 进程时运行。v1.1 内核测试与插件 v2 测试使用临时 `--server-only` 实例，数据目录自动隔离，不会污染 `%LOCALAPPDATA%\boundlss\audit` 或用户插件目录；`v12.test.mjs` 额外通过 `BOUNDLSS_DATA_DIR` / `BOUNDLSS_CHECKPOINT_DIR` 把检查点与 MCP 配置隔离到临时目录，并用真实 Node stdio 假 MCP 服务验证握手、工具发现、执行、RPC 与移除清理。`desktop.test.mjs` 会校验当前 `boundlss-self-extract.exe` 解压出的 `boundlss.exe` 与 `boundlss-desktop\boundlss.exe` 字节一致，因此**改完 Rust / 前端 / README 后必须重建桌面版与 SFX**，否则该断言会失败。
 
 > 建议在低 CPU 环境让测试以较低优先级运行，例如：
 
@@ -129,13 +129,13 @@ Get-Content test-out.log -Tail 30
 | 文件 | 类型 | 覆盖内容 |
 | --- | --- | --- |
 | `core.test.mjs` | Node 单元测试 | 状态清理与备份、Markdown 安全、SSE 流式解析、工具调用、GitHub、子智能体、上下文压缩、权限与工作区上下文等核心逻辑 |
-| `ui-local.test.mjs` | jsdom UI 测试 | 加载真实的 `build-src/desktop/web/index.html` 与 `app.js`，走通设置/模型连接/流式对话/技能/快捷任务/工作区/文件上传/GitHub 搜索与引用/手动压缩/子智能体/备份导出导入/停止与重新生成/持久化与重置，以及布局与插件页交互；运行中心测试校验副标题无版本号、任务审核标记（人工审批 / 无需审核 / 完全权限：无需审核）与审计「审核」列 |
+| `ui-local.test.mjs` | jsdom UI 测试 | 加载真实的 `build-src/desktop/web/index.html` 与 `app.js`，走通设置/模型连接/流式对话/技能/快捷任务/工作区/文件上传/GitHub 搜索与引用/手动压缩/子智能体/备份导出导入/停止与重新生成/持久化与重置、布局与插件页交互、**设置 → MCP 服务面板添加服务**、**设置 → 归档对话标签页（侧栏不设入口 / 搜索 / 只读查看 / 恢复 / 删除并返回设置 / 重启水合）**；运行中心测试校验副标题无版本号、任务审核标记（人工审批 / 无需审核 / 完全权限：无需审核）与审计「审核」列 |
 | `ui-workbench.test.mjs` | jsdom 冒烟 | 豆包工作台版宿主 `postMessage` 握手与 RPC，工作台清单/CSP 约束 |
 | `desktop.test.mjs` | 真实进程集成 | PE 头检查（x64、GUI 子系统、无控制台）、源码与体积约束、`--server-only` HTTP 契约（静态资源、404/405/413、HTTPS-only 代理、真实 GitHub API 代理）、`--smoke-test` 真实 WebView2 冒烟、最小化/还原/最大化、托盘后台运行（关闭窗口后进程存活、服务健康、二次启动唤醒、托盘退出）、SFX `--extract-only` 幂等/覆盖/越界拒绝与 GUI 安装器打开关闭、默认端口 `47913` |
 | `static.test.mjs` | 静态不变量 | 工作台清单/CSP/图标；桌面内嵌前端无外链/内联脚本，CSS 无 `url()`/`@import`；Rust 源码安全不变量（HTTPS-only、4 MB 上限、TLS 校验未关闭、右键过滤、文件夹选择、无 `cmd.exe`/外部浏览器）；旧 C# 源码与托管 DLL 已移除 |
 | `plugins.test.mjs` | 后端 + 运行时集成（7 项） | 临时 `--server-only` 实例的本地头/同源守卫、示例插件安装/冲突/覆盖/移除、DSH 扫描过滤与兼容预检、沙箱文件 API 与越界拒绝、插件静态资源与 8 个垫片；esbuild + Node 中加载 `plugins.js` 验证工具/提示词/钩子/热重载/清理/权限门控；jsdom 走通插件页卡片、配置、启停、植入、扫描与移除确认；**v1.2 新增**：清单 v2 预检（能力/贡献点/未知能力/不支持钩子/运行时版本/空贡献提示与「缺什么·为什么不能装」摘要）、安装/升级/回滚与 `.history` 历史备份、3 个官方示例与 4 文件模板、`CAPABILITY_DENIED / CONTRIBUTE_DENIED / SLOT_READONLY / SLOT_INTERACTIVE` 运行时门控、四类 UI 插槽（只读/交互、`view.setData/setDraft/toast`、输入区动作、结果渲染器与斜杠命令）、插件定时器禁用清理、坏插件隔离；jsdom 覆盖插件页 v2 卡片与能力 chip、设置页交互卡片保存、输入区动作写入草稿、`/` 命令、工具结果自定义渲染、预检嵌套结果解包与安装拦截、官方示例/模板按钮热插入 |
-| `kernel.test.mjs` | v1.1 内核集成验收 | 真实 `--server-only` 实例：本地头/Origin 守卫；`/api/tools/catalog` 版本/六段流水线/8 个原生描述符（含 `browser`）/必填字段/5 档权限/6 种来源（含 `mcp`）；五档权限 ×（7 个原有原生 + 4 外部）= 55 格矩阵与磁盘未改动校验（`autoReview` 格携带 `reviewed:true`）；内置无头浏览器全链路（系统 Edge headless：`chat` 拒绝、`readOnly` 快照/ref/只读动作、`readOnly` 拒绝点击、`workspaceWrite` 点击/输入/选择/脚本、PNG 截图与 `image` 产物、`target="_blank"` 新标签页附着、`wait` 选择器、`autoReview` 未复核拒绝与复核放行、`close` 释放）；`autoReview` 联动验收：缺失 `reviewed` 返回 `AUTO_REVIEW_REQUIRED` 且不落盘、`reviewed:true` 记为 `reviewed`、`fullAccess` 记为 `auto`（无需审核）、`phase:"review"` 记录 `AUTO_REVIEW_DENIED / AUTO_REVIEW_FAILED` 失败任务与审计 `allowed:false`；`INVALID_ARGS / UNKNOWN_TOOL / UNKNOWN_MODE / WORKSPACE_SCOPE_DENIED`；审批 202 → 拒绝/批准 → 异步执行、封套、日志、产物；外部工具注册与 `track` 全生命周期（重复 finish 幂等、progress 100、摘要覆盖）；长命令刷新恢复、取消 API < 500 ms、执行器 1 秒内感知、Job Object 杀掉进程树、事件序列；SSE `text/event-stream` 与 `Last-Event-ID` 重连不重放旧事件；审计 tail/export（NDJSON 完整字段、各类结果均有记录、产物打开只接受任务产物）；旧 `/api/fs/*`、`/api/exec` 兼容并写入 `sessionId:"legacy"` 审计 |
-| `v12.test.mjs` | v1.2.0 新能力验收（6 项） | 隔离数据目录启动 `--server-only`：`/api/health`（`edition:"无界"`、`version:"1.2.0"`、`toolHost:"v2"`、`capabilities/endpoints/permissionModes/toolSources`）与 `/api/openapi.json` 3.1 结构、关键路径、安全方案、未知 `/api/*` JSON 404；检查点在 `fs_edit` / `fs_write` 前自动快照、结果携带 `checkpoint`、任务详情与列表可查、回滚恢复原内容、新建文件回滚被删除、缺失任务 `CHECKPOINT_NOT_FOUND`、只读拒绝不落盘；真实 Node stdio 假 MCP 服务（`initialize`、`tools/list`、`tools/call`）经 `/api/mcp/add` 连接并发现 `mcp.test-echo.echo`，`inputSchema` 入 ToolHost 目录，`/api/tools/execute` 全权限执行并产生任务记录，`chat` 档拒绝，`/api/mcp/rpc` 的 `initialize / tools/list / tools/call`（含提权与拒绝路径），重连与移除后工具立即摘除；非法配置返回 `INVALID_ARGS` / `MCP_NOT_FOUND` |
+| `kernel.test.mjs` | v1.1 内核集成验收 | 真实 `--server-only` 实例：本地头/Origin 守卫；`/api/tools/catalog` 版本/六段流水线/11 个原生描述符（含 `browser` / `computer` / `diagnose` / `polyglot`）/必填字段/5 档权限/6 种来源（含 `mcp`）；五档权限 ×（7 个原有原生 + 4 外部）= 55 格矩阵与磁盘未改动校验（`autoReview` 格携带 `reviewed:true`）；内置无头浏览器全链路（系统 Edge headless：`chat` 拒绝、`readOnly` 快照/ref/只读动作、`readOnly` 拒绝点击、`workspaceWrite` 点击/输入/选择/脚本、PNG 截图与 `image` 产物、`target="_blank"` 新标签页附着、`wait` 选择器、`autoReview` 未复核拒绝与复核放行、`close` 释放）；原生电脑操作验收（`list_windows` 真实窗口枚举、`state` 控件树、`screenshot` PNG 与 image 产物、`chat`/`readOnly` 交互动作拒绝、`close` 不关闭真实窗口、JobCenter 日志）；诊断基线验收（静态指纹与 JSON 证据、`workspaceWrite` 拒绝命令、`autoReview` 未复核拦截、`fullAccess` 通过/失败/超时分类、`verify` 指纹比对与 `matchesBaseline`、证据文件与任务日志）；原生多语言运行时验收（`detect` 运行时清单与版本、`analyze` JS/Python 项目主语言/框架/入口/推荐命令/工具链缺口、`run` 显式命令与 `task=test` 自动解析 `npm test`、失败命令退出码与排障提示、`troubleshoot` 静态 `ModuleNotFoundError` 分类与运行失败 `node-module-missing` 分类、`chat`/`readOnly`/`workspaceWrite` 权限拒绝与 `autoReview` 复核放行、JobCenter 日志）；`autoReview` 联动验收：缺失 `reviewed` 返回 `AUTO_REVIEW_REQUIRED` 且不落盘、`reviewed:true` 记为 `reviewed`、`fullAccess` 记为 `auto`（无需审核）、`phase:"review"` 记录 `AUTO_REVIEW_DENIED / AUTO_REVIEW_FAILED` 失败任务与审计 `allowed:false`；`INVALID_ARGS / UNKNOWN_TOOL / UNKNOWN_MODE / WORKSPACE_SCOPE_DENIED`；审批 202 → 拒绝/批准 → 异步执行、封套、日志、产物；外部工具注册与 `track` 全生命周期（重复 finish 幂等、progress 100、摘要覆盖）；长命令刷新恢复、取消 API < 500 ms、执行器 1 秒内感知、Job Object 杀掉进程树、事件序列；SSE `text/event-stream` 与 `Last-Event-ID` 重连不重放旧事件；审计 tail/export（NDJSON 完整字段、各类结果均有记录、产物打开只接受任务产物）；旧 `/api/fs/*`、`/api/exec` 兼容并写入 `sessionId:"legacy"` 审计 |
+| `v12.test.mjs` | v1.2.0 新能力验收（6 项） | 隔离数据目录启动 `--server-only`：`/api/health`（`edition:"无界"`、`version:"1.2.1"`、`toolHost:"v2"`、`capabilities.polyglotRuntime/pluginConverterCore`、`framework` 3.1 四项能力与 `coreServices:["plugin-converter"]`、`endpoints/permissionModes/toolSources`）与 `/api/openapi.json` 3.1 结构、关键路径（含 `/api/framework/convert/analyze|run`）、安全方案、未知 `/api/*` JSON 404；检查点在 `fs_edit` / `fs_write` 前自动快照、结果携带 `checkpoint`、任务详情与列表可查、回滚恢复原内容、新建文件回滚被删除、缺失任务 `CHECKPOINT_NOT_FOUND`、只读拒绝不落盘；真实 Node stdio 假 MCP 服务（`initialize`、`tools/list`、`tools/call`）经 `/api/mcp/add` 连接并发现 `mcp.test-echo.echo`，`inputSchema` 入 ToolHost 目录，`/api/tools/execute` 全权限执行并产生任务记录，`chat` 档拒绝，`/api/mcp/rpc` 的 `initialize / tools/list / tools/call`（含提权与拒绝路径），重连与移除后工具立即摘除；非法配置返回 `INVALID_ARGS` / `MCP_NOT_FOUND` |
 
 ### 4.2 常用定向运行
 
@@ -190,13 +190,13 @@ Invoke-RestMethod "http://127.0.0.1:$port/api/checkpoints/list" -Headers @{ 'X-B
 
 ## 5. 发布新版本清单
 
-1. 修改 `build-src/rust/src/lib.rs` 的 `APP_VERSION`（与 `Cargo.toml` 的 `version` 保持一致）；若插件平台有破坏性变更，同时修改 `build-src/rust/src/plugins.rs` 与 `build-src/src/plugins.js` 的 `PLUGIN_RUNTIME_VERSION`，并同步官方示例的 `engines.boundlss`（当前为 `>=1.2.0`）。
+1. 修改 `build-src/rust/src/lib.rs` 的 `APP_VERSION`（与 `Cargo.toml` 的 `version` 保持一致）；若插件平台有破坏性变更，同时修改 `build-src/rust/src/plugins.rs` 与 `build-src/src/plugins.js` 的 `PLUGIN_RUNTIME_VERSION`，并同步官方示例的 `engines.boundlss`（当前示例写 `>=1.2.0`，兼容 1.2.x；运行时版本为 1.2.1）。
 2. `npm run build:sfx`（内部会先构建桌面版，把 README 与二进制同步到 `boundlss-desktop/`、仓库根与桌面）。
-3. 运行全套 `npm test` 并保留通过记录（当前基线 68 项）。
+3. 运行全套 `npm test` 并保留通过记录（当前基线 74 项）。
 4. 更新 `README.md` / `docs/` 中与版本相关的数字（不要写入二进制自身的 SHA256，因为重新打包会改变二进制）；重新计算并覆盖仓库根 `SHA256SUMS.txt`：
    - 只保留最新构建产物与文档，不保留旧版副本；
    - 如需显示图示，使用 `docs/assets/` 中随仓库维护的截图与 SVG。
-5. 提交并打标签（如 `v1.2.0`），推送仓库；在 GitHub Releases 创建同名 Release，上传仓库根的 `boundlss-self-extract.exe` 作为资产，并把 `SHA256` 写入 Release 说明与仓库根 `SHA256SUMS.txt`：
+5. 提交并打标签（如 `v1.2.1`），推送仓库；在 GitHub Releases 创建同名 Release，上传仓库根的 `boundlss-self-extract.exe` 作为资产，并把 `SHA256` 写入 Release 说明与仓库根 `SHA256SUMS.txt`：
 
 ```powershell
 Get-FileHash .\boundlss-self-extract.exe, .\boundlss-desktop\boundlss.exe -Algorithm SHA256
@@ -211,7 +211,7 @@ Get-FileHash .\boundlss-self-extract.exe, .\boundlss-desktop\boundlss.exe -Algor
    - 设置中可填写 API Key 并连接模型；
    - 插件页可一键植入 3 个官方示例与插件模板，卡片显示清单 v2 / 兼容徽章与能力 chip；交互设置卡片、右侧面板 Tab、输入区动作与工具结果自定义渲染可用；预检不通过的插件明确显示「缺什么 / 为什么不能装」并阻止植入；停用/启用彻底清理插槽与定时器；升级失败自动回滚；
    - 运行中心可列出任务、审批/取消、打开产物并导出审计 JSONL；任务卡显示「人工审批 / 自动审查（已复核、已拒绝、审核失败、未复核）/ 完全权限：无需审核」；界面不显示版本号；托盘提示显示运行中任务数并在任务完成时弹出气泡；
-   - v1.2.0 新增：插件页「MCP 双向桥」可添加 stdio MCP 服务并看到已连接与工具 chip，移除二次确认后工具立即从工具表消失；`fs_edit / fs_write / fs_delete` 任务详情出现检查点摘要与「回滚此次修改」，点击后文件内容恢复或新建文件被删除；`GET /api/health` 显示 `edition:"无界"` 与 `toolHost:"v2"`，`GET /api/openapi.json` 可打开完整 3.1 文档。
+   - v1.2.1 新增：`GET /api/framework` 返回 `boundlss-core-rust` 3.1 四项能力与 `coreServices:["plugin-converter"]`，插件页只保留三张可启停原生能力卡片（无头浏览器 / 电脑操作 / 诊断与修复基线），多语言运行时 `polyglot` 始终启用；`polyglot` 可探测本机运行时、分析主流语言项目并给出 install/build/run/test/lint 命令；**设置 → MCP 服务** 标签页（插件页不再显示 MCP 面板）可添加 stdio MCP 服务并看到已连接与工具 chip，移除二次确认后工具立即从工具表消失；侧栏会话归档后从工作区列表隐藏，归档管理位于「设置 → 归档对话」标签页（侧栏底部无归档入口），该标签页内搜索/只读查看（无输入框）/恢复/删除（取消与确认均返回设置归档页）与重启水合均正常；`fs_edit / fs_write / fs_delete` 任务详情出现检查点摘要与「回滚此次修改」，点击后文件内容恢复或新建文件被删除；`GET /api/health` 显示 `edition:"无界"` 与 `toolHost:"v2"`，`GET /api/openapi.json` 可打开完整 3.1 文档。
 
 ## 6. 故障排查
 

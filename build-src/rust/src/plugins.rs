@@ -13,17 +13,17 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAX_PLUGIN_FILES: usize = 2400;
-const MAX_PLUGIN_BYTES: u64 = 80 * 1024 * 1024;
-const MAX_STATIC_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_SANDBOX_IO_BYTES: usize = 8 * 1024 * 1024;
-const MAX_SCAN_FILES: usize = 60;
-const MAX_HISTORY_PER_PLUGIN: usize = 5;
+pub(crate) const MAX_PLUGIN_FILES: usize = 2400;
+pub(crate) const MAX_PLUGIN_BYTES: u64 = 80 * 1024 * 1024;
+pub(crate) const MAX_STATIC_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_SANDBOX_IO_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_SCAN_FILES: usize = 60;
+pub(crate) const MAX_HISTORY_PER_PLUGIN: usize = 5;
 
 /// 插件平台 2.0 运行时版本。清单 v2 的 `engines.boundlss` 会与此版本比对。
-pub const PLUGIN_RUNTIME_VERSION: &str = "1.2.0";
+pub const PLUGIN_RUNTIME_VERSION: &str = "1.2.1";
 
-const KNOWN_CAPABILITIES: &[&str] = &[
+pub(crate) const KNOWN_CAPABILITIES: &[&str] = &[
     "tools",
     "prompts",
     "hooks",
@@ -36,9 +36,9 @@ const KNOWN_CAPABILITIES: &[&str] = &[
     "shell",
 ];
 
-const SUPPORTED_HOOKS: &[&str] = &["tools/post-execute", "agent/pre-step"];
+pub(crate) const SUPPORTED_HOOKS: &[&str] = &["tools/post-execute", "agent/pre-step"];
 
-const LEGACY_CAPABILITIES: &[&str] = &[
+pub(crate) const LEGACY_CAPABILITIES: &[&str] = &[
     "compat",
     "tools",
     "prompts",
@@ -68,15 +68,15 @@ pub fn plugins_dir() -> PathBuf {
     data_base().join("plugins")
 }
 
-fn sandbox_root() -> PathBuf {
+pub(crate) fn sandbox_root() -> PathBuf {
     data_base().join("plugin-sandbox")
 }
 
-fn sandbox_home() -> PathBuf {
+pub(crate) fn sandbox_home() -> PathBuf {
     sandbox_root().join("home")
 }
 
-fn ensure_dirs() -> Result<(), String> {
+pub(crate) fn ensure_dirs() -> Result<(), String> {
     fs::create_dir_all(plugins_dir()).map_err(|e| format!("无法创建插件目录：{}", e))?;
     fs::create_dir_all(sandbox_home()).map_err(|e| format!("无法创建插件沙箱目录：{}", e))?;
     fs::create_dir_all(sandbox_root().join("tmp")).map_err(|e| format!("无法创建插件临时目录：{}", e))?;
@@ -87,11 +87,11 @@ fn ensure_dirs() -> Result<(), String> {
 // Small JSON helpers
 // ---------------------------------------------------------------------------
 
-fn jstr(s: impl Into<String>) -> Json {
+pub(crate) fn jstr(s: impl Into<String>) -> Json {
     Json::Str(s.into())
 }
 
-fn jstr_opt(s: &str) -> Json {
+pub(crate) fn jstr_opt(s: &str) -> Json {
     if s.is_empty() {
         Json::Null
     } else {
@@ -99,7 +99,7 @@ fn jstr_opt(s: &str) -> Json {
     }
 }
 
-fn opt_str(v: Option<&Json>) -> String {
+pub(crate) fn opt_str(v: Option<&Json>) -> String {
     match v {
         Some(Json::Str(s)) => s.trim().to_string(),
         Some(Json::Num(n)) if n.is_finite() => {
@@ -113,18 +113,18 @@ fn opt_str(v: Option<&Json>) -> String {
     }
 }
 
-fn field_str(v: &Json, key: &str) -> String {
+pub(crate) fn field_str(v: &Json, key: &str) -> String {
     opt_str(v.get(key))
 }
 
-fn nested_field_str(v: &Json, a: &str, b: &str) -> String {
+pub(crate) fn nested_field_str(v: &Json, a: &str, b: &str) -> String {
     match v.get(a) {
         Some(inner) => field_str(inner, b),
         None => String::new(),
     }
 }
 
-fn obj_items(v: &Json) -> Vec<(String, Json)> {
+pub(crate) fn obj_items(v: &Json) -> Vec<(String, Json)> {
     match v {
         Json::Obj(items) => items.clone(),
         _ => Vec::new(),
@@ -135,7 +135,7 @@ fn obj_items(v: &Json) -> Vec<(String, Json)> {
 // Plugin identity / manifest
 // ---------------------------------------------------------------------------
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     if id.is_empty() || id.len() > 80 || id.starts_with('.') {
         return false;
     }
@@ -143,7 +143,7 @@ fn valid_id(id: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 
-fn sanitize_id(raw: &str) -> String {
+pub(crate) fn sanitize_id(raw: &str) -> String {
     let mut out = String::new();
     for c in raw.trim().chars() {
         if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
@@ -164,25 +164,25 @@ fn sanitize_id(raw: &str) -> String {
     }
 }
 
-fn read_json_file(path: &Path) -> Option<Json> {
+pub(crate) fn read_json_file(path: &Path) -> Option<Json> {
     let text = fs::read_to_string(path).ok()?;
     json::parse(&text).ok()
 }
 
 #[derive(Clone)]
-struct Manifest {
-    id: String,
-    name: String,
-    vendor_name: String,
-    version: String,
-    description: String,
-    icon: String,
-    entry: String,
-    kind: String,
-    has_config: bool,
+pub(crate) struct Manifest {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) vendor_name: String,
+    pub(crate) version: String,
+    pub(crate) description: String,
+    pub(crate) icon: String,
+    pub(crate) entry: String,
+    pub(crate) kind: String,
+    pub(crate) has_config: bool,
 }
 
-fn manifest_for_dir(dir: &Path, id_override: Option<&str>) -> Option<(Manifest, Json)> {
+pub(crate) fn manifest_for_dir(dir: &Path, id_override: Option<&str>) -> Option<(Manifest, Json)> {
     let pkg = read_json_file(&dir.join("package.json"));
     let pjson = read_json_file(&dir.join("plugin.json"));
     if pkg.is_none() && pjson.is_none() {
@@ -348,38 +348,38 @@ fn manifest_for_dir(dir: &Path, id_override: Option<&str>) -> Option<(Manifest, 
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Default)]
-struct SlotDecl {
-    id: String,
-    title: String,
-    icon: String,
-    mode: String,
+pub(crate) struct SlotDecl {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) icon: String,
+    pub(crate) mode: String,
 }
 
 #[derive(Clone, Default)]
-struct CommandDecl {
-    name: String,
-    title: String,
-    description: String,
-    icon: String,
+pub(crate) struct CommandDecl {
+    pub(crate) name: String,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) icon: String,
 }
 
 #[derive(Clone, Default)]
-struct RendererDecl {
-    id: String,
-    tool: String,
-    mode: String,
+pub(crate) struct RendererDecl {
+    pub(crate) id: String,
+    pub(crate) tool: String,
+    pub(crate) mode: String,
 }
 
 #[derive(Clone, Default)]
-struct ContributesInfo {
-    tools: Vec<String>,
-    prompts: Vec<String>,
-    hooks: Vec<String>,
-    commands: Vec<CommandDecl>,
-    panels: Vec<SlotDecl>,
-    settings: Vec<SlotDecl>,
-    input_actions: Vec<SlotDecl>,
-    renderers: Vec<RendererDecl>,
+pub(crate) struct ContributesInfo {
+    pub(crate) tools: Vec<String>,
+    pub(crate) prompts: Vec<String>,
+    pub(crate) hooks: Vec<String>,
+    pub(crate) commands: Vec<CommandDecl>,
+    pub(crate) panels: Vec<SlotDecl>,
+    pub(crate) settings: Vec<SlotDecl>,
+    pub(crate) input_actions: Vec<SlotDecl>,
+    pub(crate) renderers: Vec<RendererDecl>,
 }
 
 impl ContributesInfo {
@@ -402,7 +402,7 @@ impl ContributesInfo {
 }
 
 #[derive(Clone)]
-struct Problem {
+pub(crate) struct Problem {
     severity: &'static str,
     code: String,
     title: String,
@@ -411,7 +411,7 @@ struct Problem {
     fix: String,
 }
 
-fn problem(severity: &'static str, code: &str, title: &str, missing: &str, reason: &str, fix: &str) -> Problem {
+pub(crate) fn problem(severity: &'static str, code: &str, title: &str, missing: &str, reason: &str, fix: &str) -> Problem {
     Problem {
         severity,
         code: code.to_string(),
@@ -423,17 +423,17 @@ fn problem(severity: &'static str, code: &str, title: &str, missing: &str, reaso
 }
 
 #[derive(Clone)]
-struct V2Info {
-    manifest_version: u32,
-    capabilities: Vec<String>,
-    effective: Vec<String>,
-    compat_mode: String,
-    contributes: ContributesInfo,
-    engines: String,
-    problems: Vec<Problem>,
+pub(crate) struct V2Info {
+    pub(crate) manifest_version: u32,
+    pub(crate) capabilities: Vec<String>,
+    pub(crate) effective: Vec<String>,
+    pub(crate) compat_mode: String,
+    pub(crate) contributes: ContributesInfo,
+    pub(crate) engines: String,
+    pub(crate) problems: Vec<Problem>,
 }
 
-fn get_path_str(v: &Json, path: &[&str]) -> String {
+pub(crate) fn get_path_str(v: &Json, path: &[&str]) -> String {
     let mut cur = v;
     for key in path {
         match cur.get(key) {
@@ -444,7 +444,7 @@ fn get_path_str(v: &Json, path: &[&str]) -> String {
     opt_str(Some(cur))
 }
 
-fn first_nonempty_str(candidates: &[String]) -> String {
+pub(crate) fn first_nonempty_str(candidates: &[String]) -> String {
     candidates
         .iter()
         .find(|s| !s.trim().is_empty())
@@ -452,7 +452,7 @@ fn first_nonempty_str(candidates: &[String]) -> String {
         .unwrap_or_default()
 }
 
-fn parse_contrib_string_list(
+pub(crate) fn parse_contrib_string_list(
     v: Option<&Json>,
     category: &str,
     problems: &mut Vec<Problem>,
@@ -498,7 +498,7 @@ fn parse_contrib_string_list(
     out
 }
 
-fn parse_slot_list(
+pub(crate) fn parse_slot_list(
     v: Option<&Json>,
     category: &str,
     default_mode: &str,
@@ -584,7 +584,7 @@ fn parse_slot_list(
     out
 }
 
-fn parse_command_list(v: Option<&Json>, problems: &mut Vec<Problem>) -> Vec<CommandDecl> {
+pub(crate) fn parse_command_list(v: Option<&Json>, problems: &mut Vec<Problem>) -> Vec<CommandDecl> {
     let mut out: Vec<CommandDecl> = Vec::new();
     let Some(Json::Arr(items)) = v else {
         return out;
@@ -647,7 +647,7 @@ fn parse_command_list(v: Option<&Json>, problems: &mut Vec<Problem>) -> Vec<Comm
     out
 }
 
-fn parse_renderer_list(v: Option<&Json>, problems: &mut Vec<Problem>) -> Vec<RendererDecl> {
+pub(crate) fn parse_renderer_list(v: Option<&Json>, problems: &mut Vec<Problem>) -> Vec<RendererDecl> {
     let mut out: Vec<RendererDecl> = Vec::new();
     let Some(Json::Arr(items)) = v else {
         return out;
@@ -713,7 +713,7 @@ fn parse_renderer_list(v: Option<&Json>, problems: &mut Vec<Problem>) -> Vec<Ren
     out
 }
 
-fn parse_contributes(pj: &Json, pkg: &Json, problems: &mut Vec<Problem>) -> ContributesInfo {
+pub(crate) fn parse_contributes(pj: &Json, pkg: &Json, problems: &mut Vec<Problem>) -> ContributesInfo {
     let root = pj
         .get("contributes")
         .or_else(|| pkg.get("contributes"))
@@ -758,7 +758,7 @@ fn parse_contributes(pj: &Json, pkg: &Json, problems: &mut Vec<Problem>) -> Cont
     }
 }
 
-fn parse_version_triplet(raw: &str) -> Option<(u32, u32, u32)> {
+pub(crate) fn parse_version_triplet(raw: &str) -> Option<(u32, u32, u32)> {
     let t = raw.trim().trim_start_matches('v').trim_start_matches('V');
     if t.is_empty() {
         return None;
@@ -778,11 +778,11 @@ fn parse_version_triplet(raw: &str) -> Option<(u32, u32, u32)> {
     Some((nums[0], nums[1], nums[2]))
 }
 
-fn cmp_version(a: (u32, u32, u32), b: (u32, u32, u32)) -> std::cmp::Ordering {
+pub(crate) fn cmp_version(a: (u32, u32, u32), b: (u32, u32, u32)) -> std::cmp::Ordering {
     a.cmp(&b)
 }
 
-fn engine_token_matches(token: &str, current: (u32, u32, u32)) -> Result<bool, String> {
+pub(crate) fn engine_token_matches(token: &str, current: (u32, u32, u32)) -> Result<bool, String> {
     let t = token.trim();
     if t.is_empty() || t == "*" || t.eq_ignore_ascii_case("x") {
         return Ok(true);
@@ -852,7 +852,7 @@ fn engine_token_matches(token: &str, current: (u32, u32, u32)) -> Result<bool, S
     })
 }
 
-fn engine_requirement_matches(req: &str, current: (u32, u32, u32)) -> Result<bool, String> {
+pub(crate) fn engine_requirement_matches(req: &str, current: (u32, u32, u32)) -> Result<bool, String> {
     let text = req.trim();
     if text.is_empty() || text == "*" {
         return Ok(true);
@@ -883,7 +883,7 @@ fn engine_requirement_matches(req: &str, current: (u32, u32, u32)) -> Result<boo
     Ok(false)
 }
 
-fn extract_v2_info(_dir: &Path, m: &Manifest, raw: &Json, compat: &Compat) -> V2Info {
+pub(crate) fn extract_v2_info(_dir: &Path, m: &Manifest, raw: &Json, compat: &Compat) -> V2Info {
     let pkg = raw.get("package").cloned().unwrap_or(Json::Obj(Vec::new()));
     let pj = raw.get("plugin").cloned().unwrap_or(Json::Obj(Vec::new()));
     let pj_has_v2 = pj.get("manifestVersion").is_some()
@@ -1146,7 +1146,7 @@ fn extract_v2_info(_dir: &Path, m: &Manifest, raw: &Json, compat: &Compat) -> V2
                 "在 plugin.json 中加入 \"engines\": { \"boundlss\": \">=1.2.0\" }",
             ));
         } else {
-            match engine_requirement_matches(&engines, (1, 2, 0)) {
+            match engine_requirement_matches(&engines, (1, 2, 1)) {
                 Ok(true) => {}
                 Ok(false) => problems.push(problem(
                     "error",
@@ -1200,7 +1200,7 @@ fn extract_v2_info(_dir: &Path, m: &Manifest, raw: &Json, compat: &Compat) -> V2
     }
 }
 
-fn problem_json(p: &Problem) -> Json {
+pub(crate) fn problem_json(p: &Problem) -> Json {
     Json::obj(vec![
         ("severity", jstr(p.severity)),
         ("code", jstr(p.code.clone())),
@@ -1211,7 +1211,7 @@ fn problem_json(p: &Problem) -> Json {
     ])
 }
 
-fn slot_json(s: &SlotDecl) -> Json {
+pub(crate) fn slot_json(s: &SlotDecl) -> Json {
     Json::obj(vec![
         ("id", jstr(s.id.clone())),
         ("title", jstr(s.title.clone())),
@@ -1220,7 +1220,7 @@ fn slot_json(s: &SlotDecl) -> Json {
     ])
 }
 
-fn contributes_json(c: &ContributesInfo) -> Json {
+pub(crate) fn contributes_json(c: &ContributesInfo) -> Json {
     let strs = |v: &[String]| Json::Arr(v.iter().map(|s| jstr(s.clone())).collect());
     let cmds = Json::Arr(
         c.commands
@@ -1260,7 +1260,7 @@ fn contributes_json(c: &ContributesInfo) -> Json {
     ])
 }
 
-fn preflight_json(info: &V2Info) -> Json {
+pub(crate) fn preflight_json(info: &V2Info) -> Json {
     let errors: Vec<&Problem> = info.problems.iter().filter(|p| p.severity == "error").collect();
     let warnings: Vec<&Problem> = info.problems.iter().filter(|p| p.severity != "error").collect();
     let missing: Vec<Json> = info
@@ -1305,7 +1305,7 @@ fn preflight_json(info: &V2Info) -> Json {
     ])
 }
 
-fn v2_info_json(info: &V2Info) -> Vec<(&'static str, Json)> {
+pub(crate) fn v2_info_json(info: &V2Info) -> Vec<(&'static str, Json)> {
     vec![
         ("manifestVersion", Json::Num(info.manifest_version as f64)),
         ("compatMode", jstr(info.compat_mode.clone())),
@@ -1318,11 +1318,11 @@ fn v2_info_json(info: &V2Info) -> Vec<(&'static str, Json)> {
     ]
 }
 
-fn pjson_present(dir: &Path) -> bool {
+pub(crate) fn pjson_present(dir: &Path) -> bool {
     dir.join("plugin.json").exists()
 }
 
-fn entry_from_exports(pkg: &Json) -> Option<String> {
+pub(crate) fn entry_from_exports(pkg: &Json) -> Option<String> {
     let exports = pkg.get("exports")?;
     match exports {
         Json::Str(s) => Some(s.clone()),
@@ -1350,14 +1350,14 @@ fn entry_from_exports(pkg: &Json) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 #[derive(Default)]
-struct Compat {
-    ok: bool,
-    entry_exists: bool,
-    shimmed: Vec<String>,
-    unsupported: Vec<(String, String)>,
+pub(crate) struct Compat {
+    pub(crate) ok: bool,
+    pub(crate) entry_exists: bool,
+    pub(crate) shimmed: Vec<String>,
+    pub(crate) unsupported: Vec<(String, String)>,
 }
 
-fn supported_specifier(spec: &str) -> bool {
+pub(crate) fn supported_specifier(spec: &str) -> bool {
     matches!(
         spec,
         "@deepseek-ai/dsh-tools"
@@ -1377,17 +1377,20 @@ fn supported_specifier(spec: &str) -> bool {
     )
 }
 
-fn normalize_shim_name(spec: &str) -> String {
+pub(crate) fn normalize_shim_name(spec: &str) -> String {
     let s = spec.strip_prefix("node:").unwrap_or(spec);
     format!("node:{}", s)
 }
 
-fn is_relative_spec(spec: &str) -> bool {
+pub(crate) fn is_relative_spec(spec: &str) -> bool {
     spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == ".."
 }
 
-fn extract_specifiers(src: &str) -> Vec<String> {
+pub(crate) fn extract_specifiers(src: &str) -> Vec<String> {
+    return crate::converter::extract_specifier_list(src);
+    #[allow(unreachable_code)]
     let mut out: Vec<String> = Vec::new();
+    #[allow(unreachable_code)]
     for raw_line in src.lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with("//") || line.starts_with('*') || line.starts_with("/*") {
@@ -1429,7 +1432,7 @@ fn extract_specifiers(src: &str) -> Vec<String> {
     out
 }
 
-fn read_quoted(s: &str) -> Option<String> {
+pub(crate) fn read_quoted(s: &str) -> Option<String> {
     let mut chars = s.chars();
     let quote = chars.next()?;
     if quote != '\'' && quote != '"' {
@@ -1448,7 +1451,7 @@ fn read_quoted(s: &str) -> Option<String> {
     None
 }
 
-fn resolve_relative(base_dir: &Path, spec: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_relative(base_dir: &Path, spec: &str) -> Option<PathBuf> {
     let joined = base_dir.join(spec);
     let candidates = [
         joined.clone(),
@@ -1465,7 +1468,7 @@ fn resolve_relative(base_dir: &Path, spec: &str) -> Option<PathBuf> {
     None
 }
 
-fn scan_compat(dir: &Path, m: &Manifest) -> Compat {
+pub(crate) fn scan_compat(dir: &Path, m: &Manifest) -> Compat {
     let mut compat = Compat {
         ok: true,
         entry_exists: false,
@@ -1516,9 +1519,7 @@ fn scan_compat(dir: &Path, m: &Manifest) -> Compat {
             continue;
         }
         if file.extension().map(|e| e.eq_ignore_ascii_case("cjs")).unwrap_or(false)
-            || src.contains("module.exports")
-            || src.contains("exports.default")
-            || src.contains("exports.")
+            || crate::converter::looks_like_commonjs_only(&src)
         {
             unsupported
                 .entry("CommonJS".to_string())
@@ -1558,7 +1559,7 @@ fn scan_compat(dir: &Path, m: &Manifest) -> Compat {
     compat
 }
 
-fn stat_mtime_ms(path: &Path) -> i64 {
+pub(crate) fn stat_mtime_ms(path: &Path) -> i64 {
     fs::metadata(path)
         .ok()
         .and_then(|m| m.modified().ok())
@@ -1572,18 +1573,18 @@ fn stat_mtime_ms(path: &Path) -> i64 {
         })
 }
 
-fn history_root() -> PathBuf {
+pub(crate) fn history_root() -> PathBuf {
     plugins_dir().join(".history")
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
 }
 
-fn backup_plugin_dir(id: &str, note: &str) -> Result<Option<(String, String)>, String> {
+pub(crate) fn backup_plugin_dir(id: &str, note: &str) -> Result<Option<(String, String)>, String> {
     let target = plugins_dir().join(id);
     if !target.is_dir() {
         return Ok(None);
@@ -1622,7 +1623,7 @@ fn backup_plugin_dir(id: &str, note: &str) -> Result<Option<(String, String)>, S
     Ok(Some((backup_id, version)))
 }
 
-fn history_entries(id: &str) -> Vec<Json> {
+pub(crate) fn history_entries(id: &str) -> Vec<Json> {
     let root = history_root().join(id);
     let mut out: Vec<Json> = Vec::new();
     if let Ok(rd) = fs::read_dir(&root) {
@@ -1665,7 +1666,7 @@ fn history_entries(id: &str) -> Vec<Json> {
     out
 }
 
-fn prune_history(id: &str, keep: usize) {
+pub(crate) fn prune_history(id: &str, keep: usize) {
     let root = history_root().join(id);
     let mut dirs: Vec<(String, PathBuf)> = Vec::new();
     if let Ok(rd) = fs::read_dir(&root) {
@@ -1686,7 +1687,7 @@ fn prune_history(id: &str, keep: usize) {
     }
 }
 
-fn plugin_json(id: &str, m: &Manifest, dir: &Path, raw: &Json, compat: &Compat) -> Json {
+pub(crate) fn plugin_json(id: &str, m: &Manifest, dir: &Path, raw: &Json, compat: &Compat) -> Json {
     let icon = {
         let raw_icon = m.icon.trim().trim_start_matches("./").replace('\\', "/");
         if !raw_icon.is_empty()
@@ -1734,10 +1735,15 @@ fn plugin_json(id: &str, m: &Manifest, dir: &Path, raw: &Json, compat: &Compat) 
     let history = history_entries(id);
     items.push(("history", Json::Arr(history.clone())));
     items.push(("backupCount", Json::Num(history.len() as f64)));
+    if let Ok(text) = fs::read_to_string(dir.join(".boundlss-convert.json")) {
+        if let Ok(meta) = json::parse(&text) {
+            items.push(("conversion", meta));
+        }
+    }
     Json::obj(items)
 }
 
-fn inspect_plugin_dir(dir: &Path, id_override: Option<&str>) -> Option<(String, Json)> {
+pub(crate) fn inspect_plugin_dir(dir: &Path, id_override: Option<&str>) -> Option<(String, Json)> {
     let (m, raw) = manifest_for_dir(dir, id_override)?;
     let compat = scan_compat(dir, &m);
     let value = plugin_json(&m.id, &m, dir, &raw, &compat);
@@ -1766,14 +1772,14 @@ pub fn handle_api(path: &str, payload: &Json) -> Result<Json, String> {
     }
 }
 
-fn err_obj(msg: &str) -> Json {
+pub(crate) fn err_obj(msg: &str) -> Json {
     Json::obj(vec![
         ("ok", Json::Bool(false)),
         ("error", jstr(if msg.is_empty() { "插件操作失败" } else { msg })),
     ])
 }
 
-fn list_plugins() -> Result<Json, String> {
+pub(crate) fn list_plugins() -> Result<Json, String> {
     let dir = plugins_dir();
     let mut items: Vec<Json> = Vec::new();
     if let Ok(rd) = fs::read_dir(&dir) {
@@ -1809,7 +1815,7 @@ fn list_plugins() -> Result<Json, String> {
     ]))
 }
 
-fn preflight_failure_message(value: &Json) -> String {
+pub(crate) fn preflight_failure_message(value: &Json) -> String {
     let preflight = value.get("preflight");
     let summary = preflight.map(|p| p.str_field("summary")).unwrap_or_default();
     let mut lines: Vec<String> = Vec::new();
@@ -1838,7 +1844,7 @@ fn preflight_failure_message(value: &Json) -> String {
     )
 }
 
-fn preflight_plugin(payload: &Json) -> Result<Json, String> {
+pub(crate) fn preflight_plugin(payload: &Json) -> Result<Json, String> {
     let source_raw = field_str(payload, "source");
     if source_raw.is_empty() {
         return Err("请选择要预检的插件文件夹".to_string());
@@ -1848,20 +1854,49 @@ fn preflight_plugin(payload: &Json) -> Result<Json, String> {
         return Err(format!("插件文件夹不存在：{}", source_raw));
     }
     let source_canon = fs::canonicalize(&source).map_err(|e| format!("无法访问插件文件夹：{}", e))?;
-    let (manifest, raw) = manifest_for_dir(&source_canon, None)
-        .ok_or_else(|| "该文件夹不是有效插件：缺少 package.json 或 plugin.json".to_string())?;
+    let (manifest, raw) = match manifest_for_dir(&source_canon, None) {
+        Some(v) => v,
+        None => {
+            // 没有清单文件的普通 JS 文件夹：返回结构化预检 + Rust 转换计划。
+            let plan = crate::converter::analyze_source_json(&source_canon)?;
+            let preflight = Json::obj(vec![
+                ("ok", Json::Bool(false)),
+                ("installable", Json::Bool(false)),
+                ("summary", jstr("该文件夹不是标准插件（缺少 package.json / plugin.json），可由 Rust 转换工具自动转换后植入")),
+                ("missing", Json::Arr(Vec::new())),
+                ("problems", Json::Arr(Vec::new())),
+                ("errorCount", Json::Num(1.0)),
+                ("warningCount", Json::Num(0.0)),
+            ]);
+            return Ok(Json::obj(vec![
+                ("ok", Json::Bool(true)),
+                ("id", jstr(plan.str_field("id"))),
+                ("name", jstr(plan.str_field("name"))),
+                ("entry", jstr(plan.str_field("entry"))),
+                ("preflight", preflight),
+                ("installed", Json::Bool(false)),
+                ("sourcePath", jstr(source_canon.to_string_lossy().to_string())),
+                ("conversionPlan", plan),
+                ("needsConversion", Json::Bool(true)),
+            ]));
+        }
+    };
     let compat = scan_compat(&source_canon, &manifest);
     let mut value = plugin_json(&manifest.id, &manifest, &source_canon, &raw, &compat);
     let id = manifest.id.clone();
+    let plan = crate::converter::analyze_source_json(&source_canon).ok();
     if let Json::Obj(items) = &mut value {
         items.push(("ok".to_string(), Json::Bool(true)));
         items.push(("sourcePath".to_string(), jstr(source_canon.to_string_lossy().to_string())));
         items.push(("installed".to_string(), Json::Bool(plugins_dir().join(&id).is_dir())));
+        if let Some(p) = plan {
+            items.push(("conversionPlan".to_string(), p));
+        }
     }
     Ok(value)
 }
 
-fn expand_source_path(raw: &str) -> PathBuf {
+pub(crate) fn expand_source_path(raw: &str) -> PathBuf {
     let t = raw.trim().trim_matches('"').to_string();
     if t.is_empty() {
         return PathBuf::new();
@@ -1875,7 +1910,7 @@ fn expand_source_path(raw: &str) -> PathBuf {
     PathBuf::from(t.replace('/', "\\"))
 }
 
-fn install_plugin(payload: &Json) -> Result<Json, String> {
+pub(crate) fn install_plugin(payload: &Json) -> Result<Json, String> {
     let source_raw = field_str(payload, "source");
     if source_raw.is_empty() {
         return Err("请选择要植入的插件文件夹".to_string());
@@ -1899,7 +1934,10 @@ fn install_plugin(payload: &Json) -> Result<Json, String> {
         .map(|p| p.bool_field("installable"))
         .unwrap_or(false);
     if !installable {
-        return Err(preflight_failure_message(&preflight));
+        return Err(format!(
+            "{}\n提示：安装/扫描流程会自动调用核心转换内核识别并转换为可用插件后再植入。",
+            preflight_failure_message(&preflight)
+        ));
     }
     let id = manifest.id.clone();
     if !valid_id(&id) {
@@ -1963,7 +2001,7 @@ fn install_plugin(payload: &Json) -> Result<Json, String> {
     Ok(value)
 }
 
-fn upgrade_plugin(payload: &Json) -> Result<Json, String> {
+pub(crate) fn upgrade_plugin(payload: &Json) -> Result<Json, String> {
     let source_raw = field_str(payload, "source");
     if source_raw.is_empty() {
         return Err("请选择升级来源插件文件夹".to_string());
@@ -1986,7 +2024,7 @@ fn upgrade_plugin(payload: &Json) -> Result<Json, String> {
     install_plugin(&payload_replace)
 }
 
-fn copy_plugin_tree(src: &Path, dst: &Path) -> Result<(), String> {
+pub(crate) fn copy_plugin_tree(src: &Path, dst: &Path) -> Result<(), String> {
     struct Ctx {
         files: usize,
         bytes: u64,
@@ -2032,7 +2070,7 @@ fn copy_plugin_tree(src: &Path, dst: &Path) -> Result<(), String> {
     copy_dir(src, dst, 0, &mut ctx)
 }
 
-fn remove_plugin(payload: &Json) -> Result<Json, String> {
+pub(crate) fn remove_plugin(payload: &Json) -> Result<Json, String> {
     let id = field_str(payload, "id");
     if !valid_id(&id) {
         return Err("插件标识不合法".to_string());
@@ -2052,7 +2090,7 @@ fn remove_plugin(payload: &Json) -> Result<Json, String> {
     ]))
 }
 
-fn rollback_plugin(payload: &Json) -> Result<Json, String> {
+pub(crate) fn rollback_plugin(payload: &Json) -> Result<Json, String> {
     let id = field_str(payload, "id");
     if !valid_id(&id) {
         return Err("插件标识不合法".to_string());
@@ -2119,7 +2157,7 @@ fn rollback_plugin(payload: &Json) -> Result<Json, String> {
     Ok(value)
 }
 
-fn has_dsh_marker(dir: &Path) -> bool {
+pub(crate) fn has_dsh_marker(dir: &Path) -> bool {
     if dir.join("cordis.patch.yml").is_file() || dir.join("dsh.yml").is_file() {
         return true;
     }
@@ -2140,7 +2178,7 @@ fn has_dsh_marker(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn scan_dsh(_payload: &Json) -> Result<Json, String> {
+pub(crate) fn scan_dsh(_payload: &Json) -> Result<Json, String> {
     let home = win::known_folder(win::CSIDL_PROFILE);
     let dsh_root = if let Ok(v) = std::env::var("BOUNDLSS_DSH_HOME") {
         if !v.trim().is_empty() {
@@ -2167,14 +2205,26 @@ fn scan_dsh(_payload: &Json) -> Result<Json, String> {
             return;
         }
         let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        if canon.starts_with(&installed_canon) || !seen.insert(canon) {
+        if canon.starts_with(&installed_canon) || !seen.insert(canon.clone()) {
             return;
         }
         if let Some((id, mut value)) = inspect_plugin_dir(dir, None) {
             let installed = installed_root.join(&id).is_dir();
+            let installable = value
+                .get("preflight")
+                .map(|p| p.bool_field("installable"))
+                .unwrap_or(false);
+            let plan = if !installable {
+                crate::converter::analyze_source_json(&canon).ok()
+            } else {
+                None
+            };
             if let Json::Obj(items) = &mut value {
                 items.push(("sourcePath".to_string(), jstr(dir.to_string_lossy().to_string())));
                 items.push(("installed".to_string(), Json::Bool(installed)));
+                if let Some(p) = plan {
+                    items.push(("conversionPlan".to_string(), p));
+                }
             }
             candidates.push(value);
         }
@@ -2233,8 +2283,8 @@ fn scan_dsh(_payload: &Json) -> Result<Json, String> {
     ]))
 }
 
-const EXAMPLE_ID: &str = "boundlss-text-kit";
-const EXAMPLE_PACKAGE: &str = r##"{
+pub(crate) const EXAMPLE_ID: &str = "boundlss-text-kit";
+pub(crate) const EXAMPLE_PACKAGE: &str = r##"{
   "name": "boundlss-text-kit",
   "version": "1.1.0",
   "description": "boundlss 示例插件：文本统计与时间戳转换，演示 DSH 兼容工具、配置与提示词扩展。",
@@ -2257,7 +2307,7 @@ const EXAMPLE_PACKAGE: &str = r##"{
   }
 }
 "##;
-const EXAMPLE_INDEX: &str = r##"import { defineTool } from "@deepseek-ai/dsh-tools";
+pub(crate) const EXAMPLE_INDEX: &str = r##"import { defineTool } from "@deepseek-ai/dsh-tools";
 import z from "@deepseek-ai/schemastery";
 
 export const name = "boundlss-text-kit";
@@ -2348,17 +2398,17 @@ export function apply(ctx, config) {
   }
 }
 "##;
-const EXAMPLE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#111111"/><path d="M20 21h24v5H20zm0 11h24v5H20zm0 11h15v5H20z" fill="#ffffff"/></svg>
+pub(crate) const EXAMPLE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#111111"/><path d="M20 21h24v5H20zm0 11h24v5H20zm0 11h15v5H20z" fill="#ffffff"/></svg>
 "##;
-const EXAMPLE_PATCH: &str = r##"- id: boundlss-text-kit
+pub(crate) const EXAMPLE_PATCH: &str = r##"- id: boundlss-text-kit
   name: boundlss-text-kit
   config:
     maxPreview: 180
     addPrompt: true
 "##;
 
-const HTTPS_EXAMPLE_ID: &str = "boundlss-https-query";
-const HTTPS_EXAMPLE_PACKAGE: &str = r##"{
+pub(crate) const HTTPS_EXAMPLE_ID: &str = "boundlss-https-query";
+pub(crate) const HTTPS_EXAMPLE_PACKAGE: &str = r##"{
   "manifestVersion": 2,
   "id": "boundlss-https-query",
   "name": "HTTPS 查询",
@@ -2379,9 +2429,9 @@ const HTTPS_EXAMPLE_PACKAGE: &str = r##"{
   }
 }
 "##;
-const HTTPS_EXAMPLE_INDEX: &str = r##"// 官方示例：HTTPS 查询（清单 v2）
+pub(crate) const HTTPS_EXAMPLE_INDEX: &str = r##"// 官方示例：HTTPS 查询（清单 v2）
 // 演示 http.fetch 能力门控、工具注册、右侧面板交互视图、设置页卡片。
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+pub(crate) const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function apply(ctx) {
   ctx.tools.register({
@@ -2465,11 +2515,11 @@ export function apply(ctx) {
   });
 }
 "##;
-const HTTPS_EXAMPLE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#1f6feb"/><circle cx="32" cy="32" r="15" fill="none" stroke="#ffffff" stroke-width="3"/><path d="M17 32h30M32 17c6 5 6 25 0 30M32 17c-6 5-6 25 0 30" fill="none" stroke="#ffffff" stroke-width="2.2"/></svg>
+pub(crate) const HTTPS_EXAMPLE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#1f6feb"/><circle cx="32" cy="32" r="15" fill="none" stroke="#ffffff" stroke-width="3"/><path d="M17 32h30M32 17c6 5 6 25 0 30M32 17c-6 5-6 25 0 30" fill="none" stroke="#ffffff" stroke-width="2.2"/></svg>
 "##;
 
-const REPORT_EXAMPLE_ID: &str = "boundlss-workspace-report";
-const REPORT_EXAMPLE_PACKAGE: &str = r##"{
+pub(crate) const REPORT_EXAMPLE_ID: &str = "boundlss-workspace-report";
+pub(crate) const REPORT_EXAMPLE_PACKAGE: &str = r##"{
   "manifestVersion": 2,
   "id": "boundlss-workspace-report",
   "name": "工作区报告",
@@ -2501,9 +2551,9 @@ const REPORT_EXAMPLE_PACKAGE: &str = r##"{
   }
 }
 "##;
-const REPORT_EXAMPLE_INDEX: &str = r##"// 官方示例：工作区报告（清单 v2）
+pub(crate) const REPORT_EXAMPLE_INDEX: &str = r##"// 官方示例：工作区报告（清单 v2）
 // 演示工具 / 提示词 / 钩子 / 右侧只读面板 / 设置页卡片 / 输入区动作 / 斜杠命令 / 结果渲染器。
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+pub(crate) const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function apply(ctx) {
   const buildReport = () => {
@@ -2672,11 +2722,11 @@ export function apply(ctx) {
   });
 }
 "##;
-const REPORT_EXAMPLE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#0f766e"/><rect x="17" y="14" width="30" height="36" rx="4" fill="#ffffff"/><path d="M23 24h18M23 31h18M23 38h12" stroke="#0f766e" stroke-width="3" stroke-linecap="round"/></svg>
+pub(crate) const REPORT_EXAMPLE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#0f766e"/><rect x="17" y="14" width="30" height="36" rx="4" fill="#ffffff"/><path d="M23 24h18M23 31h18M23 38h12" stroke="#0f766e" stroke-width="3" stroke-linecap="round"/></svg>
 "##;
 
-const TEMPLATE_ID: &str = "boundlss-starter-plugin";
-const TEMPLATE_PACKAGE: &str = r##"{
+pub(crate) const TEMPLATE_ID: &str = "boundlss-starter-plugin";
+pub(crate) const TEMPLATE_PACKAGE: &str = r##"{
   "manifestVersion": 2,
   "id": "__ID__",
   "name": "__TITLE__",
@@ -2698,13 +2748,13 @@ const TEMPLATE_PACKAGE: &str = r##"{
   }
 }
 "##;
-const TEMPLATE_INDEX: &str = r##"// boundlss 插件模板（清单 v2）
+pub(crate) const TEMPLATE_INDEX: &str = r##"// boundlss 插件模板（清单 v2）
 // 1) 先在 plugin.json 的 capabilities 声明能力：未声明会被运行时拒绝。
 // 2) 再把工具 / 提示词 / 钩子 / 命令 / UI 插槽写入 contributes，名称要与这里注册的一致。
 // 3) 需要读写沙箱文件：声明 fs.read / fs.write，使用 ctx.fs（沙箱目录内）。
 // 4) 需要 HTTPS：声明 http.fetch，使用 ctx.http.fetch。需要命令：声明 shell，使用 ctx.shell.exec。
 // 5) 定时器请用 ctx.setInterval / ctx.setTimeout，停用或移除插件时平台会自动清理。
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+pub(crate) const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function apply(ctx) {
   ctx.tools.register({
@@ -2803,9 +2853,9 @@ export function apply(ctx) {
   // ctx.effect(() => () => ctx.clearInterval(timer));
 }
 "##;
-const TEMPLATE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#6d28d9"/><path d="M25 17h14a4 4 0 0 1 4 4v7h5v14h-5v5a4 4 0 0 1-4 4H25a4 4 0 0 1-4-4v-5h-5V28h5v-7a4 4 0 0 1 4-4zm4 11v8h6v-8z" fill="#ffffff"/></svg>
+pub(crate) const TEMPLATE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#6d28d9"/><path d="M25 17h14a4 4 0 0 1 4 4v7h5v14h-5v5a4 4 0 0 1-4 4H25a4 4 0 0 1-4-4v-5h-5V28h5v-7a4 4 0 0 1 4-4zm4 11v8h6v-8z" fill="#ffffff"/></svg>
 "##;
-const TEMPLATE_README: &str = r##"# __TITLE__
+pub(crate) const TEMPLATE_README: &str = r##"# __TITLE__
 
 由 boundlss 插件平台生成的清单 v2 插件模板。
 
@@ -2816,7 +2866,7 @@ const TEMPLATE_README: &str = r##"# __TITLE__
 - 需要本机命令时声明 `shell` 并使用 `ctx.shell.exec`（同时受五档权限约束）
 "##;
 
-fn write_example_files(id: &str) -> Result<(), String> {
+pub(crate) fn write_example_files(id: &str) -> Result<(), String> {
     let dir = plugins_dir().join(id);
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建示例插件目录：{}", e))?;
     match id {
@@ -2841,7 +2891,7 @@ fn write_example_files(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn list_examples() -> Result<Json, String> {
+pub(crate) fn list_examples() -> Result<Json, String> {
     let installed = |id: &str| plugins_dir().join(id).is_dir();
     let mk = |id: &str, name: &str, desc: &str, tag: &str| {
         Json::obj(vec![
@@ -2878,7 +2928,7 @@ fn list_examples() -> Result<Json, String> {
     ]))
 }
 
-fn install_example(payload: &Json) -> Result<Json, String> {
+pub(crate) fn install_example(payload: &Json) -> Result<Json, String> {
     let requested = field_str(payload, "id");
     let id = if requested.is_empty() {
         EXAMPLE_ID.to_string()
@@ -2902,7 +2952,7 @@ fn install_example(payload: &Json) -> Result<Json, String> {
     Ok(value)
 }
 
-fn install_template(payload: &Json) -> Result<Json, String> {
+pub(crate) fn install_template(payload: &Json) -> Result<Json, String> {
     let raw_id = field_str(payload, "id");
     let id = if raw_id.is_empty() {
         TEMPLATE_ID.to_string()
@@ -2943,7 +2993,7 @@ fn install_template(payload: &Json) -> Result<Json, String> {
 // Sandbox filesystem (for Node shims: fs / os.tmpdir)
 // ---------------------------------------------------------------------------
 
-fn normalize_lexically(raw: &Path) -> PathBuf {
+pub(crate) fn normalize_lexically(raw: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in raw.components() {
         match c {
@@ -2960,7 +3010,7 @@ fn normalize_lexically(raw: &Path) -> PathBuf {
 // Windows `fs::canonicalize` returns verbatim paths (`\\?\C:\...`). Keep the
 // canonical location but hand plugins ordinary drive/UNC paths they can join
 // and display naturally.
-fn strip_verbatim(p: &Path) -> PathBuf {
+pub(crate) fn strip_verbatim(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         PathBuf::from(format!(r"\\{}", rest))
@@ -2971,7 +3021,7 @@ fn strip_verbatim(p: &Path) -> PathBuf {
     }
 }
 
-fn sandbox_resolve(raw: &str) -> Result<PathBuf, String> {
+pub(crate) fn sandbox_resolve(raw: &str) -> Result<PathBuf, String> {
     let t = raw.trim();
     if t.is_empty() {
         return Err("路径为空".to_string());
@@ -3024,7 +3074,7 @@ fn sandbox_resolve(raw: &str) -> Result<PathBuf, String> {
     Err("路径超出插件沙箱".to_string())
 }
 
-fn sandbox_fs(payload: &Json) -> Result<Json, String> {
+pub(crate) fn sandbox_fs(payload: &Json) -> Result<Json, String> {
     let op = field_str(payload, "op");
     match op.as_str() {
         "stat" => {
@@ -3196,7 +3246,7 @@ pub fn error_json(msg: &str) -> String {
 // Static plugin assets: /plugins/<id>/<relative path>
 // ---------------------------------------------------------------------------
 
-fn percent_decode(input: &str) -> Option<String> {
+pub(crate) fn percent_decode(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0usize;
@@ -3217,7 +3267,7 @@ fn percent_decode(input: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn hex_val(b: u8) -> Option<u8> {
+pub(crate) fn hex_val(b: u8) -> Option<u8> {
     match b {
         b'0'..=b'9' => Some(b - b'0'),
         b'a'..=b'f' => Some(b - b'a' + 10),
@@ -3226,7 +3276,7 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-fn asset_content_type(ext: &str) -> &'static str {
+pub(crate) fn asset_content_type(ext: &str) -> &'static str {
     match ext.to_ascii_lowercase().as_str() {
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",
@@ -3286,7 +3336,7 @@ pub fn serve_asset(req_path: &str) -> Option<(Vec<u8>, &'static str)> {
 // Tiny base64 codec (no external crates)
 // ---------------------------------------------------------------------------
 
-fn base64_encode(data: &[u8]) -> String {
+pub(crate) fn base64_encode(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
     let mut i = 0usize;
@@ -3312,7 +3362,7 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-fn base64_decode(input: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64_decode(input: &str) -> Option<Vec<u8>> {
     let clean: Vec<u8> = input
         .bytes()
         .filter(|b| !b.is_ascii_whitespace())
@@ -3350,7 +3400,7 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
 
 // Avoid unused warnings for helpers kept for future debug output.
 #[allow(dead_code)]
-fn _unused_helpers(v: &Json) -> Vec<(String, Json)> {
+pub(crate) fn _unused_helpers(v: &Json) -> Vec<(String, Json)> {
     let _ = obj_items(v);
     Vec::new()
 }

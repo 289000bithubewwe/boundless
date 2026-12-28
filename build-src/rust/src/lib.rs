@@ -1,14 +1,19 @@
 pub mod audit;
 pub mod browser;
 pub mod checkpoints;
+pub mod computer;
+pub mod converter;
 pub mod desktop;
+pub mod diagnose;
 pub mod events;
+pub mod framework;
 pub mod jobs;
 pub mod json;
 pub mod mcp;
 pub mod openapi;
 pub mod plugins;
 pub mod policy;
+pub mod polyglot;
 pub mod proxy;
 pub mod server;
 pub mod sfx;
@@ -16,4 +21,4 @@ pub mod tools;
 pub mod webview;
 pub mod win;
 
-pub const APP_VERSION: &str = "1.2.0";
+pub const APP_VERSION: &str = "1.2.1";

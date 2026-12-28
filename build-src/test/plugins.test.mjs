@@ -191,6 +191,78 @@ test('plugins server: install/install-example/remove/scan/sandbox fs/static asse
   const escapeAbs = await post('/api/plugins/sandbox/fs', { op: 'readFile', path: 'C:\\Windows\\win.ini', encoding: 'utf8' });
   assert.equal(escapeAbs.data.ok, false, 'absolute out-of-sandbox path rejected');
   assert.equal(fs.existsSync(path.join(sandboxHome, '..', '..', 'escape.txt')), false, 'escape file not written');
+
+  // Rust plugin converter: auto-detect / rewrite CJS / shims / manifest generation / preflight + install.
+  const convSrc = path.join(tmp, 'converter-src');
+  const cjsDir = path.join(convSrc, 'cjs-plugin');
+  fs.mkdirSync(cjsDir, { recursive: true });
+  fs.writeFileSync(path.join(cjsDir, 'package.json'), JSON.stringify({ name: 'cjs-plugin', version: '0.3.0', main: 'index.js' }));
+  fs.writeFileSync(path.join(cjsDir, 'data.json'), JSON.stringify({ label: 'from-json' }));
+  fs.writeFileSync(
+    path.join(cjsDir, 'index.js'),
+    "const path = require('node:path');\nconst { EventEmitter } = require('events');\nconst data = require('./data.json');\nmodule.exports = { apply(ctx) { ctx.tools.register({ name: 'cjs_echo', description: 'echo', execute(args) { return path.basename(String(args.text || '')) + data.label + typeof EventEmitter; } }); } };\n",
+  );
+  r = await post('/api/framework/convert/analyze', { source: cjsDir });
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.convertible, true, 'CJS plugin is convertible');
+  assert.equal(r.data.sourceFormat, 'commonjs');
+  assert.equal(r.data.targetManifest, 2);
+  assert.ok(r.data.capabilities.includes('tools'), 'tools capability inferred');
+  assert.ok(r.data.features.some((f) => /CommonJS → ESM/.test(f)), 'CJS rewrite listed');
+  assert.ok(r.data.features.some((f) => /垫片 events/.test(f)), 'events shim listed');
+  assert.match(JSON.stringify(r.data.contributes || {}), /cjs_echo/);
+  assert.deepEqual(r.data.blockers, []);
+
+  const plainDir = path.join(convSrc, 'plain-tool');
+  fs.mkdirSync(plainDir, { recursive: true });
+  fs.writeFileSync(path.join(plainDir, 'hello.js'), 'module.exports = { apply() {} };\n');
+  r = await post('/api/plugins/preflight', { source: plainDir });
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.preflight.installable, false);
+  assert.equal(r.data.conversionPlan.convertible, true, 'manifest-less script gets a conversion plan');
+  assert.equal(r.data.conversionPlan.sourceFormat, 'script');
+
+  const badConvDir = path.join(convSrc, 'bad-convert');
+  fs.mkdirSync(badConvDir, { recursive: true });
+  fs.writeFileSync(path.join(badConvDir, 'package.json'), JSON.stringify({ name: 'bad-convert', version: '0.1.0', main: 'index.js', dsh: {} }));
+  fs.writeFileSync(path.join(badConvDir, 'index.js'), "import { spawn } from 'node:child_process';\nexport function apply() {}\n");
+  r = await post('/api/framework/convert/analyze', { source: badConvDir });
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.convertible, false);
+  assert.ok(r.data.blockers.some((b) => /node:child_process/.test(b)), 'unsafe Node module blocks conversion');
+
+  r = await post('/api/framework/convert/run', { source: cjsDir, install: true });
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.converted, true);
+  assert.equal(r.data.installed, true);
+  assert.equal(r.data.id, 'cjs-plugin');
+  assert.equal(r.data.preflight.installable, true, 'converted plugin passes preflight');
+  assert.equal(r.data.conversion?.engine, 'rust');
+  const convertedEntry = await fetch(`${base}/plugins/cjs-plugin/index.js`);
+  assert.equal(convertedEntry.status, 200);
+  const convertedText = await convertedEntry.text();
+  assert.match(convertedText, /import \* as __bls_imp_0 from "node:path"/);
+  assert.match(convertedText, /export default __bls_module.exports/);
+  assert.ok(fs.existsSync(path.join(dataDir, 'plugins', 'cjs-plugin', '__boundlss_shims__', 'events.mjs')), 'events shim materialized');
+  assert.ok(fs.existsSync(path.join(dataDir, 'plugins', 'cjs-plugin', 'data.json.mjs')), 'JSON module converted');
+  const listedConv = (await post('/api/plugins/list')).data.plugins.find((p) => p.id === 'cjs-plugin');
+  assert.ok(listedConv, 'converted plugin listed');
+  assert.equal(listedConv.conversion.engine, 'rust', 'conversion metadata exposed to UI');
+  assert.ok(listedConv.capabilities.includes('tools'));
+  assert.equal(listedConv.preflight.installable, true);
+
+  r = await post('/api/framework/convert/run', { source: plainDir, install: true });
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.converted, true);
+  assert.equal(r.data.installed, true);
+  assert.equal(r.data.id, 'plain-tool');
+
+  r = await post('/api/framework/convert/run', { source: badConvDir, install: true });
+  assert.equal(r.data.ok, false, 'unconvertible plugin is rejected');
+  assert.match(r.data.error || '', /node:child_process/);
+  // The old plugin-subsystem endpoint is gone: converter is now a core framework service.
+  r = await post('/api/plugins/convert/analyze', { source: cjsDir });
+  assert.equal(r.data.ok, false, 'legacy plugin converter route removed');
 });
 
 // ---------------------------------------------------------------------------
@@ -631,9 +703,9 @@ test('plugin runtime: activation, tools, prompt sections, hooks, config, enable/
     assert.deepEqual(good.configFields.map((f) => f.key), ['limit', 'notify']);
     assert.equal(bad.status, 'blocked');
     assert.match(bad.error, /node:child_process/);
-    assert.equal(mod.activePluginCount(), 2); // 1 active external plugin + built-in headless browser
+    assert.equal(mod.activePluginCount(), 4); // 1 active external plugin + 3 built-in Rust core capabilities
     const stats = mod.pluginRuntimeStats();
-    assert.deepEqual({ installed: stats.installed, active: stats.active, tools: stats.tools, sections: stats.sections, hooks: stats.hooks }, { installed: 3, active: 2, tools: 2, sections: 2, hooks: 2 });
+    assert.deepEqual({ installed: stats.installed, active: stats.active, tools: stats.tools, sections: stats.sections, hooks: stats.hooks }, { installed: 5, active: 4, tools: 4, sections: 4, hooks: 2 });
 
     assert.ok(mod.isPluginTool('good_echo'));
     assert.equal(mod.pluginToolDefs().length, 1);
@@ -1023,7 +1095,7 @@ test('plugin runtime v2: capabilities gate, contributes, UI slots, commands, ren
 
   try {
     mod._runtime.runtime.local = true;
-    assert.equal(mod.PLUGIN_RUNTIME_VERSION, '1.2.0');
+    assert.equal(mod.PLUGIN_RUNTIME_VERSION, '1.2.1');
     assert.equal(mod.PLUGIN_SHIMS.length, 8, '8 DSH compatibility shims remain available');
     assert.deepEqual(mod.PLUGIN_SHIMS, ['@deepseek-ai/dsh-tools', '@deepseek-ai/schemastery', 'node:fs', 'node:path', 'node:os', 'node:crypto', 'node:url', 'node:perf_hooks']);
 
@@ -1267,6 +1339,25 @@ test('local UI: plugins slot page renders cards, config modal, toggle, install, 
   ];
   const fetchLog = [];
   const importerCalls = [];
+  const uiConvPlan = {
+    ok: true, id: 'cjs-ui', name: 'cjs-ui', version: '0.3.0', kind: 'native', entry: 'index.js',
+    sourceFormat: 'commonjs', sourceFormatLabel: 'CommonJS（require / module.exports）',
+    alreadyUsable: false, convertible: true, needsConversion: true,
+    targetManifest: 2, targetManifestLabel: '清单 v2', targetReason: '静态推断出能力与贡献点，可升级为清单 v2',
+    capabilities: ['tools'], contributes: { tools: ['cjs_ui_echo'] },
+    steps: [
+      { key: 'detect', title: '识别来源格式', detail: 'CommonJS', status: 'done' },
+      { key: 'rewrite', title: '改写模块与依赖', detail: '1 个文件', status: 'done' },
+      { key: 'shims', title: '补齐兼容垫片', detail: 'events', status: 'done' },
+      { key: 'manifest', title: '生成清单 v2', detail: 'tools: cjs_ui_echo', status: 'done' },
+      { key: 'preflight', title: '预检', detail: '自动复核', status: 'done' },
+    ],
+    rewrites: [{ file: 'index.js', out: 'index.js', action: 'CommonJS → ESM' }],
+    features: ['CommonJS → ESM', '垫片 events', '自动升级清单 v2', '改写 1 个文件'],
+    shims: ['events'], warnings: [], blockers: [],
+    summary: '将改写 1 个文件，补齐 1 个垫片，目标清单 v2',
+    converter: { engine: 'rust', version: '1.0.0' }, sourcePath: 'C:\\demo\\cjs-ui',
+  };
   win.fetch = async (url, init = {}) => {
     const s = String(url);
     const body = init.body ? String(init.body) : '';
@@ -1306,6 +1397,28 @@ test('local UI: plugins slot page renders cards, config modal, toggle, install, 
           { id: 'dsh-bad', name: 'dsh-bad', version: '0.1.0', description: '不兼容插件', kind: 'dsh', entry: 'index.js', sourcePath: 'C:\\Users\\test\\.dsh\\plugins\\dsh-bad', installed: false, compat: { ok: false, shimmed: [], unsupported: [{ specifier: 'node:child_process', reason: 'Node 专属模块暂不支持' }] } },
         ],
       });
+    }
+    if (s === '/api/plugins/preflight') {
+      const { source } = JSON.parse(body || '{}');
+      if (!String(source).includes('cjs-ui')) {
+        return jsonRes({ ok: true, id: 'demo-install', name: 'demo-install', entry: 'index.js', preflight: { ok: true, installable: true, summary: '预检通过', missing: [], problems: [], errorCount: 0, warningCount: 0 }, installed: false });
+      }
+      return jsonRes({
+        ok: true, id: 'cjs-ui', name: 'cjs-ui', entry: 'index.js', sourcePath: 'C:\\demo\\cjs-ui', installed: false, needsConversion: true,
+        preflight: { ok: false, installable: false, summary: '该文件夹不是标准插件（缺少 package.json / plugin.json），可由 Rust 转换工具自动转换后植入', missing: [], problems: [], errorCount: 1, warningCount: 0 },
+        conversionPlan: uiConvPlan,
+      });
+    }
+    if (s === '/api/framework/convert/run') {
+      if (!serverPlugins.some((p) => p.id === 'cjs-ui')) {
+        serverPlugins.push({
+          id: 'cjs-ui', name: 'cjs-ui', version: '0.3.0', description: 'Rust 转换器生成的插件', kind: 'native', entry: 'index.js', icon: '',
+          compat: { ok: true, shimmed: [], unsupported: [] }, hasConfig: false,
+          preflight: { ok: true, installable: true, summary: '预检通过', missing: [], problems: [], errorCount: 0, warningCount: 0 },
+          conversion: { engine: 'rust', version: '1.0.0', sourceFormat: 'commonjs' },
+        });
+      }
+      return jsonRes({ ok: true, id: 'cjs-ui', name: 'cjs-ui', converted: true, alreadyUsable: false, installed: true, preflight: { ok: true, installable: true }, conversion: { engine: 'rust', version: '1.0.0', sourceFormat: 'commonjs' }, conversionPlan: uiConvPlan });
     }
     if (s.startsWith('/api/proxy?')) return jsonRes({ data: [] });
     throw new Error(`unexpected fetch: ${s}`);
@@ -1377,8 +1490,8 @@ test('local UI: plugins slot page renders cards, config modal, toggle, install, 
   };
   await waitFor(() => doc.querySelector('#app-shell') || doc.querySelector('.boot-fatal'), 'app mount');
   assert.equal(doc.querySelector('.boot-fatal'), null, 'app boots without fatal error');
-  // Sidebar entry shows active plugin count after boot sync (2 external + built-in browser).
-  await app.wait(() => (app.q('[data-action="go-view"][data-view="plugins"]')?.textContent || '').includes('3'), 'plugin nav count');
+  // Sidebar entry shows active plugin count after boot sync (2 external + 3 built-in Rust core capabilities).
+  await app.wait(() => (app.q('[data-action="go-view"][data-view="plugins"]')?.textContent || '').includes('5'), 'plugin nav count');
   app.click('[data-action="go-view"][data-view="plugins"]');
   await app.wait(() => app.q('.plugins-view') && app.qa('.plugin-card').length === 3, 'plugins view cards');
 
@@ -1398,35 +1511,61 @@ test('local UI: plugins slot page renders cards, config modal, toggle, install, 
   assert.equal(badCard.querySelector('.switch input').disabled, true, 'blocked plugin switch disabled');
   const nativeCard = app.q('.plugin-card[data-plugin-id="native-off"]');
   assert.ok(nativeCard.querySelector('[data-action="plugin-config-open"]'), 'config button appears for plugin with config schema');
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /4\s*已植入/);
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /3\s*运行中/);
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /3\s*工具/);
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*提示词\s*\/\s*钩子/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /6\s*已植入/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*运行中/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*工具/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /7\s*提示词\s*\/\s*钩子/);
   assert.match(app.q('.plugin-deck').textContent, /插件插槽/);
   assert.match(app.q('.plugin-deck').textContent, /boundlss\\plugins/);
+  assert.equal(app.q('.native-plugin-card[data-native-plugin="converter"]'), null, 'converter card removed from plugin page');
+  assert.equal(app.q('[data-action="plugin-convert-open"]'), null, 'converter entry removed from plugin page');
+  assert.ok(!(app.q('.plugins-view')?.textContent || '').includes('Rust 插件转换器'), 'converter no longer listed as plugin');
+  assert.ok(app.q('.native-plugin-card[data-native-plugin="computer"]'), 'built-in Rust computer operator card rendered');
+  assert.match(app.q('.native-plugin-card[data-native-plugin="computer"]').textContent, /电脑操作/);
+  assert.ok(app.q('.native-plugin-card[data-native-plugin="diagnose"]'), 'built-in Rust diagnose card rendered');
+  assert.match(app.q('.native-plugin-card[data-native-plugin="diagnose"]').textContent, /诊断/);
 
   // Built-in headless browser plugin switch: on by default, toggles status, counters, sidebar badge and persists.
   const builtinCard = app.q('.native-plugin-card[data-native-plugin="browser"]');
   assert.ok(builtinCard, 'built-in browser card rendered');
   assert.match(builtinCard.textContent, /运行中/);
   assert.equal(builtinCard.querySelector('input[data-change="builtin-plugin-toggle"]')?.checked, true, 'built-in browser switch on by default');
-  app.change('input[data-change="builtin-plugin-toggle"]', false);
+  app.change('.native-plugin-card[data-native-plugin="browser"] input[data-change="builtin-plugin-toggle"]', false);
   await app.wait(() => /已停用/.test(app.q('.native-plugin-card[data-native-plugin="browser"]')?.textContent || ''), 'built-in browser switched off');
   const builtinOff = app.q('.native-plugin-card[data-native-plugin="browser"]');
   assert.ok(builtinOff.classList.contains('is-off'), 'off style applied to built-in card');
   assert.equal(builtinOff.querySelector('input[data-change="builtin-plugin-toggle"]')?.checked, false);
   const offStats = app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' ');
-  assert.match(offStats, /4\s*已植入/);
-  assert.match(offStats, /2\s*运行中/);
-  assert.match(offStats, /2\s*工具/);
-  assert.match(offStats, /4\s*提示词\s*\/\s*钩子/);
-  assert.ok((app.q('[data-action="go-view"][data-view="plugins"]')?.textContent || '').includes('2'), 'sidebar active plugin badge follows built-in switch');
+  assert.match(offStats, /6\s*已植入/);
+  assert.match(offStats, /4\s*运行中/);
+  assert.match(offStats, /4\s*工具/);
+  assert.match(offStats, /6\s*提示词\s*\/\s*钩子/);
+  assert.ok((app.q('[data-action="go-view"][data-view="plugins"]')?.textContent || '').includes('4'), 'sidebar active plugin badge follows built-in switch');
   await app.wait(() => app.snapshot()?.settings?.enableBrowser === false, 'built-in switch persisted to settings');
-  app.change('input[data-change="builtin-plugin-toggle"]', true);
+  app.change('.native-plugin-card[data-native-plugin="browser"] input[data-change="builtin-plugin-toggle"]', true);
   await app.wait(() => /运行中/.test(app.q('.native-plugin-card[data-native-plugin="browser"]')?.textContent || ''), 'built-in browser switched back on');
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /3\s*运行中/);
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*提示词\s*\/\s*钩子/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*运行中/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /7\s*提示词\s*\/\s*钩子/);
   await app.wait(() => app.snapshot()?.settings?.enableBrowser === true, 'built-in switch re-enabled in settings');
+
+  // Built-in Rust computer operator switch: independent card, hides native tool, persists setting.
+  app.change('.native-plugin-card[data-native-plugin="computer"] input[data-change="builtin-plugin-toggle"]', false);
+  await app.wait(() => /已停用/.test(app.q('.native-plugin-card[data-native-plugin="computer"]')?.textContent || ''), 'computer operator switched off');
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /4\s*运行中/);
+  await app.wait(() => app.snapshot()?.settings?.enableComputer === false, 'computer switch persisted to settings');
+  app.change('.native-plugin-card[data-native-plugin="computer"] input[data-change="builtin-plugin-toggle"]', true);
+  await app.wait(() => /运行中/.test(app.q('.native-plugin-card[data-native-plugin="computer"]')?.textContent || ''), 'computer operator switched back on');
+  await app.wait(() => app.snapshot()?.settings?.enableComputer === true, 'computer switch re-enabled in settings');
+
+  // Built-in diagnose/fix switch.
+  app.change('.native-plugin-card[data-native-plugin="diagnose"] input[data-change="builtin-plugin-toggle"]', false);
+  await app.wait(() => /已停用/.test(app.q('.native-plugin-card[data-native-plugin="diagnose"]')?.textContent || ''), 'diagnose switched off');
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /4\s*运行中/);
+  await app.wait(() => app.snapshot()?.settings?.enableDiagnoseFix === false, 'diagnose switch persisted to settings');
+  app.change('.native-plugin-card[data-native-plugin="diagnose"] input[data-change="builtin-plugin-toggle"]', true);
+  await app.wait(() => /运行中/.test(app.q('.native-plugin-card[data-native-plugin="diagnose"]')?.textContent || ''), 'diagnose switched back on');
+  await app.wait(() => app.snapshot()?.settings?.enableDiagnoseFix === true, 'diagnose switch re-enabled in settings');
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*运行中/);
 
   // Config modal: form fields from Config.toUI, save persists and hot reloads.
   app.click('.plugin-card[data-plugin-id="native-off"] [data-action="plugin-config-open"]');
@@ -1490,6 +1629,34 @@ test('local UI: plugins slot page renders cards, config modal, toggle, install, 
   app.click('[data-action="confirm-ok"]');
   await app.wait(() => !app.q('.plugin-card[data-plugin-id="dsh-good"]') && !app.q('[data-overlay="confirm"]'), 'plugin removed');
   assert.ok(fetchLog.some((f) => f.url === '/api/plugins/remove' && f.body.includes('dsh-good')));
+
+  // Converter is a core framework service now: reachable from install modal preflight when source needs conversion.
+  app.click('.page-head [data-action="plugin-install-open"]');
+  await app.wait(() => app.q('[data-overlay="plugin-install"]'), 'install modal for convert');
+  app.input('#plugin-install-path', 'C:\\demo\\cjs-ui');
+  app.click('[data-overlay="plugin-install"] [data-action="plugin-preflight-run"]');
+  await app.wait(() => app.q('[data-overlay="plugin-install"] .plugin-conversion'), 'conversion plan rendered');
+  const planText = app.q('[data-overlay="plugin-install"] .plugin-conversion').textContent.replace(/\s+/g, ' ');
+  assert.match(planText, /核心转换计划/);
+  assert.match(planText, /目标：清单 v2/);
+  assert.match(planText, /CommonJS → ESM/);
+  assert.match(planText, /垫片 events/);
+  assert.match(planText, /识别来源格式/);
+  const cta = app.q('[data-overlay="plugin-install"] .plugin-conversion-cta');
+  assert.ok(cta, 'conversion CTA rendered when preflight is blocked but convertible');
+  assert.match(cta.textContent, /内置转换内核/);
+  app.click('[data-overlay="plugin-install"] [data-action="plugin-convert-submit"]');
+  await app.wait(() => app.q('[data-overlay="plugin-install"]') && /内置转换并植入/.test(app.q('[data-overlay="plugin-install"]')?.textContent || ''), 'core convert modal');
+  app.click('[data-overlay="plugin-install"] [data-action="plugin-install-submit"]');
+  await app.wait(() => !app.q('[data-overlay="plugin-install"]') && app.q('.plugin-card[data-plugin-id="cjs-ui"]'), 'converted plugin card');
+  const convCall = fetchLog.find((f) => f.url === '/api/framework/convert/run');
+  assert.ok(convCall, 'core convert/run called');
+  assert.equal(JSON.parse(convCall.body).source, 'C:\\demo\\cjs-ui');
+  assert.equal(JSON.parse(convCall.body).install, true);
+  const convCard = app.q('.plugin-card[data-plugin-id="cjs-ui"]');
+  assert.match(convCard.textContent, /内核转换/, 'converted badge shown on card');
+  assert.match(convCard.querySelector('.plugin-conversion-note')?.textContent || '', /核心转换自 commonjs · 引擎 rust/, 'conversion note shown');
+  await app.wait(() => app.q('.plugin-card[data-plugin-id="cjs-ui"]')?.classList.contains('status-active'), 'converted plugin active');
 
   // Separate test page (empty state) is covered by the fresh boot helpers in ui-local.
   assert.deepEqual(errors, [], `no jsdom errors: ${errors.join('; ')} ${logs.join('; ')}`);

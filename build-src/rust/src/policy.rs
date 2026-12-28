@@ -75,6 +75,26 @@ pub fn is_browser_tool(tool: &str) -> bool {
     tool == "browser"
 }
 
+pub fn is_computer_tool(tool: &str) -> bool {
+    tool == "computer"
+}
+
+/// Desktop-computer actions that only observe windows (allowed under readOnly).
+pub fn is_computer_read_action(action: &str) -> bool {
+    matches!(
+        action,
+        "list_apps" | "list_windows" | "state" | "screenshot" | "close"
+    )
+}
+
+pub fn is_diagnose_tool(tool: &str) -> bool {
+    tool == "diagnose"
+}
+
+pub fn is_polyglot_tool(tool: &str) -> bool {
+    tool == "polyglot"
+}
+
 /// Browser actions that only observe pages (allowed under readOnly).
 pub fn is_browser_read_action(action: &str) -> bool {
     matches!(
@@ -182,6 +202,86 @@ pub fn check_native(mode: &str, tool: &str, args: &Json, workspace_root: &str) -
                     permission_label(mode)
                 ),
             );
+        }
+        return PolicyDecision::allow(mode);
+    }
+    if is_computer_tool(tool) {
+        if let Err(msg) = server::check_read_mode(mode) {
+            return deny_from_error(mode, msg, "PERMISSION_DENIED");
+        }
+        let action = args.str_field("action").trim().to_ascii_lowercase();
+        if is_computer_read_action(&action) {
+            return PolicyDecision::allow(mode);
+        }
+        if !matches!(mode, "workspaceWrite" | "fullAccess" | "autoReview") {
+            return PolicyDecision::deny(
+                mode,
+                "PERMISSION_DENIED",
+                &format!(
+                    "当前权限「{}」只允许电脑操作的只读动作（list_apps / list_windows / state / screenshot）；激活窗口、点击、输入、按键、设置值、滚动和拖动需要「工作区内修改」或更高权限。",
+                    permission_label(mode)
+                ),
+            );
+        }
+        return PolicyDecision::allow(mode);
+    }
+    if is_diagnose_tool(tool) {
+        if let Err(msg) = server::check_read_mode(mode) {
+            return deny_from_error(mode, msg, "PERMISSION_DENIED");
+        }
+        let command = args.str_field("command").trim().to_string();
+        let action = args.str_field("action").trim().to_ascii_lowercase();
+        // A static baseline only reads git state. Running a reproduction/test command uses the
+        // same command capability as run_command, so workspaceWrite/readOnly cannot execute code.
+        if !command.is_empty() || (!action.is_empty() && action != "baseline" && action != "verify") {
+            return match server::check_command_mode(mode) {
+                Ok(()) => PolicyDecision::allow(mode),
+                Err(msg) => deny_from_error(
+                    mode,
+                    format!("{}（diagnose 运行复现/测试命令需要命令执行权限）", msg),
+                    "PERMISSION_DENIED",
+                ),
+            };
+        }
+        return PolicyDecision::allow(mode);
+    }
+    if is_polyglot_tool(tool) {
+        if let Err(msg) = server::check_read_mode(mode) {
+            return deny_from_error(mode, msg, "PERMISSION_DENIED");
+        }
+        let action_raw = args.str_field("action");
+        let action = action_raw.trim().to_ascii_lowercase();
+        let action = if action.is_empty() { "analyze".to_string() } else { action };
+        if !matches!(action.as_str(), "detect" | "analyze" | "run" | "troubleshoot") {
+            return PolicyDecision::deny(
+                mode,
+                "INVALID_ARGS",
+                &format!("不支持的多语言动作：{}（可用 detect / analyze / run / troubleshoot）", action),
+            );
+        }
+        let command = args.str_field("command");
+        let task = args.str_field("task");
+        let task_trim = task.trim();
+        if !task_trim.is_empty() && !matches!(task_trim, "install" | "build" | "run" | "test" | "lint") {
+            return PolicyDecision::deny(
+                mode,
+                "INVALID_ARGS",
+                &format!("task 仅支持 install / build / run / test / lint；收到：{}", task_trim),
+            );
+        }
+        // analyze / detect 只读目录与 PATH；troubleshoot 不带 command/task 时只做静态分析。
+        // run 与带 command/task 的 troubleshoot 会执行代码，沿用 run_command 的命令权限。
+        let needs_command = action == "run"
+            || (action == "troubleshoot" && (!command.trim().is_empty() || !task_trim.is_empty()));
+        if needs_command {
+            return match server::check_command_mode(mode) {
+                Ok(()) => PolicyDecision::allow(mode),
+                Err(msg) => deny_from_error(
+                    mode,
+                    format!("{}（polyglot 运行命令/自动任务需要命令执行权限）", msg),
+                    "PERMISSION_DENIED",
+                ),
+            };
         }
         return PolicyDecision::allow(mode);
     }

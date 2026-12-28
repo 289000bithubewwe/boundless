@@ -9,7 +9,7 @@ import {
 import { DEFAULT_CHAT_MODE, normalizeChatMode } from './modes.js';
 
 export const APP_NAME = 'boundlss';
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
 export const MAX_STEPS = 8;
 export const MAX_SUBAGENT_STEPS = 6;
 
@@ -481,6 +481,46 @@ export const BUILTIN_SKILLS = [
     builtin: true,
     icon: 'calendar',
   },
+  {
+    id: 'skill_browser_operator',
+    name: '浏览器操作',
+    command: 'browser',
+    description: '用 Rust 原生浏览器读取页面快照、点击输入并截图',
+    prompt: '请使用内置 Rust 原生浏览器工具 browser 完成我的网页任务。先 open 打开目标网址并读取快照；点击、输入、选择优先使用快照里的元素引用（如 e3），页面变化后先重新 read 再操作；需要留证时使用 screenshot；不要编造未读取到的页面内容，结束时 close 释放浏览器。如果当前权限或插件开关不允许，请直接说明需要切换到哪个权限或到插件页开启。',
+    enabled: true,
+    builtin: true,
+    icon: 'globe',
+  },
+  {
+    id: 'skill_computer_operator',
+    name: '电脑操作',
+    command: 'computer',
+    description: '用 Rust 原生桌面控制枚举窗口、截图并操作键鼠',
+    prompt: '请使用内置 Rust 原生电脑操作工具 computer 完成我的桌面任务。先用 list_apps / list_windows 找到目标窗口，再用 state 读取控件树和引用（e1/e2…）；坐标统一按目标窗口归一化 0-1000，有 ref 时优先点 ref 的 center；每次关键操作后调用一次 state 或 screenshot 观察结果再继续；Chromium/Electron/游戏自绘界面子控件不完整时，结合 screenshot 用坐标操作。不要操作无关窗口；如果权限或开关不允许，请直接说明。',
+    enabled: true,
+    builtin: true,
+    icon: 'monitor',
+  },
+  {
+    id: 'skill_diagnose_fix',
+    name: '诊断修复',
+    command: 'bugfix',
+    description: '用 Rust 诊断基线复现失败、定位根因并回归复验',
+    prompt: '请按代码故障诊断修复流程处理这个问题：1）先用 diagnose（action=baseline，command 填失败测试或复现命令）建立故障基线，保留退出码、输出与指纹；2）阅读相关代码，沿执行路径找到第一个有证据的分叉并确定根因；3）修改前确认影响面，用 fs_edit / fs_write 做根因级修复，不要吞错、放宽断言或只改表象；4）用同一入口 re-run，调用 diagnose（action=verify，baseline_fingerprint 填基线指纹）复验并补充回归测试；5）交付说明决定性证据、根因、改动与验证结果。运行复现命令需要「完全权限」或「自动审查」。',
+    enabled: true,
+    builtin: true,
+    icon: 'pulse',
+  },
+  {
+    id: 'skill_polyglot_runtime',
+    name: '多语言运行时',
+    command: 'polyglot',
+    description: '用 Rust 底层运行时检测工具链、分析主流语言项目、运行命令并排查报错',
+    prompt: '请使用内置 Rust 原生多语言运行时工具 polyglot 处理这个开发任务：1）先 action=detect 查看本机已安装的运行时与版本（Node/Python/Java/.NET/C/C++/Go/Ruby/PHP/Rust 等）；2）用 action=analyze（cwd 填项目目录）识别项目主语言、框架、入口与 install/build/run/test/lint 推荐命令；3）需要验证时用 action=run，优先传 task（install/build/run/test/lint），由工具自动选择该语言的包管理器与命令；4）失败或遇到报错时用 action=troubleshoot（可带 command 或 error 文本）获取分类、原因与修复建议，再据此定位并修复；5）如实转述退出码、stdout/stderr 与缺失工具链提示，不要编造命令或运行结果。detect/analyze/静态排障在「仅可查看」可用；执行安装、构建、运行、测试命令需要「完全权限」或「自动审查」。',
+    enabled: true,
+    builtin: true,
+    icon: 'layers',
+  },
 ];
 
 export const BUILTIN_QUICK_TASKS = [
@@ -726,6 +766,8 @@ function initialSettings() {
     enableGitHub: true,
     enableSubagents: true,
     enableBrowser: true,
+    enableComputer: true,
+    enableDiagnoseFix: true,
     defaultPermissionMode: DEFAULT_PERMISSION_MODE,
     maxSubagents: 3,
     maxSubagentDepth: 1,
@@ -790,6 +832,8 @@ export function createSession({ workspaceId, title = '新会话', mode = DEFAULT
     pinnedContext: [],
     usage: { prompt: 0, completion: 0, requests: 0 },
     titleEdited: title !== '新会话',
+    archived: false,
+    archivedAt: 0,
     createdAt: t,
     updatedAt: t,
   };
@@ -826,12 +870,46 @@ export function getWorkspaceForSession(session) {
 
 export function sessionsForWorkspace(workspaceId) {
   return Object.values(state.sessions)
-    .filter((s) => s.workspaceId === workspaceId)
+    .filter((s) => s.workspaceId === workspaceId && !s.archived)
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export function allSessionsSorted() {
   return Object.values(state.sessions).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export function archivedSessionsSorted() {
+  return Object.values(state.sessions)
+    .filter((s) => s && s.archived)
+    .sort((a, b) => (Number(b.archivedAt) || b.updatedAt || 0) - (Number(a.archivedAt) || a.updatedAt || 0));
+}
+
+export function archivedSessionCount() {
+  return Object.values(state.sessions).reduce((n, s) => n + (s && s.archived ? 1 : 0), 0);
+}
+
+export function archiveSession(id) {
+  const s = state.sessions[id];
+  if (!s || s.archived) return false;
+  const t = nowMs();
+  s.archived = true;
+  s.archivedAt = t;
+  s.updatedAt = t;
+  if (state.activeSessionId === id) {
+    state.activeSessionId = null;
+    if (state.view === 'chat') state.view = 'home';
+  }
+  return true;
+}
+
+export function unarchiveSession(id) {
+  const s = state.sessions[id];
+  if (!s || !s.archived) return false;
+  s.archived = false;
+  s.archivedAt = 0;
+  s.updatedAt = nowMs();
+  if (!state.expandedWorkspaceIds.includes(s.workspaceId)) state.expandedWorkspaceIds.push(s.workspaceId);
+  return true;
 }
 
 export function setActiveSession(id) {
@@ -940,6 +1018,7 @@ export function createInitialState() {
       settingsTab: 'model',
       slash: { open: false, index: 0 },
       sessionSearch: '',
+      archiveQuery: '',
       repoDetail: null,
       lastGithubFocus: null,
       workspaceEditId: null,
@@ -1062,12 +1141,14 @@ export function replaceStateFromBackup(data, { keepSecrets = false, restoreActiv
         requests: Number(s.usage?.requests) || 0,
       },
       titleEdited: s.titleEdited !== false,
+      archived: s.archived === true,
+      archivedAt: s.archived === true ? Number(s.archivedAt) || Number(s.updatedAt) || nowMs() : 0,
       createdAt: Number(s.createdAt) || nowMs(),
       updatedAt: Number(s.updatedAt) || nowMs(),
     };
   }
   derived.activeWorkspaceId = validWs.has(data.activeWorkspaceId) ? data.activeWorkspaceId : derived.workspaces[0].id;
-  derived.activeSessionId = data.activeSessionId && derived.sessions[data.activeSessionId] ? data.activeSessionId : null;
+  derived.activeSessionId = data.activeSessionId && derived.sessions[data.activeSessionId] && !derived.sessions[data.activeSessionId].archived ? data.activeSessionId : null;
   derived.expandedWorkspaceIds = [derived.activeWorkspaceId];
   derived.view = derived.activeSessionId ? 'chat' : 'home';
   if (Array.isArray(data.skills) && data.skills.length) {
@@ -1084,6 +1165,13 @@ export function replaceStateFromBackup(data, { keepSecrets = false, restoreActiv
         builtin: !!x.builtin,
         icon: String(x.icon || 'spark'),
       }));
+    // Framework built-in skills are compiled into newer releases; keep them visible for
+    // existing profiles whose saved skill list predates them.
+    const haveSkillIds = new Set(derived.skills.map((x) => x.id));
+    const haveCommands = new Set(derived.skills.map((x) => x.command));
+    for (const b of BUILTIN_SKILLS) {
+      if (!haveSkillIds.has(b.id) && !haveCommands.has(b.command)) derived.skills.push(clone(b));
+    }
   }
   if (Array.isArray(data.quickTasks) && data.quickTasks.length) {
     derived.quickTasks = data.quickTasks
@@ -1104,7 +1192,7 @@ export function replaceStateFromBackup(data, { keepSecrets = false, restoreActiv
     const s = { ...derived.settings };
     for (const key of [
       'provider', 'model', 'baseUrl', 'temperature', 'maxTokens', 'contextWindow', 'autoCompress',
-      'compressThreshold', 'keepRecentMessages', 'enableGitHub', 'enableSubagents', 'enableBrowser', 'maxSubagents',
+      'compressThreshold', 'keepRecentMessages', 'enableGitHub', 'enableSubagents', 'enableBrowser', 'enableComputer', 'enableDiagnoseFix', 'maxSubagents',
       'maxSubagentDepth', 'subagentModel', 'customSystemPrompt', 'rememberKeys', 'defaultPermissionMode',
       'bgColor', 'bgIntensity', 'bgDialogTint', 'bgBubbleTint',
     ]) {
@@ -1136,7 +1224,7 @@ export function replaceStateFromBackup(data, { keepSecrets = false, restoreActiv
   }
   if (restoreActivity) {
     derived.activeWorkspaceId = validWs.has(data.activeWorkspaceId) ? data.activeWorkspaceId : derived.workspaces[0].id;
-    derived.activeSessionId = data.activeSessionId && derived.sessions[data.activeSessionId] ? data.activeSessionId : null;
+    derived.activeSessionId = data.activeSessionId && derived.sessions[data.activeSessionId] && !derived.sessions[data.activeSessionId].archived ? data.activeSessionId : null;
     derived.view = derived.activeSessionId ? 'chat' : 'home';
   }
   if (Array.isArray(data.subagents)) {
@@ -1269,6 +1357,8 @@ export function sanitizeSettings(raw) {
   s.enableGitHub = s.enableGitHub !== false;
   s.enableSubagents = s.enableSubagents !== false;
   s.enableBrowser = s.enableBrowser !== false;
+  s.enableComputer = s.enableComputer !== false;
+  s.enableDiagnoseFix = s.enableDiagnoseFix !== false;
   s.defaultPermissionMode = normalizePermissionMode(s.defaultPermissionMode, DEFAULT_PERMISSION_MODE);
   if (!isDefaultablePermissionMode(s.defaultPermissionMode)) s.defaultPermissionMode = DEFAULT_PERMISSION_MODE;
   s.rememberKeys = s.rememberKeys === true;

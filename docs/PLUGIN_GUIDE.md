@@ -4,7 +4,7 @@ boundlss 的插件模块是一个 **桌面端本地插件插槽平台**：把外
 
 ![插件流程图](assets/plugin-flow.svg)
 
-> 当前插件运行时版本：`1.2.0`。界面不显示版本号，“当前运行时版本”仅用于清单 `engines.boundlss` 兼容判断。
+> 当前插件运行时版本：`1.2.1`。界面不显示版本号，“当前运行时版本”仅用于清单 `engines.boundlss` 兼容判断；`>=1.2.0` 的旧插件仍兼容。
 
 ## 1. 快速开始：写一个清单 v2 插件
 
@@ -488,7 +488,7 @@ ctx.commands.register({
   "effectiveCapabilities": ["tools", "prompts"],
   "contributes": { "tools": ["my_tool"], "prompts": ["my-prompt"] },
   "engines": { "boundlss": ">=1.2.0" },
-  "runtimeVersion": "1.2.0",
+  "runtimeVersion": "1.2.1",
   "compat": { "ok": true, "shims": [], "unsupported": [] },
   "preflight": {
     "ok": true,
@@ -516,7 +516,7 @@ ctx.commands.register({
 | error | `DUPLICATE_CONTRIBUTE` / `DUPLICATE_COMMAND` / `DUPLICATE_SLOT_ID` | 同一贡献点重复声明；改名去重 |
 | error | `INVALID_SLOT_MODE` | 插槽 `mode` 不是 `readonly` 或 `interactive` |
 | error | `HOOK_UNSUPPORTED` | `contributes.hooks` 含不支持的钩子事件；只支持 `tools/post-execute`、`agent/pre-step` |
-| error | `INVALID_ENGINE` / `RUNTIME_UNSUPPORTED` | `engines.boundlss` 格式无效或不满足当前运行时 `1.2.0`；使用 `>=1.2.0` 等语义化范围 |
+| error | `INVALID_ENGINE` / `RUNTIME_UNSUPPORTED` | `engines.boundlss` 格式无效或不满足当前运行时 `1.2.1`；使用 `>=1.2.0`、`>=1.2.1` 等语义化范围 |
 | warning | `EMPTY_CONTRIBUTES` / `NO_CONTRIBUTES` / `NO_CAPABILITIES` | 声明了能力但没有列出贡献点，或插件没有任何贡献点；不阻止安装但建议补齐 |
 | warning | `LEGACY_MANIFEST` | 旧版清单兼容模式；需要能力门控与 UI 插槽时升级为清单 v2 |
 | warning | `RENDERER_TOOL_UNKNOWN` | 结果渲染器引用的工具不在 `contributes.tools` 中 |
@@ -605,7 +605,7 @@ node --test --test-concurrency=1 --test-name-pattern="local UI v2" test/plugins.
 
 - 沙箱根：`%LOCALAPPDATA%\boundlss\plugin-sandbox`（可用 `BOUNDLSS_PLUGIN_DATA_DIR` 改数据根）；`home`、`tmp` 子目录由后端确保存在。
 - 单文件写入上限 8 MB；路径必须为绝对路径；拒绝 `..`；对最深的已存在祖先做 canonicalize、前缀比较与逐级 reparse point 检查，防止目录联接/符号链接逃逸；返回普通盘符路径。
-- 不支持 `node:child_process`、`worker_threads`、原生 `.node` 扩展；CommonJS（`module.exports` / `require`）插件不能直接加载，需要改成 ESM。`require('node:fs')` 在兼容层预转换后可用，但建议直接写 `import fs from 'node:fs'`。
+- 不支持 `node:child_process`、`worker_threads`、原生 `.node` 扩展；CommonJS（`module.exports` / `require`）插件不能直接加载，可在插件安装/扫描流程中使用**内置核心转换服务**自动改写为 ESM 后植入。`require('node:fs')` 在兼容层预转换后可用，但建议直接写 `import fs from 'node:fs'`。
 - `ctx.shell` 不直接执行子进程，而是经 `POST /api/tools/execute` 走 ToolHost 的 `run_command`，进入 JobCenter 与审计链路；`chat / readOnly / workspaceWrite` 会被 PermissionBroker 拒绝，`autoReview` 需审查器放行后才能执行。
 
 ## 9. 扫描本机 DSH 插件
@@ -619,9 +619,20 @@ node --test --test-concurrency=1 --test-name-pattern="local UI v2" test/plugins.
   - 通过 → 可一键植入（已安装的显示“已安装”并禁用按钮）。
 - 扫描只读取 `~/.dsh` 下的清单与入口文本，不写入、不执行任何代码；单次最多返回 60 个候选。兼容模式插件植入后按 Legacy 能力集工作；如果其清单包含 `manifestVersion: 2`，则同样进入 v2 预检与门控。
 
-## 10. 限制与路线
+## 10. 核心插件转换服务（Rust 底层架构 `converter.rs`）
 
-- 不支持子进程（`node:child_process`）、原生模块、CommonJS 与未声明的 npm 包依赖；这类 DSH 插件会显示阻塞原因而不是半加载。
+插件转换器已从插件页卡片移除并迁入 Rust 核心架构（`rust/src/converter.rs`），不再作为插件展示或计入插件统计；插件安装、扫描与预检流程遇到需要转换的来源时由后端自动调用它完成识别、转换、预检预览与植入（纯标准库，无 Node / 外部工具依赖），原始插件目录不会被修改。
+
+- **自动识别来源格式**：boundlss 清单 v2、DSH / Cordis（CommonJS 或 ESM）、普通 CommonJS、ESM、无清单单脚本，以及 `src/index.js` / `lib/index.js` / `dist/index.js` 等回退入口；入口只存在 TS / TSX / JSX 或包含 TS 依赖时会明确报阻断原因。
+- **自动转换**：CommonJS `require` / `module.exports` 改写为 ESM；相对路径补全扩展名；`.cjs` 输出为 `.mjs`；JSON 相对导入生成 `<name>.json.mjs`；`.mjs` 误用 CJS、`.js` 混用 CJS + ESM、动态 `require(变量)`、`require.resolve` 等会在计划阶段阻断。
+- **兼容垫片**：沿用现有 8 个 import map 垫片（`dsh-tools`、`schemastery`、`node:fs/path/os/crypto/url/perf_hooks`），并可按需把 `events / buffer / util / assert / timers / process / string_decoder / querystring / stream / fs/promises` 模拟为插件内本地垫片 `__boundlss_shims__/*.mjs`；`node:child_process`、`http/https/net/tls/worker_threads/vm` 等危险或无法模拟的模块直接阻断。
+- **清单推断与目标版本**：静态推断 `capabilities` 与 `contributes`（工具、提示词、钩子、命令、右栏面板、设置卡、输入区动作、结果渲染器）；推断完整时自动生成/升级为清单 v2，工具与提示词无法静态枚举但未用命令 / UI / shell 时回退兼容清单 v1 并给出提示；用到旧模式不支持的能力又无法枚举时阻断。
+- **核心接口**：`POST /api/framework/convert/analyze`（只分析不写盘，返回 5 步计划、features、blockers、目标清单）、`POST /api/framework/convert/run`（`install` 默认 true，转换到 `converted-plugins/<id>` 后直接走同一套预检并植入）；旧 `/api/plugins/convert/*` 已移除；`GET /api/framework` 的 `coreServices` 声明 `plugin-converter`（`converter.rs`、版本、格式、端点、调用方）。转换产物写入当前插件数据根下的 `converted-plugins/<id>`，并带 `.boundlss-convert.json` 元数据；插件卡片显示「内核转换」徽章与核心转换来源说明。
+- **UI 入口**：插件页不再有独立转换器卡片；普通植入弹窗预检失败但可转换时显示「自动转换并植入」并打开「内置转换并植入」确认弹窗；扫描 DSH 插件弹窗中可转换候选项显示「可自动转换」徽章与「转换并植入」按钮；`plugin.json` 的 `conversion` 字段让已转换插件卡片显示「核心转换自 …」来源。
+
+## 11. 限制与路线
+
+- 原生插件仍不支持子进程（`node:child_process`）、原生模块与未声明的 npm 包依赖；这类插件经 Rust 转换器检测后会给出明确阻断原因，而不是半加载。CommonJS、部分常用 Node 内置模块与无清单脚本可先经 Rust 转换器自动转换后再植入。
 - 插件代码在前端页面上下文中运行（与页面同源），因此插件代码可以访问页面 DOM 与当前工作区的 `localStorage`；**只植入你信任来源的插件**。能力门控是平台 API 层面的强制约束，不是进程级隔离；需要严格隔离的代码请改造成独立后端能力。
 - 插件安装目录与静态资源由 Rust 后端提供，路径穿越、文件数量/大小限制、符号链接与沙箱越界均由后端拒绝；插件工具执行、`ctx.shell` 与审计统一走 ToolHost。
 - 后续可扩展方向：插件级 CSP 与静态扫描告警、配置项敏感字段存储、DSH `ctx.inject` 依赖声明校验、插件工具声明 v1.1 ToolDescriptor 元数据（`sideEffect / timeout / cancellable / parallelSafe / renderer`）并在运行中心展示、更多 UI 插槽（如侧栏导航项）与插槽数据持久化。欢迎通过 Issue / PR 讨论。

@@ -192,6 +192,48 @@ pub fn native_descriptors() -> Vec<Json> {
             r#"{"type":"object","properties":{"action":{"type":"string","enum":["open","read","click","type","press","select","scroll","wait","back","forward","reload","eval","screenshot","close"],"description":"浏览器动作"},"url":{"type":"string","description":"open：网址（http/https/file/about:blank）"},"ref":{"type":"string","description":"元素引用（快照中的 e1/e2…）"},"selector":{"type":"string","description":"CSS 选择器（无 ref 时使用）"},"text":{"type":"string","description":"type：输入文本"},"key":{"type":"string","description":"press：按键，如 Enter/Escape/Tab/ArrowDown"},"value":{"type":"string","description":"select：选项值或显示文本"},"direction":{"type":"string","enum":["down","up","top","bottom"],"description":"scroll：方向"},"amount":{"type":"integer","description":"scroll：像素，默认 700"},"ms":{"type":"integer","description":"wait：等待毫秒，50-10000"},"expression":{"type":"string","description":"eval：JavaScript 表达式"},"full_page":{"type":"boolean","description":"screenshot：是否截整页"},"wait_ms":{"type":"integer","description":"动作后等待毫秒，默认 150-350，最大 10000"},"max_chars":{"type":"integer","description":"快照正文最多字符，默认 4000，范围 200-20000"}},"required":["action"]}"#,
             r#"{"type":"object","properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"url":{"type":"string"},"title":{"type":"string"},"text":{"type":"string"},"textLength":{"type":"integer"},"truncated":{"type":"boolean"},"interactive":{"type":"array"},"path":{"type":"string"}},"required":["ok","action"]}"#,
         ),
+        descriptor(
+            "computer",
+            "电脑操作",
+            "Rust 原生桌面电脑操作（Win32 API，零外部运行时）：枚举应用与窗口、读取窗口/控件树快照与控件引用、窗口 PNG 截图、激活窗口、鼠标点击/拖拽/滚动、键盘输入/组合键与控件赋值；坐标按目标窗口归一化 0-1000，操作前先观察、操作后复验。",
+            "computer",
+            "computer",
+            "system",
+            30_000,
+            true,
+            false,
+            "computer",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["list_apps","list_windows","state","screenshot","activate","click","type","press","set_value","scroll","drag","close"],"description":"电脑操作动作"},"app":{"type":"string","description":"应用选择器：进程名/路径/标题/pid:1234 的片段"},"window":{"type":"string","description":"目标窗口 id（来自 list_windows，如 0x1A2B）；省略时用当前绑定窗口"},"ref":{"type":"string","description":"控件引用 e1/e2…（来自 state）"},"x":{"type":"number","description":"窗口内归一化 X 坐标 0-1000"},"y":{"type":"number","description":"窗口内归一化 Y 坐标 0-1000"},"button":{"type":"string","enum":["left","right","middle"],"description":"click：鼠标按键，默认 left"},"count":{"type":"integer","description":"click：点击次数，1-4，默认 1"},"text":{"type":"string","description":"type：要输入的文本"},"key":{"type":"string","description":"press：按键或组合键，如 Enter / Tab / ctrl+a / alt+F4；可用逗号分隔多个"},"value":{"type":"string","description":"set_value：要设置的控件文本"},"direction":{"type":"string","enum":["up","down"],"description":"scroll：滚动方向，默认 down"},"amount":{"type":"integer","description":"scroll：滚动格数，1-30，默认 3"},"from_x":{"type":"number","description":"drag：起点归一化 X"},"from_y":{"type":"number","description":"drag：起点归一化 Y"},"to_x":{"type":"number","description":"drag：终点归一化 X"},"to_y":{"type":"number","description":"drag：终点归一化 Y"},"include_elements":{"type":"boolean","description":"state：是否枚举子控件，默认 true"},"max_elements":{"type":"integer","description":"state：最多返回控件数，默认 120"}},"required":["action"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"text":{"type":"string"},"window":{"type":"object"},"windows":{"type":"array"},"apps":{"type":"array"},"path":{"type":"string"},"focused":{"type":"boolean"}},"required":["ok","action"]}"#,
+        ),
+        descriptor(
+            "diagnose",
+            "诊断与修复基线",
+            "Rust 原生代码故障诊断基线：采集 git HEAD/分支/改动状态，运行复现或测试命令并保留 stdout/stderr、退出码与稳定指纹，生成 JSON 证据文件；修复后用 verify + baseline_fingerprint 复验，配合文件与检查点工具完成根因级修复。",
+            "diagnose",
+            "diagnose",
+            "execute",
+            60_000,
+            true,
+            false,
+            "diagnose",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["baseline","verify"],"description":"baseline：修复前基线；verify：修复后复验并可与基线指纹比对"},"cwd":{"type":"string","description":"项目/工作目录；省略时使用当前工作区文件夹"},"command":{"type":"string","description":"复现命令或测试命令（通过 PowerShell 运行，可省略做静态基线）"},"timeout_ms":{"type":"integer","description":"复现命令超时毫秒，1000-60000，默认 20000"},"label":{"type":"string","description":"可选标签，用于标记本次基线"},"baseline_fingerprint":{"type":"string","description":"verify：baseline 返回的 fingerprint，用于判断失败指纹是否仍在"}},"required":["action"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"cwd":{"type":"string"},"fingerprint":{"type":"string"},"classification":{"type":"string"},"failureObserved":{"type":"boolean"},"matchesBaseline":{"type":"boolean"},"path":{"type":"string"},"text":{"type":"string"},"git":{"type":"object"},"execution":{"type":"object"}},"required":["ok","action"]}"#,
+        ),
+        descriptor(
+            "polyglot",
+            "多语言运行时与排障",
+            "Rust 原生多语言运行时内核（支持 Python、Java、C#/.NET、C/C++、Node.js/TypeScript、Go、Ruby、PHP、Rust 等老牌语言）：detect 探测本机工具链与版本；analyze 识别项目语言、框架、入口、推荐命令与工具链缺口；run 运行显式 command，或按 task=install/build/run/test/lint 自动选择推荐命令；troubleshoot 实际运行/分析报错并给出跨语言错误分类、证据与修复建议。",
+            "diagnose",
+            "diagnose",
+            "execute",
+            90_000,
+            true,
+            false,
+            "polyglot",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["detect","analyze","run","troubleshoot"],"description":"detect：探测运行时；analyze：分析项目；run：运行命令或 task；troubleshoot：排障"},"cwd":{"type":"string","description":"项目/工作目录；省略时使用当前工作区文件夹"},"task":{"type":"string","enum":["install","build","run","test","lint"],"description":"run/troubleshoot：按项目分析自动选择推荐命令"},"command":{"type":"string","description":"run/troubleshoot：要执行的命令（PowerShell），传入时优先于 task"},"language":{"type":"string","description":"可选：限定语言，如 python/java/csharp/cpp/javascript/go/ruby/php/rust/kotlin"},"error":{"type":"string","description":"troubleshoot：可选的外部报错文本（离线分析）"},"timeout_ms":{"type":"integer","description":"命令超时毫秒，1000-60000，默认 60000"}},"required":["action"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"cwd":{"type":"string"},"primaryLanguage":{"type":"string"},"commands":{"type":"object"},"likelyCategory":{"type":"string"},"hints":{"type":"array"},"exitCode":{"type":"integer"},"text":{"type":"string"}},"required":["ok","action"]}"#,
+        ),
     ]
 }
 
@@ -209,6 +251,9 @@ pub fn native_label(id: &str) -> String {
         "fs_delete" => "删除文件",
         "run_command" => "运行 PowerShell",
         "browser" => "无头浏览器",
+        "computer" => "电脑操作",
+        "diagnose" => "诊断与修复基线",
+        "polyglot" => "多语言运行时与排障",
         _ => id,
     }
     .to_string()
@@ -466,6 +511,7 @@ pub fn catalog() -> Json {
         ("counts", tools_counts()),
         ("tools", Json::Arr(tools)),
         ("permissions", Json::Arr(permissions)),
+        ("framework", crate::framework::snapshot()),
         ("sources", Json::Arr(sources)),
     ])
 }
@@ -519,6 +565,31 @@ fn extract_args(payload: &Json) -> Json {
         "fullPage",
         "wait_ms",
         "waitMs",
+        "window",
+        "app",
+        "x",
+        "y",
+        "button",
+        "count",
+        "click_count",
+        "clickCount",
+        "from_x",
+        "from_y",
+        "to_x",
+        "to_y",
+        "fromX",
+        "fromY",
+        "toX",
+        "toY",
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "include_elements",
+        "max_elements",
+        "label",
+        "baseline_fingerprint",
+        "baselineFingerprint",
     ] {
         if let Some(v) = payload.get(key) {
             items.push((key.to_string(), v.clone()));
@@ -726,6 +797,143 @@ fn validate_native_args(tool: &str, args: &Json) -> Result<(), (String, String)>
                 _ => {}
             }
         }
+        "computer" => {
+            let action = val_required_str(args, &["action"], "电脑操作动作", 32)?.trim().to_ascii_lowercase();
+            const ACTIONS: [&str; 12] = [
+                "list_apps", "list_windows", "state", "screenshot", "activate", "click", "type", "press",
+                "set_value", "scroll", "drag", "close",
+            ];
+            if !ACTIONS.contains(&action.as_str()) {
+                return Err(v_err(format!(
+                    "不支持的电脑操作动作：{}（可用：{}）",
+                    action,
+                    ACTIONS.join(" / ")
+                )));
+            }
+            val_optional_str(args, &["app"], 260)?;
+            val_optional_str(args, &["window"], 64)?;
+            val_optional_str(args, &["ref"], 64)?;
+            val_optional_str(args, &["text"], 20_000)?;
+            val_optional_str(args, &["key"], 128)?;
+            val_optional_str(args, &["value"], 20_000)?;
+            val_optional_str(args, &["button"], 16)?;
+            val_optional_str(args, &["direction"], 16)?;
+            val_optional_number(
+                args,
+                &[
+                    "x", "y", "count", "click_count", "clickCount", "amount", "from_x", "from_y", "to_x", "to_y",
+                    "fromX", "fromY", "toX", "toY", "x1", "y1", "x2", "y2", "max_elements", "maxElements",
+                ],
+            )?;
+            val_optional_bool(args, &["include_elements", "includeElements"])?;
+            if let Some(b) = get_any(args, &["button"]) {
+                if let Json::Str(s) = b {
+                    let low = s.trim().to_ascii_lowercase();
+                    if !low.is_empty() && !matches!(low.as_str(), "left" | "right" | "middle") {
+                        return Err(v_err("button 仅支持 left / right / middle"));
+                    }
+                }
+            }
+            let has_ref = get_any(args, &["ref"])
+                .and_then(|v| match v { Json::Str(s) => Some(!s.trim().is_empty()), _ => None })
+                .unwrap_or(false);
+            let has_xy = get_any(args, &["x"]).is_some() && get_any(args, &["y"]).is_some();
+            match action.as_str() {
+                "click" => {
+                    if !has_ref && !has_xy {
+                        return Err(v_err("click 需要 ref（来自 state 的控件引用）或 x/y（窗口内归一化坐标 0-1000）"));
+                    }
+                }
+                "type" => {
+                    let has_text = get_any(args, &["text"]).and_then(|v| match v { Json::Str(s) => Some(!s.is_empty()), _ => None }).unwrap_or(false);
+                    if !has_text {
+                        return Err(v_err("type 需要非空字符串参数 text（要输入的文本）"));
+                    }
+                }
+                "press" => {
+                    val_required_str(args, &["key"], "按键", 128)?;
+                }
+                "set_value" => {
+                    if !has_ref {
+                        return Err(v_err("set_value 需要 ref（来自 state 的控件引用，例如 e3）"));
+                    }
+                    if get_any(args, &["value"]).is_none() {
+                        return Err(v_err("set_value 需要字符串参数 value（要设置的文本，可为空字符串）"));
+                    }
+                }
+                "drag" => {
+                    let has_from = get_any(args, &["from_x", "fromX", "x1"]).is_some() && get_any(args, &["from_y", "fromY", "y1"]).is_some();
+                    let has_to = get_any(args, &["to_x", "toX", "x2"]).is_some() && get_any(args, &["to_y", "toY", "y2"]).is_some();
+                    if !has_from || !has_to {
+                        return Err(v_err("drag 需要 from_x/from_y 与 to_x/to_y（均为窗口内归一化坐标 0-1000）"));
+                    }
+                }
+                "scroll" => {
+                    if let Some(d) = get_any(args, &["direction"]) {
+                        if let Json::Str(s) = d {
+                            let low = s.trim().to_ascii_lowercase();
+                            if !low.is_empty() && !matches!(low.as_str(), "up" | "down") {
+                                return Err(v_err("direction 仅支持 up / down"));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        "diagnose" => {
+            if let Some(a) = get_any(args, &["action"]) {
+                let low = match a {
+                    Json::Str(s) => s.trim().to_ascii_lowercase(),
+                    _ => return Err(v_err("参数 action 必须是字符串")),
+                };
+                if !low.is_empty() && !matches!(low.as_str(), "baseline" | "verify") {
+                    return Err(v_err("diagnose action 仅支持 baseline / verify"));
+                }
+            }
+            val_optional_str(args, &["cwd"], 1000)?;
+            val_optional_str(args, &["command"], 20_000)?;
+            val_optional_str(args, &["label"], 120)?;
+            val_optional_str(args, &["baseline_fingerprint", "baselineFingerprint"], 64)?;
+            val_optional_number(args, &["timeout_ms", "timeoutMs"])?;
+        }
+        "polyglot" => {
+            let action = val_required_str(args, &["action"], "多语言动作", 32)?
+                .trim()
+                .to_ascii_lowercase();
+            const ACTIONS: [&str; 4] = ["detect", "analyze", "run", "troubleshoot"];
+            if !ACTIONS.contains(&action.as_str()) {
+                return Err(v_err(format!(
+                    "不支持的多语言动作：{}（可用：{}）",
+                    action,
+                    ACTIONS.join(" / ")
+                )));
+            }
+            val_optional_str(args, &["cwd"], 1000)?;
+            val_optional_str(args, &["task"], 32)?;
+            val_optional_str(args, &["command"], 20_000)?;
+            val_optional_str(args, &["language"], 32)?;
+            val_optional_str(args, &["error"], 12_000)?;
+            val_optional_number(args, &["timeout_ms", "timeoutMs"])?;
+            let task = get_any(args, &["task"])
+                .and_then(|v| match v {
+                    Json::Str(s) => Some(s.trim().to_ascii_lowercase()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            if !task.is_empty() && !matches!(task.as_str(), "install" | "build" | "run" | "test" | "lint") {
+                return Err(v_err("task 仅支持 install / build / run / test / lint"));
+            }
+            let has_command = get_any(args, &["command"])
+                .and_then(|v| match v {
+                    Json::Str(s) => Some(!s.trim().is_empty()),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            if action == "run" && !has_command && task.is_empty() {
+                return Err(v_err("polyglot run 需要传入 command，或传入 task（install / build / run / test / lint）"));
+            }
+        }
         _ => return Err(v_err(format!("未注册的原生工具：{}", tool))),
     }
     Ok(())
@@ -894,6 +1102,27 @@ fn build_artifacts(tool: &str, res: &Json) -> Vec<Json> {
                     ("label", Json::Str("网页截图".to_string())),
                     ("path", Json::Str(path)),
                     ("action", Json::Str("screenshot".to_string())),
+                ]));
+            }
+        }
+        "computer" => {
+            if res.str_field("action") == "screenshot" && !path.is_empty() {
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("image".to_string())),
+                    ("label", Json::Str("窗口截图".to_string())),
+                    ("path", Json::Str(path)),
+                    ("action", Json::Str("screenshot".to_string())),
+                ]));
+            }
+        }
+        "diagnose" => {
+            if !path.is_empty() {
+                let action = res.str_field("action");
+                out.push(Json::obj(vec![
+                    ("kind", Json::Str("file".to_string())),
+                    ("label", Json::Str(if action == "verify" { "诊断复验证据".to_string() } else { "诊断基线证据".to_string() })),
+                    ("path", Json::Str(path)),
+                    ("action", Json::Str(if action.is_empty() { "baseline".to_string() } else { action })),
                 ]));
             }
         }
@@ -1073,6 +1302,48 @@ fn execute_resolved(
                 }
                 jobs::add_log(job_id, "info", &line);
             }
+            if tool == "computer" && mcp_route.is_none() {
+                let action = res.str_field("action");
+                let first = res.str_field("text").lines().next().unwrap_or("").to_string();
+                let line = format!(
+                    "电脑操作 {} · {}",
+                    if action.is_empty() { "computer" } else { &action },
+                    flatten_line(&first, 160)
+                );
+                jobs::add_log(job_id, "info", &line);
+            }
+            if tool == "diagnose" && mcp_route.is_none() {
+                let action = res.str_field("action");
+                let cls = res.str_field("classification");
+                let fp = res.str_field("fingerprint");
+                let line = format!(
+                    "诊断{} · {} · 指纹 {}",
+                    if action == "verify" { "复验" } else { "基线" },
+                    if cls.is_empty() { "unknown" } else { &cls },
+                    fp
+                );
+                jobs::add_log(job_id, "info", &line);
+            }
+            if tool == "polyglot" && mcp_route.is_none() {
+                let action = res.str_field("action");
+                let lang = res.str_field("primaryLanguageLabel");
+                let cat = res.str_field("likelyCategory");
+                let cmd = res.str_field("command");
+                let mut line = format!("多语言 {}", if action.is_empty() { "polyglot" } else { &action });
+                if !lang.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(&lang);
+                }
+                if !cmd.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(&flatten_line(&cmd, 120));
+                }
+                if !cat.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(&cat);
+                }
+                jobs::add_log(job_id, "info", &line);
+            }
             let artifacts = if mcp_route.is_some() {
                 Vec::new()
             } else {
@@ -1107,6 +1378,39 @@ fn execute_resolved(
                 if !url.is_empty() {
                     s.push_str(" · ");
                     s.push_str(&url);
+                }
+                s
+            } else if tool == "computer" {
+                let action = res.str_field("action");
+                let first = res.str_field("text").lines().next().unwrap_or("").to_string();
+                let mut s = format!("电脑操作 {}", if action.is_empty() { "computer" } else { &action });
+                if !first.is_empty() {
+                    s.push_str(" · ");
+                    s.push_str(&flatten_line(&first, 120));
+                }
+                s
+            } else if tool == "diagnose" {
+                let action = res.str_field("action");
+                let cls = res.str_field("classification");
+                let fp = res.str_field("fingerprint");
+                format!(
+                    "诊断{} · {} · {}",
+                    if action == "verify" { "复验" } else { "基线" },
+                    if cls.is_empty() { "unknown" } else { &cls },
+                    fp
+                )
+            } else if tool == "polyglot" {
+                let action = res.str_field("action");
+                let lang = res.str_field("primaryLanguageLabel");
+                let cat = res.str_field("likelyCategory");
+                let mut s = format!("多语言 {}", if action.is_empty() { "polyglot" } else { &action });
+                if !lang.is_empty() {
+                    s.push_str(" · ");
+                    s.push_str(&lang);
+                }
+                if !cat.is_empty() {
+                    s.push_str(" · ");
+                    s.push_str(&cat);
                 }
                 s
             } else {

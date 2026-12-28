@@ -17,6 +17,8 @@ import {
   setActiveSession,
   createSession,
   deleteSession,
+  archiveSession,
+  unarchiveSession,
   deleteWorkspace,
   createWorkspace,
   sessionsForWorkspace,
@@ -45,6 +47,7 @@ import {
   installExamplePlugin,
   installTemplatePlugin,
   preflightPluginFromFolder,
+  convertPluginFromFolder,
   upgradePluginFromFolder,
   rollbackPluginById,
   removePluginById,
@@ -637,9 +640,6 @@ function goView(view) {
       showToast(err?.message || '读取插件目录失败', 'error', 3600);
     });
   }
-  if (view === 'plugins' && isLocal()) {
-    void loadMcp({ silent: true });
-  }
   if (view === 'runCenter' && isLocal()) {
     void refreshRunCenter({ silent: false }).catch(() => {});
   }
@@ -658,6 +658,13 @@ function openPluginUpgradeModal(id) {
   const p = (state.plugins || []).find((x) => x.id === id);
   if (!p) return;
   state.drafts.pluginInstall = { mode: 'upgrade', id, name: p.name || p.id, path: '', error: '', busy: false, picking: false, preflight: null, preflightPath: '', preflighting: false };
+  state.ui.modal = { type: 'plugin-install' };
+  scheduleRender({ immediate: true });
+  setTimeout(() => document.getElementById('plugin-install-path')?.focus(), 30);
+}
+
+function openPluginConvertModal(sourcePath = '') {
+  state.drafts.pluginInstall = { mode: 'convert', path: sourcePath, preflight: null, preflightPath: '', preflighting: false, error: '', busy: false, picking: false };
   state.ui.modal = { type: 'plugin-install' };
   scheduleRender({ immediate: true });
   setTimeout(() => document.getElementById('plugin-install-path')?.focus(), 30);
@@ -723,6 +730,10 @@ async function pickPluginFolder() {
 async function submitPluginInstall() {
   const d = state.drafts.pluginInstall;
   if (!d || d.busy) return;
+  if (d.mode === 'convert') {
+    await submitPluginConvert();
+    return;
+  }
   const path = pluginInstallPathValue();
   if (!path) {
     d.error = '请填写或选择插件文件夹路径';
@@ -806,6 +817,65 @@ async function submitPluginInstall() {
     d.error = msg;
     scheduleRender({ immediate: true });
     showToast(msg, 'error', 3600);
+  }
+}
+
+async function submitPluginConvert(d = state.drafts.pluginInstall) {
+  if (!d || d.busy) return;
+  const path = pluginInstallPathValue();
+  if (!path) {
+    d.error = '请填写或选择插件文件夹路径';
+    scheduleRender({ immediate: true });
+    return;
+  }
+  d.busy = true;
+  d.error = '';
+  scheduleRender({ immediate: true });
+  try {
+    const res = await convertPluginFromFolder(path, { install: true, replace: false });
+    if (state.drafts.pluginInstall === d) state.drafts.pluginInstall = null;
+    state.ui.modal = null;
+    scheduleRender({ immediate: true });
+    const label = res.name || res.id || '插件';
+    if (res.converted) {
+      const planTarget = res.conversionPlan?.targetManifest === 2 ? '清单 v2' : res.conversionPlan?.targetManifest === 1 ? '兼容模式 v1' : '';
+      showToast(`已用核心转换内核转换并植入「${label}」${planTarget ? `（${planTarget}）` : ''}`, 'success', 3800);
+    } else {
+      showToast(`「${label}」已是可用插件，已直接植入`, 'success', 3200);
+    }
+  } catch (err) {
+    const msg = err?.message || String(err);
+    d.busy = false;
+    if (/已存在/.test(msg)) {
+      scheduleRender({ immediate: true });
+      openConfirm({
+        title: '插件已存在',
+        message: `${msg}\n要用核心转换内核转换后的版本覆盖已植入的插件吗？已有配置会保留，旧版本会自动备份到 .history 以便回滚。`,
+        confirmLabel: '转换并覆盖',
+        danger: true,
+        onOk: async () => {
+          try {
+            const res = await convertPluginFromFolder(path, { install: true, replace: true });
+            if (state.drafts.pluginInstall === d) state.drafts.pluginInstall = null;
+            state.ui.modal = null;
+            scheduleRender({ immediate: true });
+            showToast(`已用核心转换内核转换并覆盖插件「${res.name || res.id || '插件'}」`, 'success', 3600);
+          } catch (e) {
+            state.drafts.pluginInstall = d;
+            d.busy = false;
+            d.error = e?.message || '转换覆盖失败';
+            state.ui.modal = { type: 'plugin-install' };
+            scheduleRender({ immediate: true });
+            showToast(d.error, 'error', 4200);
+          }
+        },
+      });
+      scheduleRender({ immediate: true });
+      return;
+    }
+    d.error = msg;
+    scheduleRender({ immediate: true });
+    showToast(msg, 'error', 4600);
   }
 }
 
@@ -921,6 +991,57 @@ async function installScannedPlugin(id, sourcePath) {
     } else {
       showToast(msg, 'error', 3600);
     }
+  }
+  scheduleRender({ immediate: true });
+}
+
+async function convertScannedPlugin(id, sourcePath) {
+  const d = state.drafts.pluginScan;
+  if (!d || d.busyId) return;
+  d.busyId = id;
+  scheduleRender({ immediate: true });
+  try {
+    const meta = await convertPluginFromFolder(sourcePath, { install: true, replace: false });
+    d.busyId = '';
+    const c = (d.candidates || []).find((x) => x.id === id || x.sourcePath === sourcePath);
+    if (c) {
+      c.installed = true;
+      c.converted = true;
+    }
+    showToast(meta.converted ? `已用核心转换内核转换并植入「${meta.name || meta.id || '插件'}」` : `「${meta.name || meta.id || '插件'}」已是可用插件，已植入`, 'success', 3600);
+  } catch (err) {
+    const msg = err?.message || String(err);
+    d.busyId = '';
+    if (/已存在/.test(msg)) {
+      scheduleRender({ immediate: true });
+      openConfirm({
+        title: '插件已存在',
+        message: `${msg}\n要用核心转换内核转换后的版本覆盖已植入的插件吗？已有配置会保留，旧版本会自动备份到 .history 以便回滚。`,
+        confirmLabel: '转换并覆盖',
+        danger: true,
+        onOk: async () => {
+          try {
+            const meta = await convertPluginFromFolder(sourcePath, { install: true, replace: true });
+            const scan = state.drafts.pluginScan;
+            const c = (scan?.candidates || []).find((x) => x.id === id || x.sourcePath === sourcePath);
+            if (c) {
+              c.installed = true;
+              c.converted = true;
+            }
+            showToast(`已用核心转换内核转换并覆盖插件「${meta.name || meta.id || '插件'}」`, 'success', 3600);
+            if (scan) {
+              state.ui.modal = { type: 'plugin-scan' };
+              scheduleRender({ immediate: true });
+            }
+          } catch (e) {
+            showToast(e?.message || '转换覆盖失败', 'error', 4200);
+            scheduleRender({ immediate: true });
+          }
+        },
+      });
+      return;
+    }
+    showToast(msg, 'error', 4400);
   }
   scheduleRender({ immediate: true });
 }
@@ -1142,10 +1263,12 @@ function draftToCandidate(d) {
 
 function openSettings(tab = 'model') {
   state.ui.settingsTab = tab || 'model';
+  if (state.ui.settingsTab === 'archive') state.ui.archiveQuery = '';
   state.drafts.settings = makeSettingsDraft(state.settings);
   state.ui.modal = { type: 'settings' };
   if (state.ui.modelMenu) state.ui.modelMenu.open = false;
   state.ui.permissionMenuOpen = false;
+  if (state.ui.settingsTab === 'mcp' && isLocal()) void loadMcp({ silent: true });
   scheduleRender({ immediate: true });
   if (String(state.settings.apiKey || '').trim()) {
     const d = state.drafts.settings;
@@ -1159,21 +1282,29 @@ function openSettings(tab = 'model') {
 
 function closeModal() {
   bgWheelDrag = null;
+  const prev = state.ui.modal;
+  const backToSettings = prev?.returnTo?.type === 'settings' && state.drafts.settings;
   state.ui.modal = null;
   state.ui.repoDetail = null;
   state.ui.subagentDetailId = null;
-  state.drafts.settings = null;
   state.drafts.rename = null;
   state.drafts.skill = null;
   state.drafts.quickTask = null;
   state.drafts.workspaceNew = emptyWorkspaceDraft();
   state.drafts.importText = '';
   state.drafts.exportText = null;
+  if (backToSettings) {
+    state.ui.settingsTab = prev.returnTo.tab || 'archive';
+    state.ui.modal = { type: 'settings' };
+    if (state.ui.settingsTab === 'mcp' && isLocal()) void loadMcp({ silent: true });
+  } else {
+    state.drafts.settings = null;
+  }
   scheduleRender({ immediate: true });
 }
 
-function openConfirm({ title, message, confirmLabel = '确认', danger = true, onOk }) {
-  state.ui.modal = { type: 'confirm', title, message, confirmLabel, danger, action: onOk };
+function openConfirm({ title, message, confirmLabel = '确认', danger = true, onOk, returnTo = null }) {
+  state.ui.modal = { type: 'confirm', title, message, confirmLabel, danger, action: onOk, returnTo };
   scheduleRender({ immediate: true });
 }
 
@@ -2271,6 +2402,10 @@ async function sendFromChat() {
   }
   const session = getActiveSession();
   if (!session) return;
+  if (session.archived) {
+    showToast('该对话已归档，恢复后才能继续对话', 'warn', 3000);
+    return;
+  }
   const text = String(session.draft || '').trim();
   if (!text) return;
   if (!providerReady()) {
@@ -2302,6 +2437,10 @@ async function regenerateLast() {
   if (state.generating.active) return;
   const session = getActiveSession();
   if (!session) return;
+  if (session.archived) {
+    showToast('该对话已归档，恢复后才能重新生成', 'warn', 3000);
+    return;
+  }
   if (!providerReady()) {
     openSettings('model');
     return;
@@ -2339,6 +2478,10 @@ function retryLast() {
   if (state.generating.active) return;
   const session = getActiveSession();
   if (!session) return;
+  if (session.archived) {
+    showToast('该对话已归档，恢复后才能继续对话', 'warn', 3000);
+    return;
+  }
   let ai = -1;
   for (let i = session.messages.length - 1; i >= 0; i--) {
     if (session.messages[i].type === 'assistant') {
@@ -2587,6 +2730,11 @@ async function handleClick(e) {
     case 'plugin-install-open':
       openPluginInstallModal();
       return;
+    case 'plugin-convert-submit': {
+      const src = state.drafts.pluginInstall?.path || '';
+      openPluginConvertModal(src);
+      return;
+    }
     case 'plugin-install-pick':
       await pickPluginFolder();
       return;
@@ -2641,6 +2789,9 @@ async function handleClick(e) {
       return;
     case 'plugin-scan-install':
       await installScannedPlugin(id, el.dataset.path || '');
+      return;
+    case 'plugin-scan-convert':
+      await convertScannedPlugin(id, el.dataset.path || '');
       return;
     case 'mcp-add':
     case 'mcp-refresh-all':
@@ -2779,6 +2930,11 @@ async function handleClick(e) {
     case 'open-session': {
       if (guardGenerating()) return;
       if (!state.sessions[id]) return;
+      if (state.ui.modal?.type === 'settings') {
+        state.ui.modal = null;
+        state.drafts.settings = null;
+        state.ui.repoDetail = null;
+      }
       setActiveSession(id);
       if (!state.expandedWorkspaceIds.includes(state.sessions[id].workspaceId)) state.expandedWorkspaceIds.push(state.sessions[id].workspaceId);
       state.ui.sidebarOpen = false;
@@ -2790,24 +2946,64 @@ async function handleClick(e) {
     case 'delete-session-confirm': {
       const s = state.sessions[id];
       if (!s) return;
+      const fromSettingsArchive = state.ui.modal?.type === 'settings' && state.ui.settingsTab === 'archive';
       openConfirm({
-        title: '删除会话',
+        title: s.archived ? '删除已归档对话' : '删除会话',
         message: `确定删除会话「${s.title}」吗？该会话的全部消息、工具结果与引用资料将被删除，且无法恢复。`,
         confirmLabel: '删除会话',
         danger: true,
+        returnTo: fromSettingsArchive ? { type: 'settings', tab: 'archive' } : null,
         onOk: () => {
           deleteSession(id);
-          if (!getActiveSession()) state.view = 'home';
+          if (state.view === 'chat' && !getActiveSession()) state.view = 'home';
           state.ui.repoDetail = null;
           scheduleRender({ immediate: true });
-          showToast('会话已删除', 'success');
+          showToast(s.archived ? '已归档对话已删除' : '会话已删除', 'success');
         },
       });
+      return;
+    }
+    case 'archive-session': {
+      const s = state.sessions[id];
+      if (!s) return;
+      if (s.archived) return;
+      if (state.generating.active && state.generating.sessionId === id) {
+        showToast('该对话正在生成回复，请先停止生成再归档', 'warn', 3200);
+        return;
+      }
+      const wasActive = state.activeSessionId === id;
+      archiveSession(id);
+      if (wasActive) {
+        state.view = 'home';
+        state.ui.inspectorOpen = false;
+      }
+      showToast('会话已归档，可在「设置 → 归档对话」中查看或恢复', 'success', 3200);
+      scheduleRender({ immediate: true });
+      return;
+    }
+    case 'open-archive': {
+      state.ui.sidebarOpen = false;
+      state.ui.workspaceEditId = null;
+      state.ui.heroWsOpen = false;
+      resetSlash();
+      openSettings('archive');
+      return;
+    }
+    case 'unarchive-session': {
+      const s = state.sessions[id];
+      if (!s || !s.archived) return;
+      unarchiveSession(id);
+      showToast(`对话「${s.title}」已恢复到原工作区`, 'success', 3000);
+      scheduleRender({ immediate: true });
       return;
     }
     case 'rename-session-open': {
       const session = getActiveSession();
       if (!session) return;
+      if (session.archived) {
+        showToast('该对话已归档，恢复后才能重命名', 'warn', 2800);
+        return;
+      }
       state.drafts.rename = session.title || '';
       state.ui.modal = { type: 'rename-session' };
       scheduleRender({ immediate: true });
@@ -3090,19 +3286,28 @@ async function handleClick(e) {
       const m = state.ui.modal;
       if (!m || m.type !== 'confirm') return;
       const fn = m.action;
+      const returnTo = m.returnTo;
       state.ui.modal = null;
       try {
         if (typeof fn === 'function') await fn();
       } catch (err) {
         showToast(err?.message || '操作失败', 'error');
       }
+      if (returnTo?.type === 'settings' && state.drafts.settings && !state.ui.modal) {
+        state.ui.settingsTab = returnTo.tab || 'archive';
+        state.ui.modal = { type: 'settings' };
+      }
       scheduleRender({ immediate: true });
       return;
     }
-    case 'settings-tab':
+    case 'settings-tab': {
+      const prevTab = state.ui.settingsTab;
       state.ui.settingsTab = el.dataset.tab || 'model';
+      if (state.ui.settingsTab === 'archive' && prevTab !== 'archive') state.ui.archiveQuery = '';
+      if (state.ui.settingsTab === 'mcp' && isLocal()) void loadMcp({ silent: true });
       scheduleRender({ immediate: true });
       return;
+    }
     case 'settings-save':
       saveSettings();
       return;
@@ -3538,6 +3743,21 @@ function handleInput(e) {
       updateComposerSendButton('chat');
       return;
     }
+    case 'archive-search': {
+      state.ui.archiveQuery = target.value;
+      const q = String(target.value || '').trim().toLowerCase();
+      let shown = 0;
+      for (const card of Array.from(document.querySelectorAll('#archive-list .archive-card'))) {
+        const hit = !q || String(card.dataset.search || '').includes(q);
+        card.hidden = !hit;
+        if (hit) shown++;
+      }
+      const noMatch = document.getElementById('archive-no-match');
+      if (noMatch) noMatch.hidden = shown > 0;
+      const noMatchText = document.getElementById('archive-no-match-text');
+      if (noMatchText) noMatchText.textContent = `没有匹配「${String(target.value || '').trim()}」的归档对话`;
+      return;
+    }
     case 'github-query':
       state.github.query = target.value;
       return;
@@ -3649,9 +3869,17 @@ async function handleChange(e) {
     return;
   }
   if (ds.change === 'builtin-plugin-toggle') {
-    state.settings.enableBrowser = !!target.checked;
-    scheduleRender({ immediate: true });
-    showToast(target.checked ? '已启用内置无头浏览器插件' : '已停用内置无头浏览器插件', 'success', 2200);
+    const which = String(ds.plugin || target.closest?.('[data-native-plugin]')?.dataset?.nativePlugin || 'browser');
+    const meta = {
+      browser: { key: 'enableBrowser', label: '内置无头浏览器' },
+      computer: { key: 'enableComputer', label: 'Rust 电脑操作' },
+      diagnose: { key: 'enableDiagnoseFix', label: 'Rust 诊断修复' },
+    }[which];
+    if (meta) {
+      state.settings[meta.key] = !!target.checked;
+      scheduleRender({ immediate: true });
+      showToast(target.checked ? `已启用${meta.label}` : `已停用${meta.label}`, 'success', 2200);
+    }
     return;
   }
   if (ds.change === 'plugin-toggle') {

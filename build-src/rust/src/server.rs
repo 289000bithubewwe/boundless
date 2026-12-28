@@ -283,6 +283,10 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
                     ("openapi", Json::Bool(true)),
                     ("plugins", Json::Str("2.0".to_string())),
                     ("headlessBrowser", Json::Bool(true)),
+                    ("computerOperator", Json::Bool(true)),
+                    ("codingDiagnoseFix", Json::Bool(true)),
+                    ("polyglotRuntime", Json::Bool(true)),
+                    ("pluginConverterCore", Json::Bool(true)),
                     ("sse", Json::Bool(true)),
                     ("audit", Json::Bool(true)),
                 ]),
@@ -294,10 +298,12 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
                     ("mcpRpc", Json::Str("/api/mcp/rpc".to_string())),
                     ("events", Json::Str("/api/events".to_string())),
                     ("checkpoints", Json::Str("/api/checkpoints/list".to_string())),
+                    ("framework", Json::Str("/api/framework".to_string())),
                 ]),
             ),
         ]);
         if let Json::Obj(items) = &mut payload {
+            items.push(("framework".to_string(), crate::framework::health_summary()));
             items.push((
                 "permissionModes".to_string(),
                 Json::Arr(crate::policy::PERMISSION_MODES.iter().map(|m| Json::Str((*m).to_string())).collect()),
@@ -334,6 +340,8 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
         || req.path.starts_with("/api/audit/")
         || req.path.starts_with("/api/checkpoints")
         || req.path.starts_with("/api/mcp")
+        || req.path == "/api/framework"
+        || req.path.starts_with("/api/framework/")
         || req.path == "/api/events/poll"
     {
         return handle_tool_kernel(stream, &req, port);
@@ -670,6 +678,8 @@ fn handle_tool_kernel(stream: &mut TcpStream, req: &RequestData, port: u16) -> i
             | "/api/mcp/refresh"
             | "/api/mcp/call"
             | "/api/mcp/rpc"
+            | "/api/framework/convert/analyze"
+            | "/api/framework/convert/run"
     );
     if needs_post && !is_post {
         return send_json_obj(stream, 405, &kernel_error("仅支持 POST", "METHOD_NOT_ALLOWED"));
@@ -699,6 +709,15 @@ fn handle_tool_kernel(stream: &mut TcpStream, req: &RequestData, port: u16) -> i
     let q_id = || -> String { get_query_param(&req.query, "id") };
 
     match path {
+        "/api/framework" => send_json_obj(stream, 200, &crate::framework::snapshot()),
+        "/api/framework/convert/analyze" => match crate::converter::analyze_api(&payload) {
+            Ok(v) => send_json_obj(stream, 200, &v),
+            Err(msg) => send_json_obj(stream, 200, &kernel_error(&msg, "CONVERTER_ERROR")),
+        },
+        "/api/framework/convert/run" => match crate::converter::convert_api(&payload) {
+            Ok(v) => send_json_obj(stream, 200, &v),
+            Err(msg) => send_json_obj(stream, 200, &kernel_error(&msg, "CONVERTER_ERROR")),
+        },
         "/api/tools/catalog" => send_json_obj(stream, 200, &crate::tools::catalog()),
         "/api/tools/register" => match crate::tools::register_external(&payload) {
             Ok(v) => send_json_obj(stream, 200, &v),
@@ -1729,11 +1748,14 @@ pub(crate) fn execute_native_direct(tool: &str, p: &Json, cancel: Option<&Atomic
         "fs_delete" => fs_delete(p),
         "run_command" => exec_command_cancel(p, cancel),
         "browser" => crate::browser::execute(p, cancel),
+        "computer" => crate::computer::execute(p, cancel),
+        "diagnose" => crate::diagnose::execute(p, cancel),
+        "polyglot" => crate::polyglot::execute(p, cancel),
         other => Err(format!("未知本地工具：{}", other)),
     }
 }
 
-fn exec_command_cancel(p: &Json, cancel: Option<&AtomicBool>) -> Result<Json, String> {
+pub(crate) fn exec_command_cancel(p: &Json, cancel: Option<&AtomicBool>) -> Result<Json, String> {
     let mode = p.str_field("mode").trim().to_string();
     check_command_mode(&mode)?;
     let command = p.str_field("command").trim().to_string();

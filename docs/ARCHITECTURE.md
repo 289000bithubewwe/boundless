@@ -1,6 +1,6 @@
 # boundlss 架构说明
 
-本文档说明 Rust x64 桌面版的进程模型、线程与生命周期、启动优化、本地接口安全边界、五档权限、托盘后台运行、v1.1 平台工具内核、v1.2 插件平台 2.0 以及 BLSF 打包格式。上层使用说明见根目录 [README](../README.md)。
+本文档说明 Rust x64 桌面版的进程模型、线程与生命周期、启动优化、本地接口安全边界、五档权限、托盘后台运行、v1.1 平台工具内核、v1.2 插件平台 2.0、v1.2.1 核心框架化与多语言运行时，以及 BLSF 打包格式。上层使用说明见根目录 [README](../README.md)，按版本学习请见 [LEARNING_PATH.md](LEARNING_PATH.md)。
 
 ![架构总览](assets/architecture.svg)
 
@@ -17,16 +17,21 @@
 
 | 文件 | 职责 | 关键点 |
 | --- | --- | --- |
-| `rust/src/lib.rs` | 模块导出与版本号 | `APP_VERSION = "1.1.0"` |
+| `rust/src/lib.rs` | 模块导出与版本号 | `APP_VERSION = "1.2.1"` |
 | `rust/src/win.rs` | 手写 Win32 / GDI / COM / ShellLink / WinHTTP / DWM / Shell_NotifyIconW / Job Object FFI | 结构体对齐、`unsafe` 调用集中处、`CreateJobObjectW` / `AssignProcessToJobObject` / `TerminateJobObject`、工具函数 |
 | `rust/src/json.rs` | 手写 JSON 值、解析器与序列化 | 供本地服务、工具内核与插件接口使用 |
-| `rust/src/tools.rs` | v1.1 ToolHost | 统一 `ToolDescriptor`、8 个原生描述符、外部工具注册、`track` 生命周期、固定执行流水线、标准结果封套、`legacy_execute` 兼容层、产物打开校验 |
-| `rust/src/policy.rs` | v1.1 PermissionBroker | 五档权限 × 原生/外部工具判定、错误码归一化、`capabilities()` 能力摘要、内置无头浏览器动作分层（只读动作 / 写类动作） |
+| `rust/src/tools.rs` | v1.1 ToolHost | 统一 `ToolDescriptor`、11 个原生描述符（含 `browser` / `computer` / `diagnose` / `polyglot`）、外部工具注册、`track` 生命周期、固定执行流水线、标准结果封套、`legacy_execute` 兼容层、产物打开校验、`catalog.framework` 能力快照 |
+| `rust/src/policy.rs` | v1.1 PermissionBroker | 五档权限 × 原生/外部工具判定、错误码归一化、`capabilities()` 能力摘要、内置四项核心能力动作分层（浏览器只读/写类；电脑操作只读动作/交互动作；诊断静态基线/带命令；多语言 detect/analyze/静态 troubleshoot 与 run/带命令 troubleshoot） |
 | `rust/src/browser.rs` | 内置 Rust 原生无头浏览器插件 | 自动发现系统 Edge / Chrome、headless 启动与一次性临时 profile、手写最小 RFC6455 WebSocket + CDP、页面快照与稳定元素 ref、点击/输入/按键/选择/滚动/等待/导航/脚本/PNG 截图、新标签页附着、后台保活与空闲回收、Job Object 退出清理 |
+| `rust/src/computer.rs` | Rust 原生桌面电脑操作 | Win32 `EnumWindows` / `QueryFullProcessImageNameW` 枚举窗口、`EnumChildWindows` 控件树与 ref、归一化坐标 0–1000、`PrintWindow(PW_RENDERFULLCONTENT)` / `BitBlt` + 手写 PNG 编码器截图、`SendInput` 键鼠/Unicode/组合键、`WM_SETTEXT`、`close` 仅解绑不清窗口 |
+| `rust/src/diagnose.rs` | Rust 原生诊断与修复基线 | 采集 git HEAD/分支/脏状态/diff、复用 PowerShell 执行器运行复现命令、FNV-1a 64 位指纹、分类 `baseline-only / reproduced / timeout / environment-error / passed`、`verify` + `baseline_fingerprint` 比对、JSON 证据写入 `%LOCALAPPDATA%\boundlss\diagnose\` |
+| `rust/src/polyglot.rs` | Rust 原生多语言运行时与排障 | 一次性索引 PATH + 并行探测 26 项工具链版本；BFS 扫描项目（深度 6、最多 3200 文件）识别 10 种语言/框架/入口/依赖清单；生成 install/build/run/test/lint 推荐命令；复用 PowerShell 执行器受控运行；14+ 条跨语言报错规则输出分类、证据与修复建议 |
+| `rust/src/converter.rs` | Rust 核心插件转换服务 | 原 `plugins/plugin_convert.rs` 迁入核心：识别 CommonJS/ESM/DSH/清单 v2/无清单脚本，改写模块与依赖、补齐垫片、生成清单并复用预检植入；只通过 `/api/framework/convert/*` 暴露，`/api/plugins/convert/*` 已移除 |
+| `rust/src/framework.rs` | Rust 核心框架元数据 | `boundlss-core-rust` 3.1 四项能力（`browser-operator` / `computer-operator` / `coding-diagnose-fix` / `polyglot-runtime`）与 `coreServices`（`plugin-converter`）的工具、设置槽、动作/只读动作、模块、摘要与内置方法论提示词；`snapshot()` / `health_summary()` |
 | `rust/src/jobs.rs` | v1.1 JobCenter | 六态任务、进度（0–100）、日志、产物、审批挂起/决策、取消标记、超时、`audit_entry`、`metrics`、终态清理 |
 | `rust/src/events.rs` | v1.1 EventBus | 最近 600 条事件环形队列、单调 `seq`、按序回放、`job.*` / `tools.updated` 事件 |
 | `rust/src/audit.rs` | v1.1 JSONL 审计 | `%LOCALAPPDATA%\boundlss\audit\tool-audit.jsonl`（`BOUNDLSS_DATA_DIR` 覆盖）、追加、计数、tail、导出 |
-| `rust/src/plugins.rs` | 插件平台 2.0 后端：列表、清单 v2 解析（`capabilities` / `contributes`）、预检、安装、升级、回滚（`.history` 备份）、示例与模板、移除、DSH 扫描、兼容预检、沙箱文件 API | 插件数据目录、8 个垫片；3 个官方示例 + 4 文件插件模板；`PLUGIN_RUNTIME_VERSION = "1.2.0"` |
+| `rust/src/plugins.rs` | 插件平台 2.0 后端：列表、清单 v2 解析（`capabilities` / `contributes`）、预检、安装、升级、回滚（`.history` 备份）、示例与模板、移除、DSH 扫描、兼容预检、沙箱文件 API | 插件数据目录、8 个垫片；3 个官方示例 + 4 文件插件模板；`PLUGIN_RUNTIME_VERSION = "1.2.1"` |
 | `rust/src/server.rs` | 进程内 HTTP/1.1 本地服务 | 静态资源、`/api/health`、`/api/proxy` 入口、`/api/fs/*`、`/api/exec`、`/api/plugins/*`、`/plugin-runtime/*`、`/api/tools/*`、`/api/jobs/*`、`/api/events` SSE、`/api/audit/*` |
 | `rust/src/proxy.rs` | HTTPS-only WinHTTP 流式代理 | 读取系统代理（VPN 可用）、白名单请求头、4 MB 上限、30 s 超时、流式响应 |
 | `rust/src/webview.rs` | WebView2 宿主（手写 COM） | 动态加载 `WebView2Loader.dll`、环境/控制器创建、设置项、右键菜单裁剪、WebMessage、TrySuspend、内存档位 |
@@ -123,7 +128,10 @@ strip = true
 | `/api/proxy?target=` | GET/POST/OPTIONS | 仅 `https://`、同源/本地头 OR 前端请求 | WinHTTP 转发；详见 5.3 |
 | `/api/fs/*` | POST | `X-Boundlss-Local: 1` + 同源 `Origin`（若有） | 旧权限文件接口，经 `legacy_execute` 进入 ToolHost；详见第 6、7 节 |
 | `/api/exec` | POST | 同上 | 旧 PowerShell 执行接口，经 `legacy_execute` 进入 ToolHost |
-| `/api/tools/catalog` | GET/POST | 本地头 + 同源 | 工具目录、六段流水线、8 个原生描述符（含内置无头浏览器）、外部工具、权限能力与来源 |
+| `/api/framework` | GET | 本地头 + 同源 | Rust 核心框架：`engine / version / native / capabilityCount / capabilities`（四项能力的工具、设置槽、模块、动作、只读动作、摘要与内置提示词）与 `coreServices`（`plugin-converter` 模块、版本、支持格式、端点、调用方） |
+| `/api/framework/convert/analyze` | POST | 本地头 + 同源 | 核心转换服务：分析插件目录并返回转换计划（来源格式、改写文件、垫片、目标清单、阻断项） |
+| `/api/framework/convert/run` | POST | 本地头 + 同源 | 核心转换服务：转换并预检/植入插件（`source / install / replace`）；插件安装、扫描与预检预览内部同样调用该核心 |
+| `/api/tools/catalog` | GET/POST | 本地头 + 同源 | 工具目录、六段流水线、11 个原生描述符（含 `browser` / `computer` / `diagnose` / `polyglot`）、`framework` 快照、外部工具、权限能力与来源 |
 | `/api/tools/execute` | POST | 本地头 + 同源 | ToolHost 固定链路执行原生工具；审批挂起返回 202 |
 | `/api/tools/register` | POST | 本地头 + 同源 | 注册外部工具描述符（拒绝 `native` 重名） |
 | `/api/tools/track` | POST | 本地头 + 同源 | 外部工具 `begin / log / progress / artifact / finish / cancel` |
@@ -276,6 +284,7 @@ create ──► queued ──► running ──► succeeded
 4. **UI 集成（`src/ui.js` + `src/events.js`）**：
    - 插件页：v2 清单徽章、能力 chip、贡献点计数（工具/提示词/钩子/命令/面板/设置/输入动作/渲染器）、预检摘要、官方示例与模板按钮、植入/升级弹窗（预检嵌套结果解包与提交拦截）、回滚按钮、开关/配置/重载/移除。
    - 右侧任务面板：启用插件的 `panel` 插槽注册为 Tab，按 `order` 排序；`events.js` 统一监听 `[data-plugin-action]` 点击并收集 `[data-plugin-field]`，调用插槽 `onAction`。
+   - 设置 → MCP 服务（仅本地桌面版）：从插件页迁入的「MCP 双向桥」面板渲染在独立标签页中（`renderMcpPanel()`，打开标签时调用 `/api/mcp/list`）；添加、重连、移除即时生效并写入本机 `mcp/servers.json`。
    - 设置 → 插件扩展：渲染 `settings` 插槽卡片（只读/交互）。
    - 输入区工具栏：`renderPluginInputActionButtons` 在首页与对话输入区渲染输入动作按钮；`/` 命令面板渲染插件命令并在选择时调用 `runPluginCommand`。
    - 对话工具结果：`pluginRendererForTool(toolName)` 命中时优先用插件渲染器展示，工具结果事件缓存原始 `value`（`rememberPluginToolValue`）供交互再次读取，同时保留原始 JSON 折叠。
@@ -284,14 +293,23 @@ create ──► queued ──► running ──► succeeded
 
 完整插件 API、清单 v2 字段、UI 插槽视图契约、预检错误码与示例见 [PLUGIN_GUIDE.md](PLUGIN_GUIDE.md)，流程图见 [assets/plugin-flow.svg](assets/plugin-flow.svg)。
 
-## 8.5 v1.2.0 新增：MCP 双向桥、检查点与 OpenAPI
+## 8.5 v1.2.0 新增（v1.2.1 沿用）：MCP 双向桥、检查点与 OpenAPI
 
 1. **MCP 客户端（`rust/src/mcp.rs`）**：`McpState` 持久化 `<数据根>\mcp\servers.json`（字段 `id / name / command / args / env / cwd / timeoutMs / enabled / cachedTools`）。`spawn_conn` 启动子进程并以换行分隔 JSON-RPC 2.0 通信；读取线程把响应按 `id` 分发给等待中的请求，支持超时、服务端 `ping` 自动应答与进程退出检测；`spawn_initialized` 完成 `initialize → notifications/initialized → tools/list`（`nextCursor` 分页）并以 `id = mcp.<server>.<tool>`、`source = "mcp"` 生成 ToolHost 描述符，`inputSchema` 原样透传。`tools::sync_mcp_tools` 负责增量同步并广播 `tools.updated`。
 2. **MCP 服务端（`/api/mcp/rpc`）**：同一模块处理入站 JSON-RPC 2.0：`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`；`tools/call` 把请求封装为 ToolHost 请求（`sessionId:"mcp-rpc"`，权限取自 `params._meta.mode` 或顶层 `mode`，默认 `readOnly`），复用 `tools::execute_http` 的权限判定、JobCenter、审批与审计，返回 `content / isError / structuredContent`。
 3. **执行链接入**：`tools::execute_http` 识别 `mcp.*` 工具来源为 `mcp`，策略层与插件同样要求 `readOnly` 及以上（`chat` 档拒绝），`autoReview` 仍强制 `reviewed:true`，`execute_resolved` 调用 `mcp::call_tool` 并把结果写入 JobCenter 与审计。`desktop.rs` 启动时调用 `mcp::startup_sync()`，仅从配置缓存水合描述符，不阻塞启动、不自动拉起所有子进程。
 4. **检查点（`rust/src/checkpoints.rs`）**：`tools::execute_resolved` 在执行 `fs_write / fs_edit / fs_delete` 前调用 `snapshot_before(job_id, tool, args, workspace_root)`；manifest 与备份分别写入 `<数据根>\checkpoints\<jobId>\manifest.json` 与 `backup/`；受 `MAX_FILES=600`、`MAX_BYTES=32MB` 限制，超限返回 `complete:false`（回滚给出 `CHECKPOINT_INCOMPLETE`）。快照成功后把 `checkpoint` 附到工具成功结果；`restore(job_id)` 逐条校验路径合法性、拒绝根目录/无效路径、按 `existed` 与目录类型恢复或删除文件，成功后发出 `checkpoint.restored` 事件并写入 `checkpoint.restore` 审计。HTTP 路由 `/api/checkpoints/list`（GET）与 `/api/checkpoints/restore`（POST）。
 5. **OpenAPI 与健康巡检（`rust/src/openapi.rs` + `server.rs`）**：`document()` 生成 OpenAPI 3.1.0 文档（全部主要路径、`LocalMarker` apiKey 安全方案、`x-boundlss` 能力扩展）；`GET /api/openapi.json` 与 `GET /api/health` 无需本机标记，后者返回 `edition:"无界"`、`toolHost:"v2"`、`capabilities / endpoints / permissionModes / toolSources`。
-6. **前端**：`src/mcp.js` 管理 MCP 面板状态与操作并导出工具定义/执行器；`ui.js` 在插件页底部渲染「MCP 双向桥」卡片；`events.js` 绑定添加/重连/移除；`agent.js` 把 `mcp.*` 工具注入模型工具表并接入 `toolSourceFor`；`run-center.js` 读取任务详情 `job.result.checkpoint` 并在详情显示「回滚此次修改」按钮；`permissions.js` 允许 `mcp.*` 在 `readOnly` 及以上调用。
+6. **前端**：`src/mcp.js` 管理 MCP 面板状态与操作并导出工具定义/执行器；`ui.js` 在设置弹窗的「MCP 服务」标签页渲染「MCP 双向桥」面板（插件页不再展示 MCP 面板）；`events.js` 在打开设置 / 切到 MCP 标签时触发加载并绑定添加/重连/移除；`agent.js` 把 `mcp.*` 工具注入模型工具表并接入 `toolSourceFor`；`run-center.js` 读取任务详情 `job.result.checkpoint` 并在详情显示「回滚此次修改」按钮；`permissions.js` 允许 `mcp.*` 在 `readOnly` 及以上调用。
+7. **归档对话（豆包 / DeepSeek Harness 同款）**：会话对象新增 `archived:boolean` 与 `archivedAt:number`。`state.js` 提供 `archiveSession / unarchiveSession / archivedSessionsSorted / archivedSessionCount`；`sessionsForWorkspace()` 只返回未归档会话，归档当前会话会清空 `activeSessionId` 并回到首页。本地快照与 JSON 备份自动携带归档字段，`replaceStateFromBackup()` 与本地水合兼容旧数据（缺省未归档）且不会把已归档会话自动打开。UI 侧：侧栏会话行提供归档按钮，侧栏底部不再设置归档入口；归档管理位于设置弹窗的「归档对话」独立标签页（参考豆包「设置 → 已归档内容」与 DeepSeek Harness「设置 → 归档会话」），标签在存在归档时显示数量角标，支持标题/工作区/消息内容搜索、消息预览、条数与归档时间；点击「查看」会关闭设置并以只读方式打开归档会话（顶部归档提示条含「返回归档」与恢复按钮 + 底部恢复栏，无输入框，发送/重新生成/重命名均被拦截），可一键恢复到原工作区或二次确认永久删除；归档页内删除确认取消或完成后都会回到设置归档标签页。
+
+## 8.6 v1.2.1 新增：核心框架化、多语言运行时与设置中心归位
+
+1. **`framework.rs` 单一事实来源**：声明 `boundlss-core-rust` 3.1 的四项底层能力（`browser-operator` / `computer-operator` / `coding-diagnose-fix` / `polyglot-runtime`）与核心服务 `plugin-converter`，输出每项能力的工具、设置槽、模块、动作、只读动作、摘要与内置方法论提示词；`snapshot()`、`health_summary()`、`/api/framework`、`/api/health.framework`、`/api/tools/catalog.framework` 与 OpenAPI `x-boundlss` 共用同一份元数据。
+2. **多语言运行时 `polyglot.rs`**：`detect` 一次性索引 PATH 并并行探测 26 项工具链；`analyze` 以 BFS（深度 6、最多 3200 文件）扫描项目清单与扩展名，识别 10 种语言、框架、入口、依赖清单并生成 `install / build / run / test / lint` 推荐命令；`run` 复用 `run_command` 的 PowerShell 执行器与 Job Object 进程树管理；`troubleshoot` 对 stdout/stderr 或离线错误文本做跨语言分类并给出证据与修复建议。`tools.rs` 注册 `polyglot` 描述符（`source="native"`、类别 `diagnose`、超时 90 s、可取消、渲染器 `polyglot`），`policy.rs` 对 detect/analyze/静态 troubleshoot 与执行类动作分层。
+3. **插件转换器核心服务化**：`converter.rs` 不再出现在插件页卡片，而是作为 `/api/framework/convert/analyze|run` 核心服务由插件安装、DSH 扫描与预检内部调用；`/api/plugins/convert/*` 已移除。
+4. **插件页与设置中心信息架构**：插件页仅保留三张可启停原生能力卡片（`settings.enableBrowser / enableComputer / enableDiagnoseFix`），`polyglot` 始终启用、不占插件统计；MCP 管理面板迁入「设置 → MCP 服务」标签页；归档对话管理迁入「设置 → 归档对话」标签页，侧栏底部不再有归档入口。
+5. **版本与测试**：`APP_VERSION`、`Cargo.toml`、前端 `APP_VERSION` / `PLUGIN_RUNTIME_VERSION` 与 Rust `PLUGIN_RUNTIME_VERSION` 同步为 `1.2.1`；插件 `engines.boundlss` 判断内核版本为 `(1, 2, 1)`，兼容 `>=1.2.0` 清单。全套 8 个测试文件、74 个测试点覆盖以上能力。
 
 ## 9. 自解压安装器与 BLSF 格式
 
@@ -340,4 +358,4 @@ BLSF 归档格式（全部小端）：
 
 ## 11. 测试与质量保障
 
-测试矩阵（`build-src/test/`）覆盖核心状态逻辑、桌面与工作台两套 UI 的 jsdom 冒烟、真实 WebView2 冒烟、本地服务 HTTP 契约、权限越界、代理 HTTPS 限制与真实 GitHub API、托盘后台运行、自解压包解压幂等/覆盖、v1.1 工具内核的 55 格权限矩阵、固定流水线、审批、JobCenter 恢复、取消时效、SSE 重连、审计导出、内置无头浏览器真实 Edge headless 全链路验收与运行中心 UI，以及 v1.2 插件平台 2.0 的清单 v2 预检、升级/回滚 `.history`、3 个官方示例与模板、能力门控/贡献点门控/UI 插槽运行时、只读交互校验、定时器清理与坏插件隔离、插件页 v2/输入区动作/斜杠命令/设置卡片/结果渲染器/preflight 解包与拦截的 jsdom UI 集成，以及 v1.2.0 的 health/OpenAPI、检查点回滚与 MCP 双向桥（`v12.test.mjs`）。当前基线 **68 / 68 通过**（`core / ui-local / ui-workbench / desktop / static / plugins / kernel / v12` 串行运行）。详见 [BUILD_AND_TEST.md](BUILD_AND_TEST.md) 与 README 的“构建与自动化自检”。
+测试矩阵（`build-src/test/`）覆盖核心状态逻辑、桌面与工作台两套 UI 的 jsdom 冒烟、真实 WebView2 冒烟、本地服务 HTTP 契约、权限越界、代理 HTTPS 限制与真实 GitHub API、托盘后台运行、自解压包解压幂等/覆盖、v1.1 工具内核的 55 格权限矩阵、固定流水线、审批、JobCenter 恢复、取消时效、SSE 重连、审计导出、内置无头浏览器真实 Edge headless 全链路验收与运行中心 UI，以及 v1.2 插件平台 2.0 的清单 v2 预检、升级/回滚 `.history`、3 个官方示例与模板、能力门控/贡献点门控/UI 插槽运行时、只读交互校验、定时器清理与坏插件隔离、插件页 v2/输入区动作/斜杠命令/设置卡片/结果渲染器/preflight 解包与拦截的 jsdom UI 集成，以及 v1.2.0 的 health/OpenAPI、检查点回滚与 MCP 双向桥（`v12.test.mjs`）。当前基线 **74 / 74 通过**（`core / ui-local / ui-workbench / desktop / static / plugins / kernel / v12` 串行运行）。详见 [BUILD_AND_TEST.md](BUILD_AND_TEST.md) 与 README 的“构建与自动化自检”。

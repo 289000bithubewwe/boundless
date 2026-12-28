@@ -2128,3 +2128,202 @@ test('local UI: run center links autoReview states and marks fullAccess as no-re
     app.dom.window.close();
   }
 });
+
+test('local UI: MCP panel moved from plugins page into settings tab and stays interactive', async () => {
+  const calls = [];
+  let servers = [];
+  let tools = [];
+  const router = makeRouter();
+  router.add(async (url, init) => {
+    if (url === '/api/plugins/list') return json({ ok: true, plugins: [], sandboxHome: 'C:\\sandbox', sandboxRoot: 'C:\\sandbox' });
+    if (url === '/api/mcp/list') {
+      calls.push({ url, method: init.method || 'GET' });
+      return json({ ok: true, servers, tools, endpoint: '/api/mcp/rpc', configFile: 'C:\\Users\\demo\\boundlss\\mcp\\servers.json', warning: '' });
+    }
+    if (url === '/api/mcp/add') {
+      const body = JSON.parse(init.body || '{}');
+      calls.push({ url, body });
+      servers = [{ id: 'fs-demo', name: body.name || 'fs-demo', command: body.command, args: body.args || [], connected: true, cachedToolCount: 1 }];
+      tools = [{ id: 'mcp.fs-demo.read_file', serverId: 'fs-demo', serverName: 'fs-demo', toolName: 'read_file', title: '读取文件', description: '读取本机文件' }];
+      return json({ ok: true, serverId: 'fs-demo', servers, tools, endpoint: '/api/mcp/rpc', configFile: 'C:\\Users\\demo\\boundlss\\mcp\\servers.json' });
+    }
+    return null;
+  });
+  const app = await bootLocal({ fetchHandler: router.fn });
+  try {
+    // Plugins page no longer embeds the MCP bidir bridge panel.
+    app.click('.side-nav [data-action="go-view"][data-view="plugins"]');
+    await app.wait(() => app.q('.plugins-view'), 'plugins view');
+    assert.equal(app.q('.plugins-view #mcp-panel'), null, 'MCP panel removed from plugins view');
+    assert.equal(app.q('.plugins-view .mcp-panel'), null, 'no MCP panel inside plugins page');
+    assert.ok(!app.q('.plugins-view').textContent.includes('接入外部 MCP 服务'), 'plugins page no longer mentions MCP bridge panel');
+    assert.ok(!app.q('.plugins-view').textContent.includes('MCP 双向桥'), 'plugins page MCP badge removed');
+
+    // Settings modal exposes a dedicated local MCP services tab.
+    app.click('.conn-card[data-action="open-settings"]');
+    await app.wait(() => app.q('[data-overlay="settings"]'), 'settings modal');
+    const tab = app.q('.settings-nav-item[data-action="settings-tab"][data-tab="mcp"]');
+    assert.ok(tab, 'MCP settings tab exists in local desktop');
+    assert.match(tab.textContent, /MCP 服务/);
+    app.click(tab);
+    await app.wait(() => app.q('#settings-panel #mcp-panel') && app.q('#mcp-add-command'), 'MCP panel rendered inside settings');
+    assert.ok(app.q('#settings-panel .settings-mcp-wrap #mcp-panel'), 'MCP panel nested in settings panel wrap');
+    assert.ok(calls.some((c) => c.url === '/api/mcp/list'), 'opening MCP tab loads MCP config');
+    assert.match(app.q('#settings-panel #mcp-panel').textContent.replace(/\s+/g, ' '), /接入外部 MCP 服务/);
+    assert.match(app.q('#settings-panel #mcp-panel').textContent.replace(/\s+/g, ' '), /还没有接入 MCP 服务/);
+
+    // Add flow still works from inside the settings modal and re-renders the row.
+    app.input('#mcp-add-name', 'fs-demo');
+    app.input('#mcp-add-command', 'node');
+    app.input('#mcp-add-args', '"D:\\mcp\\server.js" --root D:\\work');
+    app.click('#mcp-panel [data-action="mcp-add"]');
+    await app.wait(() => app.q('#mcp-panel .mcp-server-row') && app.q('#mcp-panel .mcp-server-row').textContent.includes('fs-demo'), 'MCP server row added inside settings');
+    const addCall = calls.find((c) => c.url === '/api/mcp/add');
+    assert.ok(addCall, 'mcp add request sent');
+    assert.equal(addCall.body.command, 'node');
+    assert.deepEqual(addCall.body.args, ['D:\\mcp\\server.js', '--root', 'D:\\work']);
+    assert.ok(app.q('#mcp-panel .mcp-tool-chip'), 'discovered tool chip shown in settings MCP panel');
+    assert.match(app.q('#mcp-panel .mcp-tool-chip').textContent, /mcp\.fs-demo\.read_file/);
+    assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
+  } finally {
+    app.dom.window.close();
+  }
+});
+
+test('local UI: archive conversations (settings archive tab, sidebar hide, read-only view, restore, delete, hydrate)', async () => {
+  const router = makeRouter();
+  router.add(async (url) => {
+    if (url === '/api/plugins/list') return json({ ok: true, plugins: [], sandboxHome: 'C:\\sandbox', sandboxRoot: 'C:\\sandbox' });
+    if (url === '/api/mcp/list') return json({ ok: true, servers: [], tools: [], endpoint: '/api/mcp/rpc', configFile: 'C:\\Users\\demo\\boundlss\\mcp\\servers.json', warning: '' });
+    if (url.startsWith('/api/proxy?target=')) {
+      const target = decodeURIComponent(url.split('target=')[1]);
+      if (target.endsWith('/models')) return json({ data: [{ id: 'mock-model' }] });
+      if (target.endsWith('/chat/completions')) {
+        return sse([{ choices: [{ delta: { content: '归档测试回复' } }] }, { choices: [], usage: { prompt_tokens: 4, completion_tokens: 3 } }]);
+      }
+    }
+    return null;
+  });
+  const app = await bootLocal({ fetchHandler: router.fn });
+  let rawArchived = '';
+  try {
+    // Configure a mock custom provider and produce one conversation.
+    app.click('.home-top [data-action="open-settings"]');
+    await app.wait(() => app.q('#settings-panel'), 'settings');
+    const customRadio = app.q('input[data-change="settings-provider"][value="custom"]');
+    customRadio.checked = true;
+    customRadio.dispatchEvent(new app.win.Event('change', { bubbles: true }));
+    await app.wait(() => app.q('input[data-field="baseUrl"]') && !app.q('input[data-field="baseUrl"]').hasAttribute('readonly'), 'custom editable');
+    app.input('input[data-field="apiKey"]', 'sk-archive');
+    app.input('input[data-field="baseUrl"]', 'https://mock.example.com/v1');
+    app.input('input[data-field="model"]', 'mock-model');
+    app.click('[data-action="settings-save"]');
+    await app.wait(() => !app.q('#settings-panel'), 'settings close');
+    app.input('#composer-input', '需要归档的对话');
+    app.click('[data-action="hero-send"]');
+    await app.wait(() => app.text().includes('归档测试回复') && app.qa('.session-row').length === 1, 'chat created', 5000);
+
+    // Archive entry is NOT in the sidebar (unlike the old workspace-footer button); it lives in Settings.
+    assert.equal(app.q('.sidebar .ws-archive-entry'), null, 'sidebar has no archive entry block');
+    assert.equal(app.q('.sidebar [data-action="open-archive"]'), null, 'sidebar has no archive entry button');
+    assert.ok(app.q('.session-row [data-action="archive-session"]'), 'session row archive button exists');
+    app.click('.session-row [data-action="archive-session"]');
+    await app.wait(() => app.q('.app').classList.contains('view-home') && app.qa('.session-row').length === 0, 'archiving active chat returns home and hides row');
+    await app.wait(() => {
+      const snap = app.snapshot();
+      return snap && Object.values(snap.sessions || {}).some((s) => s.title.includes('需要归档的对话') && s.archived === true && s.archivedAt > 0);
+    }, 'archived flag persisted in snapshot');
+    rawArchived = app.win.localStorage.getItem('boundlss.state.v1');
+    assert.ok(rawArchived.includes('"archived":true'), 'snapshot json keeps archived state');
+    assert.equal(app.q('.settings-nav-item[data-tab="archive"]'), null, 'settings modal is closed');
+    assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
+  } finally {
+    app.dom.window.close();
+  }
+
+  // Reopen with the stored snapshot: archived session is hidden from sidebar and never auto-opened as a normal chat.
+  const app2 = await bootLocal({ storage: { 'boundlss.state.v1': rawArchived }, fetchHandler: router.fn });
+  try {
+    assert.ok(app2.q('.app').classList.contains('view-home'), 'archived active session hydrates to home');
+    assert.equal(app2.qa('.session-row').length, 0, 'archived session not shown under workspace');
+    assert.equal(app2.q('.sidebar [data-action="open-archive"]'), null, 'sidebar archive entry stays removed after reload');
+
+    // Open archive from Settings → 归档对话 (mirrors Doubao / DeepSeek Harness placement).
+    app2.click('.conn-card[data-action="open-settings"]');
+    await app2.wait(() => app2.q('.settings-modal'), 'settings modal opens');
+    const archiveTab = app2.q('.settings-nav-item[data-tab="archive"]');
+    assert.ok(archiveTab, 'settings has archive tab');
+    assert.match(archiveTab.textContent, /归档对话/);
+    assert.equal(archiveTab.querySelector('.settings-nav-count')?.textContent.trim(), '1', 'settings archive tab shows archived count after reload');
+    app2.click('.settings-nav-item[data-tab="archive"]');
+    await app2.wait(() => app2.q('.settings-archive') && app2.qa('.settings-archive .archive-card').length === 1, 'archive panel lists archived chat inside settings');
+    assert.equal(app2.q('.app').classList.contains('view-home'), true, 'opening archive tab does not leave the home view');
+    assert.match(app2.q('.settings-modal .modal-foot-note').textContent, /即时生效/);
+    const card = app2.q('.settings-archive .archive-card');
+    assert.match(card.textContent, /需要归档的对话/);
+    assert.match(card.textContent, /归档测试回复/);
+    assert.match(card.textContent.replace(/\s+/g, ' '), /默认工作区/);
+    assert.match(card.textContent.replace(/\s+/g, ' '), /2 条消息/);
+
+    // Search filters archived cards inside the settings panel.
+    app2.input('#archive-search', '不存在的关键词');
+    await app2.wait(() => app2.q('.archive-card').hidden && app2.q('#archive-no-match')?.hidden === false, 'archive search hides non-matching card');
+    assert.match(app2.q('#archive-no-match').textContent, /不存在的关键词/);
+    app2.input('#archive-search', '归档测试回复');
+    await app2.wait(() => !app2.q('.archive-card').hidden && app2.q('#archive-no-match')?.hidden === true, 'archive search matches message content');
+
+    // Open archived conversation from settings: settings modal closes and full history stays visible read-only.
+    app2.click('.archive-card [data-action="open-session"]');
+    await app2.wait(() => app2.q('.app').classList.contains('view-chat') && app2.q('.archived-banner'), 'archived chat opens read-only');
+    assert.equal(app2.q('.settings-modal'), null, 'opening archived chat closes settings modal');
+    assert.ok(app2.text().includes('需要归档的对话'));
+    assert.ok(app2.text().includes('归档测试回复'));
+    assert.match(app2.q('.archived-banner').textContent.replace(/\s+/g, ' '), /已归档对话/);
+    assert.equal(app2.q('#composer-input'), null, 'archived chat has no composer input');
+    assert.ok(app2.q('.archived-composer'), 'archived composer restore bar shown');
+    assert.equal(app2.q('.crumb-title[data-action="rename-session-open"]'), null, 'archived title cannot be renamed inline');
+
+    // "返回归档" on the archived banner jumps straight to Settings → 归档对话.
+    app2.click('.archived-banner [data-action="open-archive"]');
+    await app2.wait(() => app2.q('.settings-modal') && app2.q('.settings-archive') && app2.qa('.archive-card').length === 1, 'banner button opens settings archive tab');
+    assert.equal(app2.q('.settings-nav-item[data-tab="archive"]').classList.contains('active'), true);
+    app2.click('.settings-modal .modal-head [data-action="modal-close"]');
+    await app2.wait(() => !app2.q('.settings-modal') && app2.q('.archived-banner'), 'closing settings returns to read-only archived chat');
+
+    // Restore from archived chat: becomes editable and returns to workspace sidebar.
+    app2.click('.archived-banner [data-action="unarchive-session"]');
+    await app2.wait(() => app2.q('#composer-input') && app2.q('.archived-banner') === null && app2.qa('.session-row').length === 1, 'restore brings back composer and sidebar row');
+    await app2.wait(() => {
+      const snap = app2.snapshot();
+      return snap && Object.values(snap.sessions || {}).some((s) => s.title.includes('需要归档的对话') && s.archived === false && s.archivedAt === 0);
+    }, 'restore persisted');
+    app2.click('.conn-card[data-action="open-settings"]');
+    await app2.wait(() => app2.q('.settings-modal'), 'settings reopens after restore');
+    assert.equal(app2.q('.settings-nav-item[data-tab="archive"] .settings-nav-count'), null, 'archive count badge hides when zero');
+    app2.click('.settings-nav-item[data-tab="archive"]');
+    await app2.wait(() => app2.q('.settings-archive .archive-empty'), 'archive tab shows empty state after restore');
+    app2.click('.settings-modal .modal-head [data-action="modal-close"]');
+    await app2.wait(() => !app2.q('.settings-modal'), 'settings closes after empty archive check');
+
+    // Archive again, then delete from Settings → 归档对话 via confirm dialog; cancel and confirm both return to settings.
+    app2.click('.session-row [data-action="archive-session"]');
+    await app2.wait(() => app2.qa('.session-row').length === 0 && app2.q('.app').classList.contains('view-home'), 'archived again');
+    app2.click('.conn-card[data-action="open-settings"]');
+    await app2.wait(() => app2.q('.settings-modal'), 'settings opens before delete');
+    app2.click('.settings-nav-item[data-tab="archive"]');
+    await app2.wait(() => app2.qa('.settings-archive .archive-card').length === 1, 'archive card listed before delete');
+    app2.click('.archive-card [data-action="delete-session-confirm"]');
+    await app2.wait(() => app2.q('.modal-overlay[data-overlay="confirm"]'), 'delete confirm for archived chat');
+    assert.match(app2.q('.modal-overlay[data-overlay="confirm"]').textContent, /删除已归档对话/);
+    app2.click('.modal-overlay[data-overlay="confirm"] [data-action="modal-close"]');
+    await app2.wait(() => app2.q('.settings-modal') && app2.qa('.settings-archive .archive-card').length === 1, 'cancelling delete returns to settings archive tab');
+    app2.click('.archive-card [data-action="delete-session-confirm"]');
+    await app2.wait(() => app2.q('.modal-overlay[data-overlay="confirm"]'), 'delete confirm reopens');
+    app2.click('[data-action="confirm-ok"]');
+    await app2.wait(() => app2.q('.settings-modal') && app2.qa('.settings-archive .archive-card').length === 0 && app2.q('.settings-archive .archive-empty'), 'archived chat deleted and stays in settings archive tab');
+    assert.equal(app2.q('.settings-nav-item[data-tab="archive"] .settings-nav-count'), null, 'archive count badge gone after delete');
+    assert.equal(app2.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app2.errors.join('\n'));
+  } finally {
+    app2.dom.window.close();
+  }
+});

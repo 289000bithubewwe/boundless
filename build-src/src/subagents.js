@@ -258,6 +258,9 @@ function subagentSystemPrompt(run, workspaceContext, workspaceFolder = '') {
     if (caps.fsWrite) toolLine.push(caps.fsWriteScope === 'workspace' ? '工作区内写入工具 fs_write / fs_edit / fs_delete' : '本地写入工具 fs_write / fs_edit / fs_delete');
     if (caps.command) toolLine.push('本机 PowerShell 命令工具 run_command');
     if (state.settings?.enableBrowser !== false) toolLine.push(caps.fsWrite ? '内置无头浏览器 browser（可打开网页、读取快照、点击/输入/截图）' : '内置无头浏览器 browser（只读：open / read / screenshot / wait）');
+    if (state.settings?.enableComputer !== false) toolLine.push(caps.fsWrite ? '电脑操作 computer（枚举窗口、控件树快照、窗口截图、点击/输入/按键/拖拽）' : '电脑操作 computer（只读：list_apps / list_windows / state / screenshot）');
+    if (state.settings?.enableDiagnoseFix !== false) toolLine.push(caps.command ? '诊断基线 diagnose（baseline / verify，可运行复现命令并比对指纹）' : '诊断基线 diagnose（仅静态基线；运行复现命令需要完全权限）');
+    toolLine.push(caps.command ? '多语言运行时 polyglot（detect / analyze / run / troubleshoot，支持 JS/TS、Python、Java、Kotlin、C#、C/C++、Go、Ruby、PHP、Rust）' : '多语言运行时 polyglot（只读：detect / analyze / 静态 troubleshoot；运行命令需要完全权限或自动审查）');
   }
   if (caps.subagents) toolLine.push('子智能体派发工具（如果深度允许）');
   lines.push(toolLine.length ? `5. 你可以使用：${toolLine.join('、')}。被权限拒绝时如实说明，不要反复重试。` : '5. 本次任务没有任何可用工具，请仅基于已有上下文与通用知识回答，并说明不确定性。');

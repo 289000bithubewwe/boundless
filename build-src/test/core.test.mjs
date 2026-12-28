@@ -25,6 +25,11 @@ import {
   getSessionPermissionMode,
   activeGithubEnabled,
   activeSubagentsEnabled,
+  archiveSession,
+  unarchiveSession,
+  sessionsForWorkspace,
+  archivedSessionsSorted,
+  archivedSessionCount,
 } from '../src/state.js';
 import {
   PERMISSION_MODES,
@@ -80,7 +85,7 @@ function jsonResponse(obj, { status = 200, headers = {} } = {}) {
 test('state: initial state, providers, sanitize and backup restore', () => {
   resetAll();
   assert.equal(APP_NAME, 'boundlss');
-  assert.equal(APP_VERSION, '1.2.0');
+  assert.equal(APP_VERSION, '1.2.1');
   assert.equal(state.settings.provider, 'deepseek');
   assert.equal(state.settings.rememberKeys, false);
   assert.ok(state.workspaces.length >= 1);
@@ -155,6 +160,56 @@ test('state: initial state, providers, sanitize and backup restore', () => {
   assert.ok(html.includes('data-action="copy-code"'));
   assert.equal(stripMarkdown('**粗体** `code`'), '粗体 code');
   assert.equal(escapeHtml('<a href="x">'), '&lt;a href=&quot;x&quot;&gt;');
+});
+
+test('state: archive conversations hide from workspace, restore, sort and survive backup import', () => {
+  resetAll();
+  const ws = state.workspaces[0].id;
+  const a = createSession({ workspaceId: ws, title: '归档一', activate: false });
+  const b = createSession({ workspaceId: ws, title: '归档二', activate: false });
+  assert.equal(a.archived, false);
+  assert.equal(a.archivedAt, 0);
+  assert.equal(sessionsForWorkspace(ws).length, 2);
+  state.activeSessionId = a.id;
+  state.view = 'chat';
+  assert.equal(archiveSession(a.id), true);
+  assert.equal(a.archived, true);
+  assert.ok(a.archivedAt > 0);
+  assert.equal(state.activeSessionId, null, 'archiving active session clears active session');
+  assert.equal(state.view, 'home', 'archiving active session returns home');
+  assert.equal(archiveSession(a.id), false, 'archiving twice is a no-op');
+  assert.equal(archiveSession(b.id), true);
+  assert.equal(sessionsForWorkspace(ws).length, 0, 'archived sessions hidden from workspace list');
+  a.archivedAt = 100;
+  b.archivedAt = 200;
+  assert.deepEqual(archivedSessionsSorted().map((s) => s.id), [b.id, a.id], 'archive list sorted by archivedAt desc');
+  assert.equal(archivedSessionCount(), 2);
+
+  // Backup keeps archived state, never auto-opens an archived active session, and old backups default to active.
+  const backup = {
+    workspaces: JSON.parse(JSON.stringify(state.workspaces)),
+    sessions: JSON.parse(JSON.stringify(state.sessions)),
+    activeWorkspaceId: ws,
+    activeSessionId: a.id,
+  };
+  const restored = replaceStateFromBackup(backup, { restoreActivity: true });
+  assert.equal(restored.sessions[a.id].archived, true);
+  assert.equal(restored.sessions[a.id].archivedAt, 100);
+  assert.equal(restored.sessions[b.id].archived, true);
+  assert.equal(restored.activeSessionId, null, 'archived active session is not auto-opened from backup');
+  assert.equal(restored.view, 'home');
+  const oldBackup = replaceStateFromBackup({ workspaces: [{ id: 'w1', name: '旧工作区' }], sessions: { s1: { id: 's1', workspaceId: 'w1', title: '旧会话', messages: [] } }, activeWorkspaceId: 'w1', activeSessionId: 's1' }, { restoreActivity: true });
+  assert.equal(oldBackup.sessions.s1.archived, false, 'legacy sessions default to not archived');
+  assert.equal(oldBackup.sessions.s1.archivedAt, 0);
+  assert.equal(oldBackup.activeSessionId, 's1', 'legacy active session still restores');
+
+  assert.equal(unarchiveSession(b.id), true);
+  assert.equal(b.archived, false);
+  assert.equal(b.archivedAt, 0);
+  assert.equal(unarchiveSession(b.id), false, 'unarchiving active session is a no-op');
+  assert.equal(sessionsForWorkspace(ws).length, 1, 'restored session returns to workspace');
+  assert.equal(archivedSessionCount(), 1);
+  assert.deepEqual(archivedSessionsSorted().map((s) => s.id), [a.id]);
 });
 
 test('api: streaming SSE deltas, tool calls, usage, retry patch and JSON fallback', async () => {
@@ -1104,6 +1159,9 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
   const ro = namesFor('readOnly');
   assert.ok(ro.includes('fs_list') && ro.includes('fs_read') && ro.includes('fs_search'));
   assert.ok(ro.includes('browser'), 'readOnly exposes the built-in browser');
+  assert.ok(ro.includes('computer'), 'readOnly exposes native computer operator');
+  assert.ok(ro.includes('diagnose'), 'readOnly exposes static diagnose baseline');
+  assert.ok(ro.includes('polyglot'), 'readOnly exposes polyglot detect/analyze/static troubleshoot');
   assert.ok(ro.includes('github_search_repos') && ro.includes('spawn_subagent'));
   assert.ok(!ro.includes('fs_write') && !ro.includes('fs_edit') && !ro.includes('fs_delete') && !ro.includes('run_command'));
   const ww = namesFor('workspaceWrite');
@@ -1115,12 +1173,22 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
   const ar = namesFor('autoReview');
   assert.ok(ar.includes('run_command') && ar.includes('fs_write') && ar.includes('browser'));
   assert.equal(localFsToolDefs('chat').length, 0);
-  assert.equal(localFsToolDefs('readOnly').length, 4);
-  assert.equal(localFsToolDefs('workspaceWrite').length, 7);
-  assert.equal(localFsToolDefs('fullAccess').length, 8);
+  assert.equal(localFsToolDefs('readOnly').length, 7);
+  assert.equal(localFsToolDefs('workspaceWrite').length, 10);
+  assert.equal(localFsToolDefs('fullAccess').length, 11);
   const browserDef = localFsToolDefs('readOnly').find((d) => d.function?.name === 'browser');
   assert.ok(browserDef && browserDef.function.parameters.required.includes('action'), 'browser def has action schema');
   assert.ok(browserDef.function.parameters.properties.action.enum.includes('open'));
+  const computerDef = localFsToolDefs('readOnly').find((d) => d.function?.name === 'computer');
+  assert.ok(computerDef && computerDef.function.parameters.properties.action.enum.includes('list_windows'));
+  assert.ok(computerDef.function.parameters.properties.action.enum.includes('click'));
+  const diagnoseDef = localFsToolDefs('readOnly').find((d) => d.function?.name === 'diagnose');
+  assert.ok(diagnoseDef && diagnoseDef.function.parameters.properties.action.enum.includes('baseline'));
+  assert.ok(diagnoseDef.function.parameters.properties.action.enum.includes('verify'));
+  const polyDef = localFsToolDefs('readOnly').find((d) => d.function?.name === 'polyglot');
+  assert.ok(polyDef && polyDef.function.parameters.required.includes('action'), 'polyglot def has action schema');
+  assert.deepEqual(polyDef.function.parameters.properties.action.enum, ['detect', 'analyze', 'run', 'troubleshoot']);
+  assert.deepEqual(polyDef.function.parameters.properties.task.enum, ['install', 'build', 'run', 'test', 'lint']);
 
   // Built-in browser plugin switch: when off every mode hides the tool, counts drop and calls fail before the bridge.
   state.settings.enableBrowser = false;
@@ -1129,14 +1197,43 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
       assert.ok(!namesFor(mode).includes('browser'), `browser hidden when plugin switch is off (${mode})`);
       assert.ok(!localFsToolDefs(mode).some((d) => d.function?.name === 'browser'), `browser def omitted when plugin switch is off (${mode})`);
     }
-    assert.equal(localFsToolDefs('readOnly').length, 3);
-    assert.equal(localFsToolDefs('workspaceWrite').length, 6);
-    assert.equal(localFsToolDefs('fullAccess').length, 7);
+    assert.equal(localFsToolDefs('readOnly').length, 6);
+    assert.equal(localFsToolDefs('workspaceWrite').length, 9);
+    assert.equal(localFsToolDefs('fullAccess').length, 10);
   } finally {
     state.settings.enableBrowser = true;
   }
   assert.equal(sanitizeSettings({ enableBrowser: false }).enableBrowser, false);
   assert.equal(sanitizeSettings({}).enableBrowser, true);
+
+  // Rust computer operator switch: independent from browser; when off tool defs disappear and calls fail before bridge.
+  state.settings.enableComputer = false;
+  try {
+    for (const mode of ['readOnly', 'workspaceWrite', 'fullAccess', 'autoReview']) {
+      assert.ok(!namesFor(mode).includes('computer'), `computer hidden when switch is off (${mode})`);
+    }
+    assert.ok(namesFor('readOnly').includes('browser') && namesFor('readOnly').includes('diagnose'));
+    assert.equal(localFsToolDefs('readOnly').length, 6);
+  } finally {
+    state.settings.enableComputer = true;
+  }
+  state.settings.enableDiagnoseFix = false;
+  try {
+    for (const mode of ['readOnly', 'workspaceWrite', 'fullAccess', 'autoReview']) {
+      assert.ok(!namesFor(mode).includes('diagnose'), `diagnose hidden when switch is off (${mode})`);
+    }
+    assert.equal(localFsToolDefs('readOnly').length, 6);
+  } finally {
+    state.settings.enableDiagnoseFix = true;
+  }
+  assert.equal(sanitizeSettings({ enableComputer: false }).enableComputer, false);
+  assert.equal(sanitizeSettings({}).enableComputer, true);
+  assert.equal(sanitizeSettings({ enableDiagnoseFix: false }).enableDiagnoseFix, false);
+  assert.equal(sanitizeSettings({}).enableDiagnoseFix, true);
+  assert.ok(BUILTIN_SKILLS.some((s) => s.command === 'browser' && s.id === 'skill_browser_operator'));
+  assert.ok(BUILTIN_SKILLS.some((s) => s.command === 'computer' && s.id === 'skill_computer_operator'));
+  assert.ok(BUILTIN_SKILLS.some((s) => s.command === 'bugfix' && s.id === 'skill_diagnose_fix'));
+  assert.ok(BUILTIN_SKILLS.some((s) => s.command === 'polyglot' && s.id === 'skill_polyglot_runtime'));
 
   // Local tool execution re-checks permissions before any bridge call.
   const originalWindow = globalThis.window;
@@ -1155,6 +1252,38 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
     assert.equal(offOut.code, 'PLUGIN_DISABLED');
     assert.equal(bridgeCalls, 0, 'disabled built-in browser never hits the bridge');
     state.settings.enableBrowser = true;
+    state.settings.enableComputer = false;
+    const compOff = await executeLocalFsTool('computer', { action: 'list_apps' }, { mode: 'readOnly', workspaceFolder: ws.folderPath });
+    assert.equal(compOff.ok, false);
+    assert.equal(compOff.code, 'PLUGIN_DISABLED');
+    assert.equal(bridgeCalls, 0, 'disabled computer operator never hits the bridge');
+    state.settings.enableComputer = true;
+    state.settings.enableDiagnoseFix = false;
+    const diagOff = await executeLocalFsTool('diagnose', { action: 'baseline' }, { mode: 'readOnly', workspaceFolder: ws.folderPath });
+    assert.equal(diagOff.ok, false);
+    assert.equal(diagOff.code, 'PLUGIN_DISABLED');
+    assert.equal(bridgeCalls, 0, 'disabled diagnose never hits the bridge');
+    state.settings.enableDiagnoseFix = true;
+    const compReadOnlyWrite = await executeLocalFsTool('computer', { action: 'click', x: 500, y: 500 }, { mode: 'readOnly', workspaceFolder: ws.folderPath });
+    assert.equal(compReadOnlyWrite.ok, false);
+    assert.equal(compReadOnlyWrite.code, 'PERMISSION_DENIED');
+    const diagCommandDenied = await executeLocalFsTool('diagnose', { action: 'baseline', command: 'npm test' }, { mode: 'workspaceWrite', workspaceFolder: ws.folderPath });
+    assert.equal(diagCommandDenied.ok, false);
+    assert.equal(diagCommandDenied.code, 'PERMISSION_DENIED');
+    // polyglot: readOnly static analyze/troubleshoot allowed; run/task execution gated like command tools.
+    const polyRunDenied = await executeLocalFsTool('polyglot', { action: 'run', command: 'npm test' }, { mode: 'workspaceWrite', workspaceFolder: ws.folderPath });
+    assert.equal(polyRunDenied.ok, false);
+    assert.equal(polyRunDenied.code, 'PERMISSION_DENIED');
+    const polyTaskDenied = await executeLocalFsTool('polyglot', { action: 'run', task: 'test' }, { mode: 'readOnly', workspaceFolder: ws.folderPath });
+    assert.equal(polyTaskDenied.ok, false);
+    assert.equal(polyTaskDenied.code, 'PERMISSION_DENIED');
+    const polyTroubleshootDenied = await executeLocalFsTool('polyglot', { action: 'troubleshoot', task: 'test' }, { mode: 'workspaceWrite', workspaceFolder: ws.folderPath });
+    assert.equal(polyTroubleshootDenied.ok, false);
+    assert.equal(polyTroubleshootDenied.code, 'PERMISSION_DENIED');
+    const polyBadAction = await executeLocalFsTool('polyglot', { action: 'compile' }, { mode: 'readOnly', workspaceFolder: ws.folderPath });
+    assert.equal(polyBadAction.ok, false);
+    assert.equal(polyBadAction.code, 'INVALID_ARGS');
+    assert.equal(bridgeCalls, 0, 'computer/diagnose/polyglot gates reject before bridge');
     let out = await executeLocalFsTool('fs_write', { path: 'a.txt', content: 'x' }, { mode: 'chat', workspaceFolder: ws.folderPath });
     assert.equal(out.ok, false);
     assert.equal(out.code, 'PERMISSION_DENIED');

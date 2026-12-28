@@ -121,14 +121,14 @@ test('v1.1 platform tool kernel: ToolHost, PermissionBroker, JobCenter, EventBus
     assert.equal(cat.status, 200);
     const c = cat.data;
     assert.equal(c.ok, true);
-    assert.equal(c.version, '1.2.0');
+    assert.equal(c.version, '1.2.1');
     assert.equal(c.toolHost, 'ToolHost');
     assert.deepEqual(c.pipeline, ['validate', 'policy', 'approval', 'execute', 'envelope', 'audit']);
-    assert.equal(c.counts.native, 8);
+    assert.equal(c.counts.native, 11);
     assert.equal(c.counts.total, c.tools.length);
     assert.deepEqual(
       c.tools.filter((x) => x.source === 'native').map((x) => x.id).sort(),
-      ['browser', 'fs_delete', 'fs_edit', 'fs_list', 'fs_read', 'fs_search', 'fs_write', 'run_command'],
+      ['browser', 'computer', 'diagnose', 'fs_delete', 'fs_edit', 'fs_list', 'fs_read', 'fs_search', 'fs_write', 'polyglot', 'run_command'].sort(),
     );
     const requiredFields = ['id', 'source', 'inputSchema', 'outputSchema', 'sideEffect', 'timeout', 'cancellable', 'parallelSafe', 'requiredPermission', 'renderer'];
     for (const tool of c.tools) {
@@ -162,6 +162,25 @@ test('v1.1 platform tool kernel: ToolHost, PermissionBroker, JobCenter, EventBus
     assert.ok(Array.isArray(byId.browser.inputSchema.properties.action.enum));
     assert.ok(byId.browser.inputSchema.properties.action.enum.includes('open'));
     assert.ok(byId.browser.inputSchema.properties.action.enum.includes('screenshot'));
+    assert.equal(byId.computer.requiredPermission, 'computer');
+    assert.equal(byId.computer.sideEffect, 'system');
+    assert.equal(byId.computer.renderer, 'computer');
+    assert.equal(byId.computer.title, '电脑操作');
+    assert.ok(Array.isArray(byId.computer.inputSchema.properties.action.enum));
+    assert.ok(byId.computer.inputSchema.properties.action.enum.includes('list_windows'));
+    assert.ok(byId.computer.inputSchema.properties.action.enum.includes('screenshot'));
+    assert.ok(byId.computer.inputSchema.properties.action.enum.includes('drag'));
+    assert.equal(byId.diagnose.requiredPermission, 'diagnose');
+    assert.equal(byId.diagnose.sideEffect, 'execute');
+    assert.equal(byId.diagnose.renderer, 'diagnose');
+    assert.equal(byId.diagnose.title, '诊断与修复基线');
+    assert.deepEqual(byId.diagnose.inputSchema.properties.action.enum, ['baseline', 'verify']);
+    assert.equal(byId.polyglot.requiredPermission, 'diagnose');
+    assert.equal(byId.polyglot.sideEffect, 'execute');
+    assert.equal(byId.polyglot.renderer, 'polyglot');
+    assert.equal(byId.polyglot.title, '多语言运行时与排障');
+    assert.deepEqual(byId.polyglot.inputSchema.properties.action.enum, ['detect', 'analyze', 'run', 'troubleshoot']);
+    assert.ok(byId.polyglot.inputSchema.properties.task.enum.includes('test'));
     assert.deepEqual(c.permissions.map((p) => p.mode), ['chat', 'readOnly', 'workspaceWrite', 'fullAccess', 'autoReview']);
     assert.ok(c.permissions.every((p) => typeof p.fsRead === 'boolean' && typeof p.command === 'boolean' && typeof p.external === 'boolean'));
     assert.deepEqual(c.sources, ['native', 'github', 'plugin', 'subagent', 'builtin', 'mcp']);
@@ -888,5 +907,298 @@ test('v1.1 platform tool kernel: ToolHost, PermissionBroker, JobCenter, EventBus
     r = await bro({ action: 'close' }, 'readOnly');
     assert.equal(r.data.ok, true);
     assert.equal(r.data.result.closed, true);
+  });
+
+  await t.test('native computer operator: windows, state, screenshot, permission gate and audit', async () => {
+    const comp = (args, mode, extra = {}) => execute({ tool: 'computer', args, mode, workspaceRoot: ws, sessionId: 'computer-test', ...extra });
+
+    // chat tier blocks even read-only desktop discovery.
+    let r = await comp({ action: 'list_windows' }, 'chat');
+    assert.equal(r.status, 200);
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+
+    // readOnly list_windows enumerates real visible top-level windows via EnumWindows.
+    r = await comp({ action: 'list_windows' }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.state, 'succeeded');
+    assert.equal(r.data.result.action, 'list_windows');
+    assert.ok(Array.isArray(r.data.result.windows) && r.data.result.windows.length >= 1, 'enumerates visible windows');
+    assert.equal(r.data.result.count, r.data.result.windows.length);
+    assert.match(r.data.result.text, /可见窗口/);
+    const windows = r.data.result.windows;
+    const pick = windows.find((w) => !w.minimized && w.title) || windows[0];
+    assert.match(pick.id, /^0x[0-9a-f]+$/i, 'window id is hex handle');
+    assert.ok(typeof pick.title === 'string' && typeof pick.class === 'string' && typeof pick.exe === 'string');
+    assert.ok(pick.rect && pick.rect.width > 0 && pick.rect.height > 0, 'window has screen rect');
+    assert.equal(typeof pick.minimized, 'boolean');
+    const winJob = await jobDetail(r.data.jobId);
+    assert.equal(winJob.job.tool, 'computer');
+    assert.equal(winJob.job.source, 'native');
+    assert.ok(winJob.job.logs.some((l) => /电脑操作 list_windows/.test(l.message)), 'computer action logged in JobCenter');
+
+    // readOnly state reads window/control-tree snapshot and binds session window.
+    r = await comp({ action: 'state', window: pick.id }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.action, 'state');
+    assert.equal(r.data.result.window.id, pick.id);
+    assert.ok(Number.isInteger(r.data.result.elements) && r.data.result.elements >= 0);
+    assert.match(r.data.result.text, /窗口：/);
+
+    // readOnly rejects interactive input before any Win32 SendInput call.
+    r = await comp({ action: 'click', x: 500, y: 500 }, 'readOnly');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+    assert.match(r.data.error, /只读动作/);
+
+    // readOnly screenshot renders a real PNG via PrintWindow and records an image artifact.
+    r = await comp({ action: 'screenshot', window: pick.id }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.action, 'screenshot');
+    const shotPath = r.data.result.path;
+    assert.ok(fs.existsSync(shotPath), 'screenshot file exists');
+    const png = fs.readFileSync(shotPath);
+    assert.equal(png.slice(0, 8).toString('hex'), '89504e470d0a1a0a', 'computer screenshot is a PNG');
+    assert.ok(png.length > 1000 && r.data.result.bytes === png.length);
+    assert.ok(r.data.result.width > 0 && r.data.result.height > 0);
+    assert.ok(r.data.artifacts.some((a) => a.kind === 'image' && a.path === shotPath), 'computer screenshot image artifact recorded');
+    const shotJob = await jobDetail(r.data.jobId);
+    assert.ok(shotJob.job.artifacts.some((a) => a.kind === 'image' && a.path === shotPath));
+
+    // close only clears the session binding; it never closes the real window.
+    r = await comp({ action: 'close' }, 'readOnly');
+    assert.equal(r.data.ok, true);
+    assert.equal(r.data.result.action, 'close');
+    assert.match(r.data.result.text, /不会关闭任何真实窗口/);
+    assert.ok(fs.existsSync(shotPath), 'close does not close real windows or touch artifacts');
+    fs.rmSync(shotPath, { force: true });
+  });
+
+  await t.test('native diagnose baseline: static/subprocess evidence, verify comparison, permissions and audit', async (t) => {
+    const diag = (args, mode, extra = {}) => execute({ tool: 'diagnose', args: { cwd: ws, ...args }, mode, workspaceRoot: ws, sessionId: 'diagnose-test', ...extra });
+    const cleanup = [];
+    t.after(() => {
+      for (const p of cleanup) {
+        try {
+          fs.rmSync(p, { force: true });
+        } catch {
+          /* ignore */
+        }
+      }
+    });
+
+    // chat tier blocks diagnose entirely.
+    let r = await diag({ action: 'baseline' }, 'chat');
+    assert.equal(r.status, 200);
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+
+    // readOnly static baseline (no command): deterministic fingerprint + JSON evidence artifact.
+    r = await diag({ action: 'baseline', label: 'kernel-static' }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.state, 'succeeded');
+    assert.equal(r.data.result.action, 'baseline');
+    assert.equal(r.data.result.classification, 'baseline-only');
+    assert.equal(r.data.result.failureObserved, false);
+    assert.match(r.data.result.fingerprint, /^[0-9a-f]{16}$/);
+    const staticPath = r.data.result.path;
+    cleanup.push(staticPath);
+    assert.ok(fs.existsSync(staticPath), 'static diagnose evidence file exists');
+    const staticEvidence = JSON.parse(fs.readFileSync(staticPath, 'utf8'));
+    assert.equal(staticEvidence.fingerprint, r.data.result.fingerprint);
+    assert.equal(staticEvidence.label, 'kernel-static');
+    assert.equal(staticEvidence.classification, 'baseline-only');
+    assert.ok(r.data.artifacts.some((a) => a.kind === 'file' && a.path === staticPath), 'diagnose evidence artifact recorded');
+    const diagJob = await jobDetail(r.data.jobId);
+    assert.equal(diagJob.job.tool, 'diagnose');
+    assert.equal(diagJob.job.source, 'native');
+    assert.ok(diagJob.job.logs.some((l) => /诊断基线/.test(l.message)), 'diagnose action logged in JobCenter');
+
+    // readOnly verify with matching baseline fingerprint.
+    r = await diag({ action: 'verify', baseline_fingerprint: r.data.result.fingerprint }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    cleanup.push(r.data.result.path);
+    assert.equal(r.data.result.classification, 'baseline-only');
+    assert.equal(r.data.result.matchesBaseline, true);
+
+    // workspaceWrite may not run reproduction commands; autoReview requires reviewed=true.
+    r = await diag({ action: 'baseline', command: 'Write-Output "boundlss-diag-denied"' }, 'workspaceWrite');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+    assert.match(r.data.error, /命令执行权限/);
+    r = await diag({ action: 'baseline', command: 'Write-Output "boundlss-diag-review"' }, 'autoReview');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'AUTO_REVIEW_REQUIRED');
+
+    // fullAccess passing command: classification passed + captured stdout.
+    r = await diag({ action: 'baseline', command: 'Write-Output "boundlss-diag-ok"' }, 'fullAccess');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    cleanup.push(r.data.result.path);
+    assert.equal(r.data.result.classification, 'passed');
+    assert.equal(r.data.result.failureObserved, false);
+    assert.equal(r.data.result.execution.ran, true);
+    assert.equal(r.data.result.execution.exitCode, 0);
+    assert.match(r.data.result.execution.stdout, /boundlss-diag-ok/);
+
+    // fullAccess failing command: failure evidence preserved with exit code, stdout/stderr and fingerprint.
+    r = await diag({ action: 'baseline', command: 'Write-Output "boundlss-diag-fail"; exit 3' }, 'fullAccess');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    cleanup.push(r.data.result.path);
+    assert.equal(r.data.result.classification, 'reproduced');
+    assert.equal(r.data.result.failureObserved, true);
+    assert.equal(r.data.result.execution.exitCode, 3);
+    const failFp = r.data.result.fingerprint;
+    const failEvidence = JSON.parse(fs.readFileSync(r.data.result.path, 'utf8'));
+    assert.equal(failEvidence.fingerprint, failFp);
+    assert.equal(failEvidence.execution.exitCode, 3);
+
+    // verify compares against baseline fingerprint: different result -> matchesBaseline=false, passed.
+    r = await diag({ action: 'verify', command: 'Write-Output "boundlss-diag-ok"', baseline_fingerprint: failFp }, 'fullAccess');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    cleanup.push(r.data.result.path);
+    assert.equal(r.data.result.classification, 'passed');
+    assert.equal(r.data.result.matchesBaseline, false);
+
+    // verify same passing command -> matchesBaseline=true.
+    r = await diag({ action: 'verify', command: 'Write-Output "boundlss-diag-ok"', baseline_fingerprint: r.data.result.fingerprint }, 'fullAccess');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    cleanup.push(r.data.result.path);
+    assert.equal(r.data.result.matchesBaseline, true);
+
+    // timeout classification keeps timeout evidence.
+    r = await diag({ action: 'baseline', command: 'Start-Sleep -Seconds 3', timeout_ms: 1000 }, 'fullAccess');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    cleanup.push(r.data.result.path);
+    assert.equal(r.data.result.classification, 'timeout');
+    assert.equal(r.data.result.execution.timedOut, true);
+    assert.equal(r.data.result.failureObserved, true);
+  });
+
+  await t.test('native polyglot runtime: detect, analyze, run, troubleshoot and permission gates', async (t) => {
+    const poly = (args, mode, extra = {}) => execute({ tool: 'polyglot', args: { workspaceRoot: ws, ...args }, mode, workspaceRoot: ws, sessionId: 'poly-test', ...extra });
+    const jsDir = path.join(ws, 'poly-js');
+    const pyDir = path.join(ws, 'poly-py');
+    fs.mkdirSync(jsDir, { recursive: true });
+    fs.mkdirSync(pyDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(jsDir, 'package.json'),
+      JSON.stringify({
+        name: 'poly-js-demo',
+        version: '1.0.0',
+        main: 'index.js',
+        scripts: { test: 'node test.js', start: 'node index.js', lint: 'node --check index.js' },
+        dependencies: { express: '^4.18.0' },
+      }),
+    );
+    fs.writeFileSync(path.join(jsDir, 'index.js'), "console.log('poly-index-ok');\n");
+    fs.writeFileSync(path.join(jsDir, 'test.js'), "console.log('poly-task-ok');\n");
+    fs.writeFileSync(path.join(pyDir, 'requirements.txt'), 'flask==3.0.0\npytest==8.0.0\n');
+    fs.writeFileSync(path.join(pyDir, 'main.py'), "import os\nprint('poly-python-ok')\n");
+    fs.writeFileSync(path.join(pyDir, 'test_app.py'), 'def test_ok():\n    assert 1 == 1\n');
+
+    // chat tier blocks polyglot entirely.
+    let r = await poly({ action: 'detect' }, 'chat');
+    assert.equal(r.status, 200);
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+
+    // detect: readOnly is allowed; returns runtime inventory with versions and text summary.
+    r = await poly({ action: 'detect' }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.action, 'detect');
+    assert.ok(Array.isArray(r.data.result.runtimes) && r.data.result.runtimes.length >= 20, 'runtime probes returned');
+    const nodeRt = r.data.result.runtimes.find((x) => x.id === 'node');
+    assert.ok(nodeRt && nodeRt.available === true, 'node runtime detected');
+    assert.match(r.data.result.text, /本机多语言运行时探测/);
+    assert.ok(Array.isArray(r.data.result.languages) && r.data.result.languages.some((x) => x.id === 'javascript' && x.available));
+
+    // analyze JS project: primary language, framework, scripts and commands resolved without running commands.
+    r = await poly({ action: 'analyze', cwd: jsDir }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.action, 'analyze');
+    assert.equal(r.data.result.primaryLanguage, 'javascript');
+    assert.equal(r.data.result.projectName, 'poly-js');
+    assert.ok(r.data.result.frameworks.includes('Express'), 'Express inferred from dependencies');
+    assert.match(r.data.result.commands.test, /npm test/);
+    assert.match(r.data.result.commands.run, /npm start/);
+    assert.match(r.data.result.commands.install, /npm install/);
+    assert.ok(r.data.result.entrypoints.includes('index.js'));
+
+    // analyze Python project: entrypoint, requirements install, pytest command.
+    r = await poly({ action: 'analyze', cwd: pyDir }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.primaryLanguage, 'python');
+    assert.match(r.data.result.commands.run, /main\.py/);
+    assert.match(r.data.result.commands.install, /pip install -r requirements\.txt/);
+    assert.match(r.data.result.commands.test, /pytest/);
+    assert.ok(r.data.result.frameworks.includes('Flask') && r.data.result.frameworks.includes('pytest'));
+    const pyPlan = r.data.result.plans.find((p) => p.language === 'python');
+    assert.ok(pyPlan && pyPlan.requiredTools.includes('python'));
+
+    // run with explicit command: fullAccess works, captures stdout and exit code; job + audit recorded.
+    r = await poly({ action: 'run', cwd: jsDir, command: 'Write-Output "poly-run-ok"' }, 'fullAccess');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.action, 'run');
+    assert.equal(r.data.result.exitCode, 0);
+    assert.match(r.data.result.stdout, /poly-run-ok/);
+    assert.equal(r.data.result.likelyCategory, 'passed');
+    const polyJob = await jobDetail(r.data.jobId);
+    assert.equal(polyJob.job.tool, 'polyglot');
+    assert.equal(polyJob.job.source, 'native');
+    assert.ok(polyJob.job.logs.some((l) => /多语言|polyglot|analyze|运行/.test(l.message)), 'polyglot action logged in JobCenter');
+
+    // run task=test: resolves npm test from package.json, executes and passes.
+    r = await poly({ action: 'run', cwd: jsDir, task: 'test', language: 'javascript' }, 'fullAccess');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.resolvedFromTask, true);
+    assert.match(r.data.result.command, /npm test/);
+    assert.equal(r.data.result.exitCode, 0, JSON.stringify(r.data.result));
+    assert.match(r.data.result.stdout, /poly-task-ok/);
+
+    // failing command: exit code preserved, category + repair hints produced.
+    r = await poly({ action: 'run', cwd: jsDir, command: 'Write-Output "poly-fail"; Write-Error "boom"; exit 2' }, 'fullAccess');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.exitCode, 2);
+    assert.notEqual(r.data.result.likelyCategory, 'passed');
+    assert.ok(Array.isArray(r.data.result.hints) && r.data.result.hints.length > 0, 'failure hints generated');
+    assert.match(r.data.result.text, /排障提示/);
+
+    // permission gates: workspaceWrite cannot execute; autoReview requires reviewed=true; readOnly cannot run.
+    r = await poly({ action: 'run', cwd: jsDir, command: 'Write-Output "denied"' }, 'workspaceWrite');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+    r = await poly({ action: 'run', cwd: jsDir, command: 'Write-Output "denied"' }, 'readOnly');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+    r = await poly({ action: 'run', cwd: jsDir, command: 'Write-Output "auto-review"' }, 'autoReview');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'AUTO_REVIEW_REQUIRED');
+    r = await poly({ action: 'run', cwd: jsDir, command: 'Write-Output "auto-review-ok"' }, 'autoReview', { reviewed: true });
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.match(r.data.result.stdout, /auto-review-ok/);
+
+    // troubleshoot (static, readOnly): external error text classified with suggestions, nothing executed.
+    r = await poly({ action: 'troubleshoot', cwd: pyDir, error: "ModuleNotFoundError: No module named 'requests'" }, 'readOnly');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.equal(r.data.result.action, 'troubleshoot');
+    assert.equal(r.data.result.likelyCategory, 'python-module-missing');
+    assert.equal(r.data.result.hints[0].id, 'python-module-missing');
+    assert.ok(r.data.result.hints[0].suggestions.length > 0);
+    assert.match(r.data.result.text, /Python 模块缺失/);
+
+    // troubleshoot with task requires command permission; workspaceWrite denied, fullAccess executes and classifies failure.
+    r = await poly({ action: 'troubleshoot', cwd: jsDir, task: 'test' }, 'workspaceWrite');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'PERMISSION_DENIED');
+    r = await poly({ action: 'troubleshoot', cwd: jsDir, command: "node -e \"require('left-pad')\"" }, 'fullAccess');
+    assert.equal(r.data.ok, true, JSON.stringify(r.data));
+    assert.ok(r.data.result.executed === true);
+    assert.equal(r.data.result.exitCode !== 0, true);
+    assert.ok(r.data.result.hints.some((h) => h.id === 'node-module-missing'), 'node missing module classified');
+
+    // invalid action rejected by validation.
+    r = await poly({ action: 'compile-everything' }, 'readOnly');
+    assert.equal(r.data.ok, false);
+    assert.equal(r.data.code, 'INVALID_ARGS');
   });
 });

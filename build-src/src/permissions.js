@@ -146,9 +146,26 @@ export function isBrowserReadOnlyAction(action) {
   return ['open', 'read', 'screenshot', 'wait', 'scroll', 'back', 'forward', 'reload', 'close'].includes(String(action || '').trim().toLowerCase());
 }
 
-// Every tool executed by the native Rust ToolHost (filesystem, command, built-in browser).
+export function isComputerTool(name) {
+  return String(name || '') === 'computer';
+}
+
+// Desktop actions that only observe windows; readOnly may use these.
+export function isComputerReadOnlyAction(action) {
+  return ['list_apps', 'list_windows', 'state', 'screenshot', 'close'].includes(String(action || '').trim().toLowerCase());
+}
+
+export function isDiagnoseTool(name) {
+  return String(name || '') === 'diagnose';
+}
+
+export function isPolyglotTool(name) {
+  return String(name || '') === 'polyglot';
+}
+
+// Every tool executed by the native Rust ToolHost (filesystem, command, browser, computer, diagnose, polyglot).
 export function isNativeLocalTool(name) {
-  return isLocalFsTool(name) || String(name || '') === 'run_command' || isBrowserTool(name);
+  return isLocalFsTool(name) || String(name || '') === 'run_command' || isBrowserTool(name) || isComputerTool(name) || isDiagnoseTool(name) || isPolyglotTool(name);
 }
 
 export function isAbsoluteLocalPath(p) {
@@ -241,6 +258,49 @@ export function checkToolPermission(mode, toolName, args = {}, workspaceFolder =
     const action = String(args && typeof args === 'object' ? args.action : '').trim().toLowerCase();
     if (!isBrowserReadOnlyAction(action) && !caps.fsWrite) {
       return deny(`当前权限「${info.label}」只允许无头浏览器的只读操作（open / read / screenshot / wait 等）；点击、输入、按键、选择和执行脚本需要「工作区内修改」或更高权限。`);
+    }
+    return { allowed: true, mode: cur };
+  }
+  if (isComputerTool(name)) {
+    if (!caps.fsRead) {
+      return deny(`当前权限「${info.label}」不允许使用电脑操作；请切换到「仅可查看」或更高权限。`);
+    }
+    const action = String(args && typeof args === 'object' ? args.action : '').trim().toLowerCase();
+    if (!isComputerReadOnlyAction(action) && !caps.fsWrite) {
+      return deny(`当前权限「${info.label}」只允许电脑操作的只读动作（list_apps / list_windows / state / screenshot）；激活窗口、点击、输入、按键、设置值、滚动和拖动需要「工作区内修改」或更高权限。`);
+    }
+    return { allowed: true, mode: cur };
+  }
+  if (isDiagnoseTool(name)) {
+    if (!caps.fsRead) {
+      return deny(`当前权限「${info.label}」不允许使用诊断工具；请切换到「仅可查看」或更高权限。`);
+    }
+    const command = String(args && typeof args === 'object' ? args.command || '' : '').trim();
+    const action = String(args && typeof args === 'object' ? args.action || '' : '').trim().toLowerCase();
+    if (command && !caps.command) {
+      return deny(`当前权限「${info.label}」不允许运行复现/测试命令；diagnose 仅可做静态基线，运行命令请切换到「完全权限」或「自动审查」。`);
+    }
+    if (action && action !== 'baseline' && action !== 'verify') {
+      return deny('diagnose 仅支持 baseline / verify 动作。', 'INVALID_ARGS');
+    }
+    return { allowed: true, mode: cur };
+  }
+  if (isPolyglotTool(name)) {
+    if (!caps.fsRead) {
+      return deny(`当前权限「${info.label}」不允许使用多语言运行时工具；请切换到「仅可查看」或更高权限。`);
+    }
+    const action = String(args && typeof args === 'object' ? args.action || '' : '').trim().toLowerCase();
+    if (!['detect', 'analyze', 'run', 'troubleshoot'].includes(action)) {
+      return deny('polyglot 仅支持 detect / analyze / run / troubleshoot 动作。', 'INVALID_ARGS');
+    }
+    const task = String(args && typeof args === 'object' ? args.task || '' : '').trim().toLowerCase();
+    if (task && !['install', 'build', 'run', 'test', 'lint'].includes(task)) {
+      return deny('polyglot 的 task 仅支持 install / build / run / test / lint。', 'INVALID_ARGS');
+    }
+    const command = String(args && typeof args === 'object' ? args.command || '' : '').trim();
+    const needsCommand = action === 'run' || (action === 'troubleshoot' && (command || task));
+    if (needsCommand && !caps.command) {
+      return deny(`当前权限「${info.label}」不允许运行项目命令；polyglot 仅可做运行时检测、项目分析与静态排障，运行/执行类动作请切换到「完全权限」或「自动审查」。`);
     }
     return { allowed: true, mode: cur };
   }

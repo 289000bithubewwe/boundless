@@ -4,7 +4,7 @@ import { state, nowMs, getActiveWorkspace, getActiveSession, getSessionPermissio
 import { runtime, isLocal } from './bridge.js';
 import { setPluginToolPredicate } from './permissions.js';
 
-export const PLUGIN_RUNTIME_VERSION = '1.2.0';
+export const PLUGIN_RUNTIME_VERSION = '1.2.1';
 const LEGACY_CAPABILITIES = ['compat', 'tools', 'prompts', 'hooks', 'storage', 'fs.read', 'fs.write', 'http.fetch'];
 const SUPPORTED_HOOKS = ['tools/post-execute', 'agent/pre-step'];
 const KNOWN_CAPABILITIES = ['tools', 'prompts', 'hooks', 'commands', 'ui.slot', 'storage', 'fs.read', 'fs.write', 'http.fetch', 'shell'];
@@ -86,13 +86,24 @@ export function pluginRuntimeStats() {
     sections += Number(p.sectionCount) || 0;
     hooks += Number(p.hookCount) || 0;
   }
-  // The built-in Rust headless browser ships with the desktop app. It stays
-  // installed even when switched off, but only running tools/sections count
-  // while its plugin switch is enabled.
-  const builtinOn = state.settings?.enableBrowser !== false;
-  const builtin = isLocal()
-    ? { installed: 1, active: builtinOn ? 1 : 0, tools: builtinOn ? 1 : 0, sections: builtinOn ? 1 : 0, hooks: 0 }
-    : { installed: 0, active: 0, tools: 0, sections: 0, hooks: 0 };
+  // Three Rust core framework capabilities ship with the desktop app: headless browser,
+// desktop computer operator, and diagnose/fix baseline. They stay installed even when
+// switched off, but only enabled tools/sections count as active.
+const builtinFlags = isLocal()
+  ? [
+      state.settings?.enableBrowser !== false,
+      state.settings?.enableComputer !== false,
+      state.settings?.enableDiagnoseFix !== false,
+    ]
+  : [];
+const builtinOn = builtinFlags.filter(Boolean).length;
+const builtin = {
+  installed: builtinFlags.length,
+  active: builtinOn,
+  tools: builtinOn,
+  sections: builtinOn,
+  hooks: 0,
+};
   return {
     installed: (state.plugins || []).length + builtin.installed,
     active: active + builtin.active,
@@ -104,12 +115,37 @@ export function pluginRuntimeStats() {
 
 export function activePluginCount() {
   const external = (state.plugins || []).filter((p) => p.status === 'active').length;
-  return external + (isLocal() && state.settings?.enableBrowser !== false ? 1 : 0);
+  const builtin = isLocal()
+    ? [
+        state.settings?.enableBrowser !== false,
+        state.settings?.enableComputer !== false,
+        state.settings?.enableDiagnoseFix !== false,
+      ].filter(Boolean).length
+    : 0;
+  return external + builtin;
 }
 
 // ---------------------------------------------------------------------------
 // HTTP bridge (local loopback server)
 // ---------------------------------------------------------------------------
+
+// Core framework API (plugin converter now lives under rust/src/converter.rs, not in the plugin subsystem).
+async function frameworkApi(endpoint, payload = {}) {
+  const res = await fetch(`/api/framework/${endpoint}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-boundlss-local': '1' },
+    body: JSON.stringify(payload),
+  });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    /* ignore */
+  }
+  if (!res.ok) throw new Error(data?.error || `核心服务请求失败（HTTP ${res.status}）`);
+  if (!data || data.ok !== true) throw new Error(data?.error || '核心服务返回失败');
+  return data;
+}
 
 async function pluginApi(endpoint, payload = {}) {
   const res = await fetch(`/api/plugins/${endpoint}`, {
@@ -1335,6 +1371,24 @@ export async function preflightPluginFromFolder(sourcePath) {
   const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   if (!nested) return base;
   return { ...base, ...nested, sourcePath: raw.sourcePath || nested.sourcePath || sourcePath, installed: raw.installed ?? nested.installed };
+}
+
+export async function analyzePluginForConvert(sourcePath) {
+  return frameworkApi('convert/analyze', { source: sourcePath });
+}
+
+export async function convertPluginFromFolder(sourcePath, { install = true, replace = false } = {}) {
+  const data = await frameworkApi('convert/run', { source: sourcePath, install: !!install, replace: !!replace });
+  if (data && data.installed) {
+    const prefs = ensurePrefs();
+    const prev = prefs[data.id] || {};
+    prefs[data.id] = {
+      enabled: true,
+      config: prev.config && typeof prev.config === 'object' ? prev.config : {},
+    };
+    await syncPlugins({ reloadId: data.id });
+  }
+  return data;
 }
 
 export async function upgradePluginFromFolder(id, sourcePath) {
