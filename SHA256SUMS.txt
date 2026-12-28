@@ -1,2 +1,2 @@
-5f7270275fd0f28f68ebb9ae6dd86fd8c6fe0659f07fa9516c858927f02ff415  boundlss-self-extract.exe
-7c4562962087f0f208f81cbd7261949a40b7b05d3197a922d14187ce4300d284  boundlss-desktop/boundlss.exe
+2eea08b73ee92c931750dbf313b2f04d6b3abb8cf2f9e614a80ea43d7748ad19  boundlss-self-extract.exe
+f742f5af3c7b03f991b698a51cd81bc6b44efd9f9eadc2ef3b9a03633d3f8d52  boundlss-desktop/boundlss.exe
