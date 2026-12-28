@@ -1,0 +1,2 @@
+URL=https://envs.sh/ygNhhKVR.gz
+SHA256=18edac0b55ff1c9137992fc7dda2ddfcd9873ea8654a2129109f52e3855a46bd
