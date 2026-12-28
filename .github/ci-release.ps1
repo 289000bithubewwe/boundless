@@ -46,11 +46,11 @@ $lines = @("$sfx  boundlss-self-extract.exe", "$exe  boundlss-desktop/boundlss.e
 [System.IO.File]::WriteAllLines((Join-Path $root 'SHA256SUMS.txt'), $lines, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "sfx=$sfx exe=$exe"
 
-$releaseUrl = "https://github.com/289000bithubewwe/boundlss/releases/tag/$tag"
-$learningUrl = 'https://github.com/289000bithubewwe/boundlss/blob/main/docs/LEARNING_PATH.md'
-$v120Url = 'https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.0'
-$v110Url = 'https://github.com/289000bithubewwe/boundlss/releases/tag/v1.1.0'
-$v100Url = 'https://github.com/289000bithubewwe/boundlss/releases/tag/v1.0.0'
+$releaseUrl = "https://github.com/289000bithubewwe/boundless/releases/tag/$tag"
+$learningUrl = 'https://github.com/289000bithubewwe/boundless/blob/main/docs/LEARNING_PATH.md'
+$v120Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0'
+$v110Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0'
+$v100Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0'
 
 $notes = @(
   '# 🚀 无界 boundlss v1.2.1 — Rust 原生全栈 AI 工作台底座，炸场登场！',
@@ -98,7 +98,7 @@ $notes = @(
   "| [v1.0.0 最老学习版]($v100Url) | 最小原生桌面壳 | Win32 + WebView2 + 内嵌前端、本地 HTTP、HTTPS-only 代理、单文件自解压安装器、零 .NET/Electron 依赖 |",
   '',
   "- 📚 **完整学习与开发路线**：[docs/LEARNING_PATH.md]($learningUrl) —— 四版阶梯、源码地图、推荐阅读顺序、逐版本开发思路、动手练习、自检清单、从 0 复刻的 12 步路线。",
-  '- 🎓 学习版源码分支：[learning-edition](https://github.com/289000bithubewwe/boundlss/tree/learning-edition)',
+  '- 🎓 学习版源码分支：[learning-edition](https://github.com/289000bithubewwe/boundless/tree/learning-edition)',
   '',
   '## 📦 下载资产',
   '',
@@ -165,7 +165,7 @@ function Set-ReleaseLearningNote {
     [string]$LearningFocus,
     [string]$ReadingOrder
   )
-  $repo = '289000bithubewwe/boundlss'
+  $repo = '289000bithubewwe/boundless'
   try {
     $rel = Invoke-GitHubApi -Method Get -Uri "https://api.github.com/repos/$repo/releases/tags/$ReleaseTag"
   } catch {

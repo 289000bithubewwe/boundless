@@ -18,28 +18,28 @@
 > - **🧱 v1.2.0 / v1.1.0 的硬实力全部继承**：插件平台 2.0（清单 v2 能力/贡献点门控、四类 UI 插槽、安装/升级/回滚/禁用清理）、MCP 双向桥（stdio 客户端 + 本地 JSON-RPC 2.0 服务端）、工作区检查点与一键回滚、OpenAPI 3.1 + 健康巡检、ToolHost 六段执行链路、五档权限 + 自动审查 + JSONL 审计、JobCenter + SSE + 运行中心、8 个 DSH / Cordis 兼容垫片、系统托盘后台运行。**74 / 74 自动化测试通过。**
 > - **🎓 老版本全部保留为学习版，而且学得更明白**：v1.2.0、v1.1.0、v1.0.0 均作为**学习版**长期保留在 GitHub Releases，并统一补上更完整的「学习版说明」。新增 **[docs/LEARNING_PATH.md](docs/LEARNING_PATH.md) 学习与开发路线**：逐版本拆解 v1.0.0 桌面壳 → v1.1.0 工具内核 → v1.2.0 插件平台/检查点/MCP → v1.2.1 底层框架化与多语言运行时，附源码阅读顺序、关键模块地图、开发思路、动手练习、自检清单和从 0 复刻的 12 步路线。
 >
-> 👉 [v1.2.1 Release 更新说明](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.1) · 🎓 [v1.2.0 学习版](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.0) · 🎓 [v1.1.0 学习版](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.1.0) · 🎓 [v1.0.0 最老学习版](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.0.0) · 📚 [学习与开发路线](docs/LEARNING_PATH.md) · [learning-edition 分支](https://github.com/289000bithubewwe/boundlss/tree/learning-edition)
+> 👉 [v1.2.1 Release 更新说明](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1) · 🎓 [v1.2.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · 🎓 [v1.1.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · 🎓 [v1.0.0 最老学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0) · 📚 [学习与开发路线](docs/LEARNING_PATH.md) · [learning-edition 分支](https://github.com/289000bithubewwe/boundless/tree/learning-edition)
 
 桌面壳、本地 HTTP 服务、工具内核、HTTPS 流式代理、WebView2 宿主与单文件自解压安装器全部使用 **Rust x64 原生程序**实现，不依赖 .NET / Electron / 运行时 Node.js。
 
-[![Release](https://img.shields.io/github/v/release/289000bithubewwe/boundlss?color=FB923C&label=release)](https://github.com/289000bithubewwe/boundlss/releases/latest)
+[![Release](https://img.shields.io/github/v/release/289000bithubewwe/boundless?color=FB923C&label=release)](https://github.com/289000bithubewwe/boundless/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-FB923C.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2B2118.svg)](#下载与安装)
 [![Rust](https://img.shields.io/badge/Rust-x64%20native-FB923C.svg)](docs/ARCHITECTURE.md)
 [![Tests](https://img.shields.io/badge/tests-74%20passing-2F855A.svg)](docs/BUILD_AND_TEST.md)
 
 <p align="center">
-  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/logo.png" width="120" alt="boundlss 图标">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/logo.png" width="120" alt="boundlss 图标">
 </p>
 
 <p align="center">
-  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-home.png" alt="boundlss 主界面截图" width="1020">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-home.png" alt="boundlss 主界面截图" width="1020">
 </p>
 
 <p align="center"><sub>主界面：白色 UI、蜜桃基础默认主题（#FB923C · 氛围 50% · 对话框底色 100% · 用户气泡 100%）、侧栏停靠条与两行紧凑输入区。</sub></p>
 
 <p align="center">
-  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center.png" alt="boundlss 运行中心截图" width="1020">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-run-center.png" alt="boundlss 运行中心截图" width="1020">
 </p>
 
 <p align="center"><sub>运行中心：任务统计、状态筛选、审核/审批标记、标准结果封套、执行日志与产物按钮；支持审批、取消与审计导出。</sub></p>
@@ -68,20 +68,20 @@
 
 ## 下载与安装
 
-> **版本选择**：当前最新版本为 **v1.2.1 无界**（Rust 核心框架 3.1 + 多语言运行时 + 插件平台 2.0 + MCP 服务/归档对话设置中心）；GitHub 上保留 **v1.2.0（插件平台 2.0 + MCP 双向桥 + 检查点回滚 + OpenAPI）**、**v1.1.0（平台工具内核 + 运行中心）** 与 **v1.0.0（最老版）** 作为**学习版**（[Release v1.2.1](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.1) · [Release v1.2.0（学习版）](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.0) · [Release v1.1.0（学习版）](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.1.0) · [Release v1.0.0（学习版）](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.0.0) · [learning-edition 源码分支](https://github.com/289000bithubewwe/boundlss/tree/learning-edition) · [学习与开发路线](docs/LEARNING_PATH.md)）。当前仓库内附带的 `boundlss-self-extract.exe` 与 `boundlss-desktop` 已同步为 v1.2.1 构建。
+> **版本选择**：当前最新版本为 **v1.2.1 无界**（Rust 核心框架 3.1 + 多语言运行时 + 插件平台 2.0 + MCP 服务/归档对话设置中心）；GitHub 上保留 **v1.2.0（插件平台 2.0 + MCP 双向桥 + 检查点回滚 + OpenAPI）**、**v1.1.0（平台工具内核 + 运行中心）** 与 **v1.0.0（最老版）** 作为**学习版**（[Release v1.2.1](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1) · [Release v1.2.0（学习版）](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · [Release v1.1.0（学习版）](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · [Release v1.0.0（学习版）](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0) · [learning-edition 源码分支](https://github.com/289000bithubewwe/boundless/tree/learning-edition) · [学习与开发路线](docs/LEARNING_PATH.md)）。当前仓库内附带的 `boundlss-self-extract.exe` 与 `boundlss-desktop` 已同步为 v1.2.1 构建。
 
 ### 方式一：单文件自解压安装包（推荐）
 
 从 GitHub Releases 直接下载最新版：
 
-**[⬇ 下载 boundlss-self-extract.exe](https://github.com/289000bithubewwe/boundlss/releases/latest/download/boundlss-self-extract.exe)**
+**[⬇ 下载 boundlss-self-extract.exe](https://github.com/289000bithubewwe/boundless/releases/latest/download/boundlss-self-extract.exe)**
 
 也可以使用仓库内附带的同版本副本：[`boundlss-self-extract.exe`](boundlss-self-extract.exe)（与 Release 资产字节一致）。
 
 双击打开原生 GDI 绘制的安装界面：
 
 <p align="center">
-  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-installer.png" alt="boundlss 自解压安装器界面" width="460">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-installer.png" alt="boundlss 自解压安装器界面" width="460">
 </p>
 
 - 默认安装位置为 `%LOCALAPPDATA%\Programs\boundlss`；点击“选择安装位置”可改目录（选择磁盘根目录时会自动追加 `\boundlss`）。
@@ -137,15 +137,15 @@ npm test                 # 74 项自动化测试
 
 | 主页与默认外观 | 自解压安装器（原生 GDI） |
 | --- | --- |
-| ![主页](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-home.png) | ![安装器](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-installer.png) |
+| ![主页](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-home.png) | ![安装器](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-installer.png) |
 
 | 插件插槽页 | 插件配置弹窗（schema 自动生成） |
 | --- | --- |
-| ![插件插槽](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-plugins.png) | ![插件配置](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-plugin-config.png) |
+| ![插件插槽](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-plugins.png) | ![插件配置](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-plugin-config.png) |
 
 | 运行中心（v1.1） | 工具调用审计（v1.1） |
 | --- | --- |
-| ![运行中心](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center.png) | ![审计面板](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center-audit.png) |
+| ![运行中心](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-run-center.png) | ![审计面板](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-run-center-audit.png) |
 
 图示说明：
 
@@ -156,7 +156,7 @@ npm test                 # 74 项自动化测试
 - **运行中心**：统计卡、状态筛选、任务卡、运行中任务的取消按钮、等待审批任务的批准/拒绝、右侧标准结果封套、执行日志与产物按钮。
 - **审计面板**：每次工具调用的时间、工具名与来源、权限模式、判定结果、状态、参数摘要、错误码与耗时；右上角可导出标准 JSONL。
 
-更多架构与流程图：[`https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/architecture.svg`](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/architecture.svg)、[`https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/plugin-flow.svg`](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/plugin-flow.svg)。
+更多架构与流程图：[`https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/architecture.svg`](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/architecture.svg)、[`https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/plugin-flow.svg`](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/plugin-flow.svg)。
 
 ## 核心功能
 
@@ -300,7 +300,7 @@ v1.2.1 把平台最关键的执行能力从“插件/提示词”提升为**编�
 
 | 运行中心：任务列表、日志、封套与产物 | 运行中心：工具调用审计与 JSONL 导出 |
 | --- | --- |
-| ![运行中心](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center.png) | ![审计面板](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center-audit.png) |
+| ![运行中心](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-run-center.png) | ![审计面板](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/screenshot-run-center-audit.png) |
 
 ### v1.1 验收结果（2026-12-26）
 
@@ -350,7 +350,7 @@ v1.2.1 把平台最关键的执行能力从“插件/提示词”提升为**编�
 boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但按 **“把能力插进工作台”** 的插槽思路重做：插件页顶部的「自己的插件工坊」总览、状态灯、能力芯片、按钮与表单全部使用背景调色器注入的 `--accent*` 变量，切换色盘实时联动；不照搬 DSH 的页面结构。
 
 <p align="center">
-  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/plugin-flow.svg" alt="boundlss 插件子系统流程图" width="1020">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/plugin-flow.svg" alt="boundlss 插件子系统流程图" width="1020">
 </p>
 
 ### 清单 v2：`capabilities` 与 `contributes`
@@ -478,12 +478,12 @@ boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但�
 5. **信息架构按用户心智归位**：连接配置（MCP）与数据管理（归档）放「设置」，扩展放「插件页」，任务与执行证据放「运行中心」。
 6. **测试即契约**：8 个测试文件、74 个测试点覆盖权限矩阵、真实 Edge headless、电脑操作、诊断基线、多语言运行时、MCP、检查点、插件生命周期与 UI 集成；改完 Rust/前端/README 必须重建桌面版与 SFX 保证字节一致。
 
-**学习版 Release 入口**：[v1.2.0 学习版](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.0) · [v1.1.0 学习版](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.1.0) · [v1.0.0 最老学习版](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.0.0) · [learning-edition 源码分支](https://github.com/289000bithubewwe/boundlss/tree/learning-edition)
+**学习版 Release 入口**：[v1.2.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · [v1.1.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · [v1.0.0 最老学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0) · [learning-edition 源码分支](https://github.com/289000bithubewwe/boundless/tree/learning-edition)
 
 ## 架构总览
 
 <p align="center">
-  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/architecture.svg" alt="boundlss 架构总览图" width="1020">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/architecture.svg" alt="boundlss 架构总览图" width="1020">
 </p>
 
 **一套界面，两种封装**：`build-src/src/` 下的前端源码同时构建为桌面版（`build-src/desktop/web/app.js`，内嵌进 `boundlss.exe`）与豆包工作台版（`harness-lite-workbench/`，运行在宿主沙箱中）。桌面版是核心交付形态：

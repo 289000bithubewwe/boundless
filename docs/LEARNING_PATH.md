@@ -18,9 +18,9 @@
 
 对应的 GitHub Release：
 
-- 当前最新版：[v1.2.1](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.1)
-- 学习版：[v1.2.0](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.0) · [v1.1.0](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.1.0) · [v1.0.0](https://github.com/289000bithubewwe/boundlss/releases/tag/v1.0.0)
-- 学习版源码分支：[learning-edition](https://github.com/289000bithubewwe/boundlss/tree/learning-edition)
+- 当前最新版：[v1.2.1](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1)
+- 学习版：[v1.2.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · [v1.1.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · [v1.0.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0)
+- 学习版源码分支：[learning-edition](https://github.com/289000bithubewwe/boundless/tree/learning-edition)
 
 ---
 

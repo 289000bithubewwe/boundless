@@ -2,7 +2,7 @@
 
 本文档说明 Rust x64 桌面版的进程模型、线程与生命周期、启动优化、本地接口安全边界、五档权限、托盘后台运行、v1.1 平台工具内核、v1.2 插件平台 2.0、v1.2.1 核心框架化与多语言运行时，以及 BLSF 打包格式。上层使用说明见根目录 [README](../README.md)，按版本学习请见 [LEARNING_PATH.md](LEARNING_PATH.md)。
 
-![架构总览](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/architecture.svg)
+![架构总览](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/architecture.svg)
 
 ## 1. 设计目标
 
@@ -291,7 +291,7 @@ create ──► queued ──► running ──► succeeded
    - 所有插件 UI 颜色统一使用调色器注入的 `--accent*` / 中性变量，切换背景调色器即时联动。
 5. **与工具内核联动**：插件工具通过 `/api/tools/track` 以 `source:"plugin"` 登记任务并进入 JobCenter 与审计；`chat` 模式拒绝插件工具，`fullAccess` 无需审核，`autoReview` 必须审查器放行后才传 `reviewed:true`；`ctx.shell` 走 ToolHost `run_command`，不绕过权限与审计。
 
-完整插件 API、清单 v2 字段、UI 插槽视图契约、预检错误码与示例见 [PLUGIN_GUIDE.md](PLUGIN_GUIDE.md)，流程图见 [https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/plugin-flow.svg](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/plugin-flow.svg)。
+完整插件 API、清单 v2 字段、UI 插槽视图契约、预检错误码与示例见 [PLUGIN_GUIDE.md](PLUGIN_GUIDE.md)，流程图见 [https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/plugin-flow.svg](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/plugin-flow.svg)。
 
 ## 8.5 v1.2.0 新增（v1.2.1 沿用）：MCP 双向桥、检查点与 OpenAPI
 
