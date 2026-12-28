@@ -2,7 +2,7 @@
 
 boundlss 的插件模块是一个 **桌面端本地插件插槽平台**：把外部能力（工具、系统提示词、钩子、斜杠命令、四类 UI 插槽）插进工作台，并接入主智能体、子智能体、五档权限、运行中心与审计。它参考 DeepSeek Harness / Cordis 插件的 `apply(ctx, config)`、`Config = z.object(...)`、`defineTool(...)` 形态，方便把现成 DSH 插件经兼容预检后植入；但页面、加载链、能力门控、UI 插槽运行时与垫片均为 boundlss 独立实现。
 
-![插件流程图](assets/plugin-flow.svg)
+![插件流程图](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/plugin-flow.svg)
 
 > 当前插件运行时版本：`1.2.1`。界面不显示版本号，“当前运行时版本”仅用于清单 `engines.boundlss` 兼容判断；`>=1.2.0` 的旧插件仍兼容。
 

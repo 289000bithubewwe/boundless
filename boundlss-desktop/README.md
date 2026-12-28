@@ -29,17 +29,17 @@
 [![Tests](https://img.shields.io/badge/tests-74%20passing-2F855A.svg)](docs/BUILD_AND_TEST.md)
 
 <p align="center">
-  <img src="docs/assets/logo.png" width="120" alt="boundlss 图标">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/logo.png" width="120" alt="boundlss 图标">
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshot-home.png" alt="boundlss 主界面截图" width="1020">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-home.png" alt="boundlss 主界面截图" width="1020">
 </p>
 
 <p align="center"><sub>主界面：白色 UI、蜜桃基础默认主题（#FB923C · 氛围 50% · 对话框底色 100% · 用户气泡 100%）、侧栏停靠条与两行紧凑输入区。</sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshot-run-center.png" alt="boundlss 运行中心截图" width="1020">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center.png" alt="boundlss 运行中心截图" width="1020">
 </p>
 
 <p align="center"><sub>运行中心：任务统计、状态筛选、审核/审批标记、标准结果封套、执行日志与产物按钮；支持审批、取消与审计导出。</sub></p>
@@ -81,7 +81,7 @@
 双击打开原生 GDI 绘制的安装界面：
 
 <p align="center">
-  <img src="docs/assets/screenshot-installer.png" alt="boundlss 自解压安装器界面" width="460">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-installer.png" alt="boundlss 自解压安装器界面" width="460">
 </p>
 
 - 默认安装位置为 `%LOCALAPPDATA%\Programs\boundlss`；点击“选择安装位置”可改目录（选择磁盘根目录时会自动追加 `\boundlss`）。
@@ -137,15 +137,15 @@ npm test                 # 74 项自动化测试
 
 | 主页与默认外观 | 自解压安装器（原生 GDI） |
 | --- | --- |
-| ![主页](docs/assets/screenshot-home.png) | ![安装器](docs/assets/screenshot-installer.png) |
+| ![主页](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-home.png) | ![安装器](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-installer.png) |
 
 | 插件插槽页 | 插件配置弹窗（schema 自动生成） |
 | --- | --- |
-| ![插件插槽](docs/assets/screenshot-plugins.png) | ![插件配置](docs/assets/screenshot-plugin-config.png) |
+| ![插件插槽](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-plugins.png) | ![插件配置](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-plugin-config.png) |
 
 | 运行中心（v1.1） | 工具调用审计（v1.1） |
 | --- | --- |
-| ![运行中心](docs/assets/screenshot-run-center.png) | ![审计面板](docs/assets/screenshot-run-center-audit.png) |
+| ![运行中心](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center.png) | ![审计面板](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center-audit.png) |
 
 图示说明：
 
@@ -156,7 +156,7 @@ npm test                 # 74 项自动化测试
 - **运行中心**：统计卡、状态筛选、任务卡、运行中任务的取消按钮、等待审批任务的批准/拒绝、右侧标准结果封套、执行日志与产物按钮。
 - **审计面板**：每次工具调用的时间、工具名与来源、权限模式、判定结果、状态、参数摘要、错误码与耗时；右上角可导出标准 JSONL。
 
-更多架构与流程图：[`docs/assets/architecture.svg`](docs/assets/architecture.svg)、[`docs/assets/plugin-flow.svg`](docs/assets/plugin-flow.svg)。
+更多架构与流程图：[`https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/architecture.svg`](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/architecture.svg)、[`https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/plugin-flow.svg`](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/plugin-flow.svg)。
 
 ## 核心功能
 
@@ -300,7 +300,7 @@ v1.2.1 把平台最关键的执行能力从“插件/提示词”提升为**编�
 
 | 运行中心：任务列表、日志、封套与产物 | 运行中心：工具调用审计与 JSONL 导出 |
 | --- | --- |
-| ![运行中心](docs/assets/screenshot-run-center.png) | ![审计面板](docs/assets/screenshot-run-center-audit.png) |
+| ![运行中心](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center.png) | ![审计面板](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/screenshot-run-center-audit.png) |
 
 ### v1.1 验收结果（2026-12-26）
 
@@ -350,7 +350,7 @@ v1.2.1 把平台最关键的执行能力从“插件/提示词”提升为**编�
 boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但按 **“把能力插进工作台”** 的插槽思路重做：插件页顶部的「自己的插件工坊」总览、状态灯、能力芯片、按钮与表单全部使用背景调色器注入的 `--accent*` 变量，切换色盘实时联动；不照搬 DSH 的页面结构。
 
 <p align="center">
-  <img src="docs/assets/plugin-flow.svg" alt="boundlss 插件子系统流程图" width="1020">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/plugin-flow.svg" alt="boundlss 插件子系统流程图" width="1020">
 </p>
 
 ### 清单 v2：`capabilities` 与 `contributes`
@@ -483,7 +483,7 @@ boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但�
 ## 架构总览
 
 <p align="center">
-  <img src="docs/assets/architecture.svg" alt="boundlss 架构总览图" width="1020">
+  <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundlss@main/docs/assets/architecture.svg" alt="boundlss 架构总览图" width="1020">
 </p>
 
 **一套界面，两种封装**：`build-src/src/` 下的前端源码同时构建为桌面版（`build-src/desktop/web/app.js`，内嵌进 `boundlss.exe`）与豆包工作台版（`harness-lite-workbench/`，运行在宿主沙箱中）。桌面版是核心交付形态：
