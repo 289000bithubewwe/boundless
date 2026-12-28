@@ -1,0 +1,237 @@
+release version=1.2.1 tag=v1.2.1
+From https://github.com/289000bithubewwe/boundlss
+ * branch            main       -> FETCH_HEAD
+Already up to date.
+warning: in the working copy of '.github/ci-release.ps1', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'CONTRIBUTING.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'LICENSE', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'THIRD_PARTY_NOTICES.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/build-desktop.ps1', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/build-env.ps1', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/build-self-extract.ps1', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/build.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/desktop/app.manifest', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/desktop/vendor/webview2/LICENSE.txt', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/desktop/vendor/webview2/NOTICE.txt', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/desktop/web/index.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/make-icon.ps1', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/pack-sfx.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/package-lock.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/package.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/plugin-runtime/dsh-tools.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/plugin-runtime/node-crypto.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/plugin-runtime/node-fs.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/plugin-runtime/node-os.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/plugin-runtime/node-path.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/plugin-runtime/node-perf_hooks.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/plugin-runtime/node-url.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/plugin-runtime/schemastery.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/run-ps.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/Cargo.lock', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/Cargo.toml', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/build.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/audit.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/bin/boundlss-self-extract.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/bin/boundlss.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/browser.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/checkpoints.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/desktop.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/events.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/jobs.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/json.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/lib.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/mcp.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/openapi.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/plugins.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/policy.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/proxy.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/server.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/sfx.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/tools.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/webview.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/win.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/api.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/app.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/auto-review.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/brand-icon.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/bridge.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/events.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/github.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/icons.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/local-fs.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/main-local.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/main-workbench.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/markdown.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/mcp.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/modes.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/permissions.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/platform-local.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/platform-workbench.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/plugins.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/run-center.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/state.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/subagents.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/theme.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/src/ui.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/styles.css', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/test/core.test.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/test/desktop.test.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/test/kernel.test.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/test/plugins.test.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/test/static.test.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/test/ui-local.test.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/test/ui-workbench.test.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/test/v12.test.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'docs/ARCHITECTURE.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'docs/BUILD_AND_TEST.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'docs/LEARNING_PATH.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'docs/PLUGIN_GUIDE.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'harness-lite-workbench/com.doubao/workbench/web/home.html', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/computer.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/converter.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/diagnose.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/framework.rs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'build-src/rust/src/polyglot.rs', LF will be replaced by CRLF the next time Git touches it
+[main 659abca] feat: boundlss 1.2.1 (Rust core framework 3.1, polyglot runtime, settings center)
+ 41 files changed, 10945 insertions(+), 376 deletions(-)
+ create mode 100644 build-src/rust/src/computer.rs
+ create mode 100644 build-src/rust/src/converter.rs
+ create mode 100644 build-src/rust/src/diagnose.rs
+ create mode 100644 build-src/rust/src/framework.rs
+ create mode 100644 build-src/rust/src/polyglot.rs
+ delete mode 100644 release-trigger.txt
+To https://github.com/289000bithubewwe/boundlss
+   f52d8a1..659abca  HEAD -> main
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'data-urls@8.0.0',
+npm warn EBADENGINE   required: { node: '^22.14.0 || >=24.0.0' },
+npm warn EBADENGINE   current: { node: 'v20.20.2', npm: '10.8.2' }
+npm warn EBADENGINE }
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'html-encoding-sniffer@7.0.0',
+npm warn EBADENGINE   required: { node: '^22.13.0 || >=24.0.0' },
+npm warn EBADENGINE   current: { node: 'v20.20.2', npm: '10.8.2' }
+npm warn EBADENGINE }
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'jsdom@31.3.0',
+npm warn EBADENGINE   required: { node: '^22.22.2 || ^24.15.0 || >=26.0.0' },
+npm warn EBADENGINE   current: { node: 'v20.20.2', npm: '10.8.2' }
+npm warn EBADENGINE }
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'tr46@7.0.0',
+npm warn EBADENGINE   required: { node: '^22.14.0 || >=24.0.0' },
+npm warn EBADENGINE   current: { node: 'v20.20.2', npm: '10.8.2' }
+npm warn EBADENGINE }
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'undici@8.14.1',
+npm warn EBADENGINE   required: { node: '>=22.19.0' },
+npm warn EBADENGINE   current: { node: 'v20.20.2', npm: '10.8.2' }
+npm warn EBADENGINE }
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'w3c-xmlserializer@6.0.0',
+npm warn EBADENGINE   required: { node: '^22.22.2 || ^24.15.0 || >=26.0.0' },
+npm warn EBADENGINE   current: { node: 'v20.20.2', npm: '10.8.2' }
+npm warn EBADENGINE }
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'whatwg-url@17.3.2',
+npm warn EBADENGINE   required: { node: '^22.14.0 || >=24.0.0' },
+npm warn EBADENGINE   current: { node: 'v20.20.2', npm: '10.8.2' }
+npm warn EBADENGINE }
+
+added 130 packages in 5s
+1/4 building embedded web UI...
+built workbench home.js  950.2 KB -> D:\a\boundlss\boundlss\harness-lite-workbench\com.doubao\workbench\web\home.js
+built local app.js        514.4 KB -> D:\a\boundlss\boundlss\build-src\desktop\web\app.js
+2/4 compiling native resources (icon + manifest)...
+3/4 cargo build --release --offline --bin boundlss (x64)...
+   Compiling boundlss-rust v1.2.1 (D:\a\boundlss\boundlss\build-src\rust)
+warning: method `has_ui_slots` is never used
+  --> src\converter.rs:50:8
+   |
+39 | impl ContributesOut {
+   | ------------------- method in this implementation
+...
+50 |     fn has_ui_slots(&self) -> bool {
+   |        ^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: fields `entry_src` and `data_modules` are never read
+  --> src\converter.rs:73:5
+   |
+67 | struct Analysis {
+   |        -------- fields in this struct
+...
+73 |     entry_src: String,
+   |     ^^^^^^^^^
+...
+93 |     data_modules: Vec<String>,
+   |     ^^^^^^^^^^^^
+   |
+   = note: `Analysis` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: `boundlss-rust` (lib) generated 2 warnings
+    Finished `release` profile [optimized] target(s) in 50.68s
+4/4 assembling boundlss-desktop...
+updated: exe=True loader=False readme=True
+
+Name                Length
+----                ------
+boundlss.exe       2870272
+README.md           117013
+WebView2Loader.dll  195424
+
+
+built boundlss-desktop (rust x64): 3,182,709 bytes total
+packing embedded payload (BLSF)...
+  boundlss.exe: 2870272 bytes
+  WebView2Loader.dll: 195424 bytes
+  README.md: 117013 bytes
+wrote D:\a\boundlss\boundlss\build-src\rust\sfx_payload.bin (3182774 bytes, 3 files)
+compiling single-file self-extractor (rust x64)...
+   Compiling boundlss-rust v1.2.1 (D:\a\boundlss\boundlss\build-src\rust)
+warning: method `has_ui_slots` is never used
+  --> src\converter.rs:50:8
+   |
+39 | impl ContributesOut {
+   | ------------------- method in this implementation
+...
+50 |     fn has_ui_slots(&self) -> bool {
+   |        ^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: fields `entry_src` and `data_modules` are never read
+  --> src\converter.rs:73:5
+   |
+67 | struct Analysis {
+   |        -------- fields in this struct
+...
+73 |     entry_src: String,
+   |     ^^^^^^^^^
+...
+93 |     data_modules: Vec<String>,
+   |     ^^^^^^^^^^^^
+   |
+   = note: `Analysis` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: `boundlss-rust` (lib) generated 2 warnings
+    Finished `release` profile [optimized] target(s) in 21.63s
+built boundlss-self-extract.exe: 3,736,576 bytes
+copied to desktop: C:\Users\runneradmin\Desktop\boundlss-self-extract.exe
+sfx=ca91b7f0e7390f302f2f418314ac56ef48d7a409d608e7977fd00c6a49917762 exe=5976d3eeb475ca5fe6503fe8508ddc8bd5bc39d79ca709b8cb814731fa420308
+https://github.com/289000bithubewwe/boundlss/releases/tag/v1.2.1
+v1.2.0 release not found; skip
+v1.1.0 release not found; skip
+v1.0.0 release not found; skip
+warning: in the working copy of 'boundlss-desktop/README.md', LF will be replaced by CRLF the next time Git touches it
+[main f48cd3d] chore(release): sync 1.2.1 binaries and checksums
+ 4 files changed, 135 insertions(+), 46 deletions(-)
+error: cannot pull with rebase: You have unstaged changes.
+error: Please commit or stash them.
+Exception: D:\a\boundlss\boundlss\.github\ci-release.ps1:7
+Line |
+   7 |  …  ($LASTEXITCODE -ne 0) { throw "$Label failed (exit $LASTEXITCODE)" }
+     |                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+     | sync main before artifacts push failed (exit 128)
