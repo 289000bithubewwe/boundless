@@ -1,0 +1,46 @@
+name: fix-learning-title
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/fix-learning-title.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Patch v1.2.0 title and ci-release field
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+          $repo = '289000bithubewwe/boundlss'
+          $rel = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$repo/releases/tags/v1.2.0"
+          $newName = 'boundlss v1.2.0 · 学习版 — 插件平台 2.0 · MCP 双向桥 · 检查点回滚 · OpenAPI'
+          $payload = @{ name = $newName } | ConvertTo-Json -Depth 5
+          $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+          $updated = Invoke-RestMethod -Method Patch -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $bytes -Uri "https://api.github.com/repos/$repo/releases/$($rel.id)"
+          Write-Host "patched title: $($updated.name)"
+          $p = '.github/ci-release.ps1'
+          $txt = Get-Content -Raw -LiteralPath $p
+          $txt = $txt.Replace('title = $(if ($rel.title -match ''学习版'') { $rel.title } else { $ReleaseTitle })', 'name = $(if ($rel.name -match ''学习版'') { $rel.name } else { $ReleaseTitle })')
+          [System.IO.File]::WriteAllText((Join-Path $PWD $p), $txt, (New-Object System.Text.UTF8Encoding($false)))
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add '.github/ci-release.ps1'
+          if (-not (git diff --cached --quiet)) {
+            git commit -m 'fix(ci): use GitHub release name field for learning edition title'
+            git push origin HEAD:main
+          } else {
+            Write-Host 'ci-release.ps1 already patched'
+          }
