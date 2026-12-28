@@ -16,9 +16,11 @@ Write-Host "release version=$version tag=$tag"
 git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 git fetch --tags --force | Out-Null
-if (git tag -l $tag) {
-  Write-Host "$tag already exists; nothing to publish."
-  exit 0
+$tagExists = [bool](git tag -l $tag)
+if ($tagExists) {
+  Write-Host "$tag already exists; rebuild assets and update release."
+} else {
+  Write-Host "$tag does not exist; create release."
 }
 
 Invoke-Checked 'sync main' { git pull --ff-only origin main }
@@ -127,8 +129,33 @@ $notes = @(
 [System.IO.File]::WriteAllText((Join-Path $root 'release-notes.md'), $notes, (New-Object System.Text.UTF8Encoding($false)))
 
 $title = "无界 boundlss v$version — Rust 原生全栈 AI 工作台底座 · 核心框架 3.1 · 多语言运行时 · 四大底层能力"
-Invoke-Checked 'create release' {
-  gh release create $tag boundlss-self-extract.exe boundlss-desktop/boundlss.exe SHA256SUMS.txt --title $title --notes-file release-notes.md --latest
+if ($tagExists) {
+  Invoke-Checked 'upload release assets' { gh release upload $tag boundlss-self-extract.exe boundlss-desktop/boundlss.exe SHA256SUMS.txt --clobber }
+  Invoke-Checked 'update release' { gh release edit $tag --title $title --notes-file release-notes.md --latest }
+} else {
+  Invoke-Checked 'create release' {
+    gh release create $tag boundlss-self-extract.exe boundlss-desktop/boundlss.exe SHA256SUMS.txt --title $title --notes-file release-notes.md --latest
+  }
+}
+Remove-Item -LiteralPath (Join-Path $root 'release-notes.md') -Force -ErrorAction SilentlyContinue
+
+function Invoke-GitHubApi {
+  param(
+    [string]$Method,
+    [string]$Uri,
+    [object]$Body
+  )
+  $headers = @{
+    Authorization = "Bearer $env:GH_TOKEN"
+    Accept = 'application/vnd.github+json'
+    'X-GitHub-Api-Version' = '2022-11-28'
+  }
+  if ($null -ne $Body) {
+    $json = $Body | ConvertTo-Json -Depth 10
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    return Invoke-RestMethod -Method $Method -Uri $Uri -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $bytes
+  }
+  return Invoke-RestMethod -Method $Method -Uri $Uri -Headers $headers
 }
 
 function Set-ReleaseLearningNote {
@@ -138,12 +165,13 @@ function Set-ReleaseLearningNote {
     [string]$LearningFocus,
     [string]$ReadingOrder
   )
-  $raw = gh release view $ReleaseTag --json title,body 2>$null
-  if ($LASTEXITCODE -ne 0) {
-    Write-Host "$ReleaseTag release not found; skip"
+  $repo = '289000bithubewwe/boundlss'
+  try {
+    $rel = Invoke-GitHubApi -Method Get -Uri "https://api.github.com/repos/$repo/releases/tags/$ReleaseTag"
+  } catch {
+    Write-Host "$ReleaseTag release lookup failed; skip: $($_.Exception.Message)"
     return
   }
-  $rel = $raw | ConvertFrom-Json
   $body = [string]$rel.body
   $marker = '<!-- boundlss-learning-note:v121 -->'
   $body = [regex]::Replace($body, '(?s)<!-- boundlss-learning-note(?::[^>]*)? -->.*?<!-- /boundlss-learning-note -->\r?\n*', '')
@@ -165,17 +193,12 @@ function Set-ReleaseLearningNote {
   ) -join "`n"
 
   $newBody = $block + $body
-  $tmp = Join-Path $root ("release-notes-$ReleaseTag.md")
-  [System.IO.File]::WriteAllText($tmp, $newBody, (New-Object System.Text.UTF8Encoding($false)))
-  try {
-    if ($rel.title -notmatch '学习版') {
-      Invoke-Checked "retitle $ReleaseTag" { gh release edit $ReleaseTag --title $ReleaseTitle }
-    }
-    Invoke-Checked "annotate $ReleaseTag" { gh release edit $ReleaseTag --notes-file $tmp }
-  } finally {
-    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+  $patch = @{
+    title = $(if ($rel.title -match '学习版') { $rel.title } else { $ReleaseTitle })
+    body = $newBody
   }
-  Write-Host "learning note updated for $ReleaseTag"
+  $updated = Invoke-GitHubApi -Method Patch -Uri "https://api.github.com/repos/$repo/releases/$($rel.id)" -Body $patch
+  Write-Host "learning note updated for $ReleaseTag => $($updated.name)"
 }
 
 Set-ReleaseLearningNote -ReleaseTag 'v1.2.0' `
@@ -193,9 +216,9 @@ Set-ReleaseLearningNote -ReleaseTag 'v1.0.0' `
   -LearningFocus '最小可用的 Rust 原生桌面壳：Win32 + WebView2 宿主、内嵌前端资源、本地 HTTP 服务（仅回环 + 本地头/同源守卫）、HTTPS-only 流式代理、系统托盘、单文件自解压安装器（BLSF）；这是“不依赖 .NET / Electron / 常驻 Node，也能把整个工作台装进一个 exe”的起点。' `
   -ReadingOrder '从 `bin/boundlss.rs`、`desktop.rs`、`webview.rs` 看启动链，再读 `server.rs` 与 `proxy.rs` 理解本地服务边界，最后读 `sfx.rs` 与 `pack-sfx.mjs` 理解 BLSF 自解压；对照 v1.1.0 看工具如何从零散接口演进为 ToolHost。'
 
-git add -A -- boundlss-self-extract.exe boundlss-desktop SHA256SUMS.txt
+git add -A
 if (-not (git diff --cached --quiet)) {
-  git commit -m "chore(release): sync $version binaries and checksums"
+  git commit -m "chore(release): sync $version binaries, checksums and learning notes"
   Invoke-Checked 'sync main before artifacts push' { git pull --rebase origin main }
   Invoke-Checked 'push release artifacts' { git push origin HEAD:main }
 }
