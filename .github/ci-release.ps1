@@ -194,7 +194,7 @@ function Set-ReleaseLearningNote {
 
   $newBody = $block + $body
   $patch = @{
-    title = $(if ($rel.title -match '学习版') { $rel.title } else { $ReleaseTitle })
+    name = $(if ($rel.name -match '学习版') { $rel.name } else { $ReleaseTitle })
     body = $newBody
   }
   $updated = Invoke-GitHubApi -Method Patch -Uri "https://api.github.com/repos/$repo/releases/$($rel.id)" -Body $patch
