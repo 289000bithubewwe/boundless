@@ -34,6 +34,23 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $stageLog = Join-Path $env:RUNNER_TEMP 'stage.log'
+          Start-Transcript -Path $stageLog -Force | Out-Null
+          trap {
+            try {
+              $_ | Out-String | Write-Host
+              Stop-Transcript | Out-Null
+              Copy-Item -LiteralPath $stageLog -Destination (Join-Path $PWD 'ci-stage-log.txt') -Force
+              git config user.name 'github-actions[bot]'
+              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+              git checkout -B ci-diagnostics
+              git add -f ci-stage-log.txt
+              git commit -m 'ci: release stage diagnostic log'
+              git push -f origin HEAD:ci-diagnostics
+            } catch { Write-Host "trap failed: $_" }
+            exit 1
+          }
           if (-not (Test-Path -LiteralPath 'release-trigger.txt')) {
             Write-Host 'no release trigger; skip'
             exit 0
@@ -42,19 +59,25 @@ jobs:
           foreach ($line in Get-Content -LiteralPath 'release-trigger.txt') {
             if ($line -match '^\s*([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$') { $meta[$Matches[1]] = $Matches[2] }
           }
+          Write-Host "meta URL=$($meta.URL) METHOD=$($meta.METHOD) SHA256=$($meta.SHA256)"
           if (-not $meta.URL -or -not $meta.SHA256) { throw 'release-trigger.txt requires URL and SHA256' }
           $dest = Join-Path $env:RUNNER_TEMP 'boundlss-payload.tar.gz'
           $curlArgs = @('-fL', '--retry', '3', '--retry-delay', '2', '--max-time', '600', '-o', $dest)
           if ($meta.METHOD -eq 'POST') { $curlArgs += @('-X', 'POST') }
           $curlArgs += $meta.URL
+          Write-Host "curl args: $($curlArgs -join ' ')"
           & curl.exe @curlArgs
+          Write-Host "curl exit=$LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { throw 'payload download failed' }
           $actual = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLower()
+          Write-Host "size=$((Get-Item -LiteralPath $dest).Length) actual=$actual"
           if ($actual -ne $meta.SHA256.ToLower()) { throw "payload checksum mismatch: $actual" }
           & tar.exe -xzf $dest -C $PWD
+          Write-Host "tar exit=$LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { throw 'payload extract failed' }
           Remove-Item -LiteralPath 'release-trigger.txt' -Force
           Remove-Item -LiteralPath $dest -Force
+          Stop-Transcript | Out-Null
           $log = Join-Path $env:RUNNER_TEMP 'ci-log.txt'
           & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PWD '.github\ci-release.ps1') *>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
