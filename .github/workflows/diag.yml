@@ -62,11 +62,8 @@ jobs:
             }
           }
           $lines | Set-Content -LiteralPath $report -Encoding utf8
-          git checkout -- . 2>$null
-          git clean -fdx 2>$null
           Copy-Item -LiteralPath $report -Destination (Join-Path $PWD '.diag-result.txt') -Force
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add .diag-result.txt
-          git commit -m 'ci: v1.5.0 release diagnostic result'
+          git reset 2>$null
+          git add -f .diag-result.txt
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'ci: v1.5.0 release diagnostic result' -- .diag-result.txt
           git push origin HEAD:main
