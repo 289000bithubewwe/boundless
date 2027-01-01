@@ -21,36 +21,46 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Apply payload and run release with log capture
+      - name: Download and extract payload
         shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'boundlss-payload.tar.gz'
+          $s1 = Join-Path $env:RUNNER_TEMP 'stage1.log'
+          $out = & curl.exe -fL --retry 3 --retry-delay 2 --max-time 600 -o $dest -w 'http=%{http_code} size=%{size_download} type=%{content_type}' 'https://filebin.net/boundless-v150-baf11ca82a/boundless-v1.5.0-source.tar.gz' 2>&1
+          $code = $LASTEXITCODE
+          $lines = @('--- download ---', ('curl_exit=' + $code), ($out -join ' | '))
+          if (Test-Path -LiteralPath $dest) {
+            $lines += ('size=' + (Get-Item -LiteralPath $dest).Length)
+            $lines += ('actual=' + (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLower())
+          }
+          & tar.exe -xzf $dest -C $PWD 2>&1 | ForEach-Object { $lines += ('tar: ' + $_) }
+          $lines += ('tar_exit=' + $LASTEXITCODE)
+          $lines | Set-Content -LiteralPath $s1 -Encoding utf8
+          Remove-Item -LiteralPath 'release-trigger.txt' -Force -ErrorAction SilentlyContinue
+          if ($code -ne 0) { exit $code }
+      - name: Run ci-release
+        shell: pwsh
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $false
-          $ErrorActionPreference = 'Continue'
-          $lines = @()
-          $dest = Join-Path $env:RUNNER_TEMP 'boundlss-payload.tar.gz'
-          $lines += '--- download ---'
-          $out = & curl.exe -fL --retry 3 --retry-delay 2 --max-time 600 -o $dest -w 'http=%{http_code} size=%{size_download} type=%{content_type}' 'https://filebin.net/boundless-v150-baf11ca82a/boundless-v1.5.0-source.tar.gz' 2>&1
-          $lines += ('curl_exit=' + $LASTEXITCODE)
-          $lines += ($out -join ' | ')
-          $actual = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLower()
-          $lines += ('actual=' + $actual)
-          $lines += ('size=' + (Get-Item -LiteralPath $dest).Length)
-          & tar.exe -xzf $dest -C $PWD 2>&1 | ForEach-Object { $lines += ('tar: ' + $_) }
-          $lines += ('tar_exit=' + $LASTEXITCODE)
-          Remove-Item -LiteralPath 'release-trigger.txt' -Force -ErrorAction SilentlyContinue
-          Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
           $log = Join-Path $env:RUNNER_TEMP 'ci-log.txt'
-          $lines += '--- ci-release ---'
           & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PWD '.github\ci-release.ps1') *>&1 | Tee-Object -FilePath $log | Out-Null
-          $code = $LASTEXITCODE
-          $lines += ('ci_exit=' + $code)
-          if (Test-Path -LiteralPath $log) {
-            $lines += '--- ci-log tail ---'
-            $lines += Get-Content -LiteralPath $log -Tail 250
-          }
+          "ci_exit=$LASTEXITCODE" | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'stage2.log') -Encoding utf8
+      - name: Upload diagnostic log
+        if: always()
+        shell: pwsh
+        run: |
           $report = Join-Path $env:RUNNER_TEMP 'diag-result.txt'
+          $lines = @()
+          foreach ($f in @('stage1.log','stage2.log','ci-log.txt')) {
+            $p = Join-Path $env:RUNNER_TEMP $f
+            if (Test-Path -LiteralPath $p) {
+              $lines += ('--- ' + $f + ' ---')
+              $lines += Get-Content -LiteralPath $p -Tail 300
+            }
+          }
           $lines | Set-Content -LiteralPath $report -Encoding utf8
           git checkout -- . 2>$null
           git clean -fdx 2>$null
