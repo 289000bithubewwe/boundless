@@ -1,0 +1,45 @@
+name: diag
+
+on:
+  push:
+    paths:
+      - '.github/workflows/diag.yml'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Fetch logs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api repos/289000bithubewwe/boundless/actions/runs/53117579779/logs > /tmp/logs.zip || true
+          ls -la /tmp/logs.zip
+          file /tmp/logs.zip
+          unzip -o /tmp/logs.zip -d /tmp/logs || true
+          python3 - <<'PY' > .diag-log.txt
+import os
+root='/tmp/logs'
+for dp,_,fs in os.walk(root):
+    for f in fs:
+        p=os.path.join(dp,f)
+        print('====',p)
+        try:
+            data=open(p,'rb').read().decode('utf-8','replace')
+            print(data[-8000:])
+        except Exception as e:
+            print('ERR',e)
+PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .diag-log.txt
+          git commit -m 'ci: diagnostics log'
+          git push origin HEAD:main
