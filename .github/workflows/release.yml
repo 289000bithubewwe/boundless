@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: boundlss-release
+  group: boundlss-release-v150
   cancel-in-progress: false
 
 jobs:
