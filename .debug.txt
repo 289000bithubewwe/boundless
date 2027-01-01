@@ -1,0 +1,7 @@
+URL=https://temp.sh/XUvvh/boundless-v1.5.0-source.tar.gz
+curl_version=curl 8.21.0 (Windows) libcurl/8.21.0 Schannel zlib/1.3.2 WinIDN WinLDAP
+curl_exit=0
+curl_out=http=200 size=15348097 type=application/gzip
+file_size=15348097
+sha256=69966ee0465c6311944ba62c3c06c825ad073c112c1614ad08941ebf3d158798
+first4=1F-8B-08-00
