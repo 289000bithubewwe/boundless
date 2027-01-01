@@ -47,7 +47,7 @@ $lines = @("$sfx  boundlss-self-extract.exe", "$exe  boundlss-desktop/boundlss.e
 Write-Host "sfx=$sfx exe=$exe"
 
 $releaseUrl = "https://github.com/289000bithubewwe/boundless/releases/tag/$tag"
-$learningUrl = 'https://github.com/289000bithubewwe/boundless/blob/main/docs/LEARNING_PATH.md'
+https://github.com/289000bithubewwe/boundless/blob/main/docs/LEARNING_PATH.md = 'https://github.com/289000bithubewwe/boundless/blob/main/docs/LEARNING_PATH.md'
 $v121Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1'
 $v120Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0'
 $v110Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0'
@@ -98,7 +98,7 @@ $notes = @(
   "| [v1.1.0 学习版]($v110Url) | 工具内核 | ToolHost 六段链路、五档权限、JobCenter/SSE、审计、运行中心 |",
   "| [v1.0.0 最老学习版]($v100Url) | 最小原生桌面壳 | Win32 + WebView2 + 内嵌前端 + 本地 HTTP + SFX 自解压 |",
   '',
-  '- 📚 **完整学习与开发路线**：[docs/LEARNING_PATH.md]($learningUrl)',
+  '- 📚 **完整学习与开发路线**：[docs/LEARNING_PATH.md](https://github.com/289000bithubewwe/boundless/blob/main/docs/LEARNING_PATH.md)',
   '- 🏛 **老版本档案馆**：[boundless-legacy](https://github.com/289000bithubewwe/boundless-legacy) · 🎓 **学习与源码注解**：[boundless-learn](https://github.com/289000bithubewwe/boundless-learn) · 🧩 **模块拆解**：[boundless-modules](https://github.com/289000bithubewwe/boundless-modules)',
   '- 🎓 学习版源码分支：[learning-edition](https://github.com/289000bithubewwe/boundless/tree/learning-edition)',
   '',
@@ -189,7 +189,7 @@ function Set-ReleaseLearningNote {
     '>',
     "> **建议阅读顺序**：$ReadingOrder",
     '>',
-    "> 📚 完整学习与开发路线：[docs/LEARNING_PATH.md]($learningUrl) · 🏛 老版本档案馆：[boundless-legacy](https://github.com/289000bithubewwe/boundless-legacy) · 🎓 源码注解：[boundless-learn](https://github.com/289000bithubewwe/boundless-learn)",
+    "> 📚 完整学习与开发路线：[docs/LEARNING_PATH.md](https://github.com/289000bithubewwe/boundless/blob/main/docs/LEARNING_PATH.md) · 🏛 老版本档案馆：[boundless-legacy](https://github.com/289000bithubewwe/boundless-legacy) · 🎓 源码注解：[boundless-learn](https://github.com/289000bithubewwe/boundless-learn)",
     '<!-- /boundlss-learning-note -->',
     '',
     ''
