@@ -36,21 +36,26 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $stageLog = Join-Path $env:RUNNER_TEMP 'stage.log'
-          Start-Transcript -Path $stageLog -Force | Out-Null
+          function Push-DiagLog([string]$FileName, [string]$LocalPath, [string]$Message) {
+            $safe = Join-Path $env:RUNNER_TEMP $FileName
+            Copy-Item -LiteralPath $LocalPath -Destination $safe -Force
+            git checkout -- . 2>$null
+            git clean -fdx 2>$null
+            git checkout -B ci-diagnostics
+            Copy-Item -LiteralPath $safe -Destination (Join-Path $PWD $FileName) -Force
+            git add -f $FileName
+            git commit -m $Message
+            git push -f origin HEAD:ci-diagnostics
+          }
           trap {
             try {
               $_ | Out-String | Write-Host
               Stop-Transcript | Out-Null
-              Copy-Item -LiteralPath $stageLog -Destination (Join-Path $PWD 'ci-stage-log.txt') -Force
-              git config user.name 'github-actions[bot]'
-              git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-              git checkout -B ci-diagnostics
-              git add -f ci-stage-log.txt
-              git commit -m 'ci: release stage diagnostic log'
-              git push -f origin HEAD:ci-diagnostics
+              Push-DiagLog 'ci-stage-log.txt' $stageLog 'ci: release stage diagnostic log'
             } catch { Write-Host "trap failed: $_" }
             exit 1
           }
+          Start-Transcript -Path $stageLog -Force | Out-Null
           if (-not (Test-Path -LiteralPath 'release-trigger.txt')) {
             Write-Host 'no release trigger; skip'
             exit 0
@@ -82,12 +87,6 @@ jobs:
           & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PWD '.github\ci-release.ps1') *>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
-            Copy-Item -LiteralPath $log -Destination (Join-Path $PWD 'ci-log.txt') -Force
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git checkout -B ci-diagnostics
-            git add -f ci-log.txt
-            git commit -m 'ci: release diagnostic log'
-            git push -f origin HEAD:ci-diagnostics
+            Push-DiagLog 'ci-log.txt' $log 'ci: release diagnostic log'
             exit $code
           }
