@@ -16,6 +16,17 @@
 - **离线知识包与许可**：完整内置 Apple HIG 原文、modern-web-guidance、demolab、ECC 8 技能（末尾追加 boundlss 适配说明，`skill-comply` 工具名改为 boundlss 原生工具）；来源、固定提交、许可证与修改说明见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
 - **测试与发布物**：新增 `test/v15.test.mjs`（DSH RPC、记忆冻结/会话检索/技能归档恢复、cron 零模型调用预检、评测比较与回滚、`http_fetch` 本机 HTTP、`daily_brief` 去重配额、`transcribe_audio` fake whisper 成功路径、能力状态与对话框 `+` 计划/目标运行时绑定）；全套 10 个测试文件 **106 / 106 通过**，Rust 库单测 **12 / 12 通过**。版本元数据同步为 `1.5.0`（Cargo、health、前端状态与插件运行时）。
 
+### 🌌 boundless 生态仓库（联动入口）
+
+| 仓库 | 内容 |
+| --- | --- |
+| **boundless**（本仓库） | 最新版 v1.5.0 主仓库：Rust 原生桌面工作台 + 完整源码 + Releases 安装包 |
+| [boundless-legacy](https://github.com/289000bithubewwe/boundless-legacy) | 🏛 老版本档案馆：v1.0 → v1.5 版本时间线、工程档案、源码入口与迁移指南 |
+| [boundless-learn](https://github.com/289000bithubewwe/boundless-learn) | 🎓 学习教学与源码注解：9 条源码阅读主线、7 个版本课程、12 个动手练习与自检清单 |
+| [boundless-modules](https://github.com/289000bithubewwe/boundless-modules) | 🧩 模块拆分：31 个 Rust 模块、27 个前端模块、API 面与 Plugin SDK 全图 |
+| [boundless-skills](https://github.com/289000bithubewwe/boundless-skills) | 🎯 技能中枢：单插件自动路由、离线知识包清单与 SKILL.md 创作指南 |
+| [个人主页](https://github.com/289000bithubewwe) | ✨ 作者 GitHub 主页与项目全景 |
+
 ### v1.3.0 更新要点
 
 - **真 `SKILL.md` 技能通道**：`/api/skills/list|catalog|doctor|read|search|route|preflight|install` 与统一的 `skill` 工具；支持 `/apple-design` 等命令展开，大段参考资料在同一会话出现 ≥2 条后续助手消息后折叠为短占位，需要时可重新读取。
