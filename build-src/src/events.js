@@ -33,9 +33,17 @@ import {
   APP_VERSION,
   HERO_SUGGESTIONS,
   getSessionPermissionMode,
+  getGenerationForSession,
+  isGeneratingSession,
+  anyGenerating,
+  activeGenerationSessionIds,
+  beginGeneration,
+  updateGeneration,
+  finishGeneration,
+  resetGeneratingState,
 } from './state.js';
 import { renderApp, renderModal, renderSlashMenu, computeSlash, clearMarkdownCache } from './ui.js';
-import { sessionContextState, runMainTurn, compressContext } from './agent.js';
+import { sessionContextState, runMainTurn, compressContext, runtimeModeInstruction } from './agent.js';
 import { listModelEntries, testConnection, validateProviderSettings, normalizeApiError } from './api.js';
 import { searchRepos, getRepo, getReadme, githubErrorMessage } from './github.js';
 import { createSubagentRun, startStandaloneSubagent, cancelSubagent, deleteSubagentRun, setSubagentUpdateHook } from './subagents.js';
@@ -49,6 +57,9 @@ import {
   preflightPluginFromFolder,
   convertPluginFromFolder,
   upgradePluginFromFolder,
+  preparePluginAiUpgrade,
+  pluginIncompatibilityIssues,
+  pluginAiUpgradePrompt,
   rollbackPluginById,
   removePluginById,
   setPluginEnabled,
@@ -62,6 +73,16 @@ import {
   getPluginToolValue,
   getPluginSlotData,
 } from './plugins.js';
+import {
+  handleKnowledgeAction,
+  setKnowledgeField,
+  autoBindPlanFromTurn,
+  prepareMemoryForTurn,
+  pendingPlanFeedback,
+  syncSessionsToMemory,
+  initKnowledgeAutomation,
+  stopKnowledgeAutomation,
+} from './knowledge.js';
 import {
   initRunCenterOnBoot,
   refreshRunCenter,
@@ -114,6 +135,7 @@ const SETTING_KEYS = [
   'maxSubagents',
   'maxSubagentDepth',
   'subagentModel',
+  'responseStyle',
   'customSystemPrompt',
   'rememberKeys',
   'reasoningEffort',
@@ -132,6 +154,11 @@ const TEXT_EXT = new Set([
   'sh', 'bash', 'bat', 'cmd', 'ps1', 'toml', 'ini', 'cfg', 'conf', 'log', 'sql', 'vue', 'svelte', 'env', 'gitignore',
   'dockerfile', 'makefile', 'gradle', 'properties', 'tex', 'rst', 'proto', 'graphql', 'lua', 'r', 'swift', 'dart',
 ]);
+
+const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif']);
+const MAX_IMAGE_SOURCE_BYTES = 6 * 1024 * 1024;
+const MAX_IMAGE_STORED_BYTES = 1024 * 1024;
+const MAX_WORKSPACE_IMAGE_TOTAL = 3 * 1024 * 1024;
 
 const NUMBER_FIELDS = new Set([
   'temperature',
@@ -385,6 +412,14 @@ function onTimelineFocusOut(e) {
   hideTimelinePreview();
 }
 
+function updateScrollAway(scroller) {
+  if (!scroller || scroller.id !== 'chat-scroll') return;
+  const away = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 220;
+  state.ui.scrollAway = away;
+  const btn = document.getElementById('scroll-bottom-btn');
+  if (btn) btn.hidden = !away;
+}
+
 function renderAll({ forceScroll = false } = {}) {
   if (!appRoot) return;
   const themeSource = state.ui.modal?.type === 'settings' && state.drafts.settings ? state.drafts.settings : state.settings;
@@ -413,6 +448,9 @@ function renderAll({ forceScroll = false } = {}) {
   if (sc2) {
     if (forceScroll || nearBottom) sc2.scrollTop = sc2.scrollHeight;
     else sc2.scrollTop = prevTop;
+    updateScrollAway(sc2);
+  } else {
+    state.ui.scrollAway = false;
   }
   restoreFocus(focus);
   syncChatTimeline();
@@ -461,6 +499,35 @@ function showToast(message, type = 'info', duration = 3200) {
   }, duration);
 }
 
+function flashActionButton(el, label, key = '', resetLabel = '复制') {
+  if (!el || typeof el.querySelector !== 'function') return;
+  if (key) state.ui.flashAction = { key, label };
+  const labelEl = el.querySelector('span');
+  if (labelEl) labelEl.textContent = label;
+  el.classList.add('is-copied');
+  try {
+    clearTimeout(el._flashTimer);
+    el._flashTimer = setTimeout(() => {
+      if (key && state.ui.flashAction?.key === key) state.ui.flashAction = null;
+      const action = key ? key.split(':')[0] : '';
+      const id = key ? key.slice(action.length + 1) : '';
+      let target = el;
+      if (key && appRoot && typeof appRoot.querySelector === 'function') {
+        try {
+          target = appRoot.querySelector(`[data-action="${action}"][data-id="${id}"]`) || el;
+        } catch {
+          target = el;
+        }
+      }
+      target.classList.remove('is-copied');
+      const back = target.querySelector ? target.querySelector('span') : null;
+      if (back) back.textContent = resetLabel;
+    }, 1600);
+  } catch {
+    /* ignore */
+  }
+}
+
 function focusComposer() {
   const el = document.getElementById('composer-input');
   if (!el) return;
@@ -502,9 +569,9 @@ async function copyToClipboard(text) {
 
 /* -------------------------------- Navigation -------------------------------- */
 
-function guardGenerating() {
-  if (state.generating.active) {
-    showToast('正在生成中，请先停止当前回复再切换', 'warn');
+function guardGenerating(message = '正在生成中，请先停止当前回复') {
+  if (anyGenerating()) {
+    showToast(message, 'warn');
     return true;
   }
   return false;
@@ -569,7 +636,6 @@ function resetSlash() {
 }
 
 function goHome() {
-  if (guardGenerating()) return;
   state.activeSessionId = null;
   state.view = 'home';
   state.ui.workspaceEditId = null;
@@ -608,7 +674,6 @@ function startNewSession(mode) {
 }
 
 function goNewSession() {
-  if (guardGenerating()) return;
   state.ui.heroWsOpen = false;
   state.ui.modeMenuOpen = false;
   state.ui.sidebarOpen = false;
@@ -617,8 +682,8 @@ function goNewSession() {
 }
 
 function goView(view) {
-  if (!['skills', 'plugins', 'runCenter', 'github', 'subagents', 'tasks', 'workspace'].includes(view)) return;
-  if (guardGenerating()) return;
+  if (view === 'skills') view = 'plugins';
+  if (!['plugins', 'runCenter', 'github', 'subagents', 'tasks', 'workspace'].includes(view)) return;
   if (state.ui.modal?.type === 'settings') {
     state.ui.modal = null;
     state.drafts.settings = null;
@@ -654,13 +719,173 @@ function openPluginInstallModal() {
   setTimeout(() => document.getElementById('plugin-install-path')?.focus(), 30);
 }
 
-function openPluginUpgradeModal(id) {
-  const p = (state.plugins || []).find((x) => x.id === id);
-  if (!p) return;
-  state.drafts.pluginInstall = { mode: 'upgrade', id, name: p.name || p.id, path: '', error: '', busy: false, picking: false, preflight: null, preflightPath: '', preflighting: false };
-  state.ui.modal = { type: 'plugin-install' };
+const PLUGIN_UPGRADE_WORKSPACE_INSTRUCTIONS =
+  '本工作区是 boundlss 插件 AI 自动升级的暂存副本，只允许修改当前工作区内的插件文件。保持插件 id 不变；优先升级到原生清单 v2 并修复所有版本或兼容性问题。不要访问或修改工作区外的已安装插件目录。完成后由 boundlss 自动预检、备份并安装升级；失败会保留旧版本。';
+
+function pluginUpgradeWorkspaceFor(folderPath, suggestedName) {
+  const normalizePath = (value) => String(value || '').trim().replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+  const target = normalizePath(folderPath);
+  return (state.workspaces || []).find((w) => w && normalizePath(w.folderPath) === target) || null;
+}
+
+async function startPluginAiUpgrade(id) {
+  if (!id) return;
+  if (!isLocal()) {
+    showToast('仅桌面版支持把插件发送到工作区让 AI 自动升级', 'warn', 3600);
+    return;
+  }
+  const plugin = (state.plugins || []).find((p) => p.id === id);
+  if (!plugin) {
+    showToast('插件不存在或已被移除', 'error', 3000);
+    return;
+  }
+  const issues = pluginIncompatibilityIssues(plugin);
+  if (!issues.length) {
+    showToast('当前插件未检测到版本或兼容性问题，无需升级', 'info', 3000);
+    return;
+  }
+  let prep;
+  try {
+    prep = await preparePluginAiUpgrade(id);
+  } catch (err) {
+    showToast(`准备升级工作区失败：${String(err?.message || err).slice(0, 110)}`, 'error', 4600);
+    return;
+  }
+  const stagePath = String(prep?.workspaceFolder || '').trim();
+  if (!stagePath) {
+    showToast('准备升级工作区失败：未返回工作区目录', 'error', 4200);
+    return;
+  }
+  let ws = pluginUpgradeWorkspaceFor(stagePath, prep.workspaceName);
+  if (!ws) {
+    ws = createWorkspace(
+      String(prep.workspaceName || `插件 AI 升级 · ${plugin.name || id}`).slice(0, 60),
+      `AI 自动升级插件「${plugin.name || id}」的暂存工作区；修改完成后由 boundlss 预检并自动升级。`,
+      stagePath,
+    );
+    ws.instructions = PLUGIN_UPGRADE_WORKSPACE_INSTRUCTIONS;
+    state.workspaces.push(ws);
+  } else if (!ws.instructions) {
+    ws.instructions = PLUGIN_UPGRADE_WORKSPACE_INSTRUCTIONS;
+  }
+  state.activeWorkspaceId = ws.id;
+  if (!Array.isArray(state.expandedWorkspaceIds)) state.expandedWorkspaceIds = [];
+  if (!state.expandedWorkspaceIds.includes(ws.id)) state.expandedWorkspaceIds.push(ws.id);
+  const freshPlugin = { ...plugin, preflight: prep.preflight || plugin.preflight, compat: prep.compat || plugin.compat };
+  const prompt = pluginAiUpgradePrompt(freshPlugin, prep);
+  const session = createSession({
+    workspaceId: ws.id,
+    title: `AI 升级插件：${plugin.name || id}`.slice(0, 80),
+    mode: 'code',
+    tools: { github: false, subagents: false },
+    permissionMode: 'workspaceWrite',
+    activate: true,
+  });
+  session.aiUpgrade = {
+    pluginId: id,
+    pluginName: plugin.name || id,
+    stagePath,
+    phase: 'pending',
+    createdAt: nowMs(),
+    updatedAt: nowMs(),
+  };
+  state.ui.sidebarOpen = false;
+  state.ui.heroWsOpen = false;
+  state.ui.modeMenuOpen = false;
+  state.ui.modal = null;
+  if (state.ui.modelMenu) state.ui.modelMenu.open = false;
+  resetSlash();
   scheduleRender({ immediate: true });
-  setTimeout(() => document.getElementById('plugin-install-path')?.focus(), 30);
+  if (!providerReady()) {
+    session.draft = prompt;
+    session.updatedAt = nowMs();
+    scheduleRender({ immediate: true });
+    try { runtime.platform?.saveNow?.(); } catch { /* ignore */ }
+    showToast('已发送到工作区：尚未连接 AI，升级任务已放入输入框，连接模型后发送即可自动升级', 'warn', 5600);
+    return;
+  }
+  showToast('已发送到工作区，等待连接的 AI 自动升级插件…', 'info', 2800);
+  await runTurn(session, prompt);
+}
+
+async function finishPluginAiUpgrade(session) {
+  const meta = session?.aiUpgrade;
+  if (!meta || !meta.stagePath || meta.phase === 'applied' || meta.phase === 'applying') return;
+  meta.phase = 'applying';
+  meta.updatedAt = nowMs();
+  scheduleRender({ immediate: true });
+  const pushNotice = (text) => {
+    session.messages.push({
+      id: uid('m'),
+      type: 'assistant',
+      content: text,
+      createdAt: nowMs(),
+      model: 'boundlss 自动升级',
+      autoUpgradeNotice: true,
+    });
+    session.updatedAt = nowMs();
+  };
+  const fail = (text, toastText) => {
+    meta.phase = 'failed';
+    meta.error = text;
+    meta.updatedAt = nowMs();
+    pushNotice(text);
+    showToast(toastText || text.slice(0, 96), 'error', 5200);
+    scheduleRender({ immediate: true });
+    try { runtime.platform?.saveNow?.(); } catch { /* ignore */ }
+  };
+  let pf;
+  try {
+    pf = await preflightPluginFromFolder(meta.stagePath);
+  } catch (err) {
+    fail(`【插件自动升级】预检暂存目录失败，旧版本未改动。\n\n${String(err?.message || err)}\n\n请继续在本会话回复错误信息，让 AI 修正后再次自动升级。`, '插件自动升级：预检暂存目录失败');
+    return;
+  }
+  const installable = pf && (pf.installable === true || (pf.installable === undefined && pf.preflight?.installable === true));
+  if (!installable) {
+    const reason = pluginPreflightText(pf) || pf?.summary || '插件预检未通过';
+    fail(
+      `【插件自动升级】AI 已完成本轮处理，但升级预检未通过，旧版本保持不变。\n\n${reason}\n\n可以继续在本会话回复，让 AI 修正后再次自动预检和升级。`,
+      '插件自动升级预检未通过，旧版本已保留',
+    );
+    return;
+  }
+  if (pf.id && pf.id !== meta.pluginId) {
+    fail(
+      `【插件自动升级】升级预检失败：AI 修改了插件 ID（应为 "${meta.pluginId}"，实际为 "${pf.id}"），旧版本保持不变。\n\n请继续在本会话回复，要求 AI 保持插件 ID 不变后再次自动升级。`,
+      '插件自动升级失败：插件 ID 必须保持不变',
+    );
+    return;
+  }
+  try {
+    const res = await upgradePluginFromFolder(meta.pluginId, meta.stagePath);
+    if (res?.rolledBack) {
+      fail(
+        `【插件自动升级】新版本已通过预检，但激活失败，已自动回滚到旧版本，插件仍可继续使用。\n\n失败原因：${res.rollbackReason || '新版本启动失败'}\n\n请继续在本会话回复，让 AI 修正后再次自动升级。`,
+        '新版本激活失败，已自动回滚旧版本',
+      );
+      return;
+    }
+    const nextName = res?.name || meta.pluginName || meta.pluginId;
+    const nextVersion = res?.version || '';
+    meta.phase = 'applied';
+    meta.error = '';
+    meta.appliedAt = nowMs();
+    meta.version = nextVersion;
+    meta.updatedAt = nowMs();
+    pushNotice(
+      `【插件自动升级】插件「${nextName}」已自动升级${nextVersion ? `到 v${nextVersion}` : ''}，预检通过并已重新加载生效。\n\n旧版本已自动备份，可在插件页查看历史或回滚。`,
+    );
+    showToast(`AI 已自动升级插件「${nextName}」${nextVersion ? ` v${nextVersion}` : ''} 并生效`, 'success', 4600);
+  } catch (err) {
+    fail(
+      `【插件自动升级】升级安装失败，旧版本保持不变。\n\n${String(err?.message || err)}\n\n请继续在本会话回复，让 AI 修正后再次自动升级。`,
+      '插件自动升级安装失败，旧版本已保留',
+    );
+    return;
+  }
+  scheduleRender({ immediate: true });
+  try { runtime.platform?.saveNow?.(); } catch { /* ignore */ }
 }
 
 function openPluginConvertModal(sourcePath = '') {
@@ -1079,7 +1304,7 @@ async function installOfficialExample(exampleId) {
   if (!exampleId) return;
   try {
     const meta = await installExamplePlugin(exampleId);
-    showToast(`已植入官方示例「${meta.name || meta.id}」`, 'success', 3000);
+    showToast(meta.updated ? `已升级官方示例「${meta.name || meta.id}」` : `已植入官方示例「${meta.name || meta.id}」`, 'success', 3000);
   } catch (err) {
     const msg = err?.message || String(err);
     showToast(/已存在/.test(msg) ? '该官方示例已经植入过了，可在下方直接启用或升级' : msg, /已存在/.test(msg) ? 'warn' : 'error', 3600);
@@ -1204,7 +1429,6 @@ async function reloadPluginWithToast(id) {
 function openWorkspaceView(id) {
   const w = state.workspaces.find((x) => x.id === id);
   if (!w) return;
-  if (guardGenerating()) return;
   state.ui.workspaceEditId = id;
   ensureWorkspaceDraft(id);
   if (!state.expandedWorkspaceIds.includes(id)) state.expandedWorkspaceIds.push(id);
@@ -1221,6 +1445,16 @@ const TOOL_SHORT = {
   github_search_issues: 'GitHub Issue 搜索',
   spawn_subagent: '派发子智能体',
   spawn_subagents: '并行派发子智能体',
+  memory: '长期记忆',
+  session_search: '本地会话检索',
+  plan_canvas: '计划画布',
+  cron: '定时任务',
+  document_convert: '文档转 Markdown',
+  solver: '本地求解器',
+  writing_voice_stats: '文风体检',
+  http_fetch: '受控网络抓取',
+  transcribe_audio: '本地语音转写',
+  daily_brief: '每日简报',
 };
 
 /* --------------------------------- Settings --------------------------------- */
@@ -1261,14 +1495,63 @@ function draftToCandidate(d) {
   return cand;
 }
 
+async function loadPerfReport({ silent = false } = {}) {
+  if (!isLocal() || state.ui.perfLoading === 'bench') return;
+  state.ui.perfLoading = 'report';
+  scheduleRender();
+  try {
+    const res = await fetch('/api/perf/report', { headers: { 'X-Boundlss-Local': '1' } });
+    const d = await res.json().catch(() => null);
+    if (res.ok && d?.ok) {
+      state.ui.perfReport = d;
+      if (d.lastBenchmark && d.lastBenchmark.ok) state.ui.perfBench = d.lastBenchmark;
+    } else if (!silent) {
+      showToast(d?.error || '性能报告读取失败', 'warn', 3600);
+    }
+  } catch (err) {
+    if (!silent) showToast(`性能报告读取失败：${String(err?.message || err).slice(0, 80)}`, 'warn', 3600);
+  } finally {
+    state.ui.perfLoading = false;
+    scheduleRender();
+  }
+}
+
+async function runPerfBenchmark() {
+  if (!isLocal() || state.ui.perfLoading) return;
+  state.ui.perfLoading = 'bench';
+  scheduleRender({ immediate: true });
+  try {
+    const res = await fetch('/api/perf/bench', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Boundlss-Local': '1' },
+      body: JSON.stringify({ iterations: 20000, warmup: 2000 }),
+    });
+    const d = await res.json().catch(() => null);
+    if (res.ok && d?.ok) {
+      state.ui.perfBench = d;
+      if (state.ui.perfReport) state.ui.perfReport = { ...state.ui.perfReport, lastBenchmark: d };
+      showToast('微基准完成', 'success', 1800);
+    } else {
+      showToast(d?.error || '微基准运行失败', 'warn', 4200);
+    }
+  } catch (err) {
+    showToast(`微基准运行失败：${String(err?.message || err).slice(0, 80)}`, 'warn', 4200);
+  } finally {
+    state.ui.perfLoading = false;
+    scheduleRender();
+  }
+}
+
 function openSettings(tab = 'model') {
-  state.ui.settingsTab = tab || 'model';
+  state.ui.settingsTab = tab === 'knowledge' ? 'model' : tab || 'model';
   if (state.ui.settingsTab === 'archive') state.ui.archiveQuery = '';
   state.drafts.settings = makeSettingsDraft(state.settings);
   state.ui.modal = { type: 'settings' };
   if (state.ui.modelMenu) state.ui.modelMenu.open = false;
   state.ui.permissionMenuOpen = false;
+  state.ui.composerPlusOpen = false;
   if (state.ui.settingsTab === 'mcp' && isLocal()) void loadMcp({ silent: true });
+  if (state.ui.settingsTab === 'about' && isLocal()) void loadPerfReport({ silent: true });
   scheduleRender({ immediate: true });
   if (String(state.settings.apiKey || '').trim()) {
     const d = state.drafts.settings;
@@ -1297,6 +1580,7 @@ function closeModal() {
     state.ui.settingsTab = prev.returnTo.tab || 'archive';
     state.ui.modal = { type: 'settings' };
     if (state.ui.settingsTab === 'mcp' && isLocal()) void loadMcp({ silent: true });
+    if (state.ui.settingsTab === 'about' && isLocal()) void loadPerfReport({ silent: true });
   } else {
     state.drafts.settings = null;
   }
@@ -1328,12 +1612,12 @@ function applyPermissionMode(mode, scope) {
 function requestPermissionMode(mode, scope) {
   const next = normalizePermissionMode(mode, '');
   if (!next) return;
-  if (state.generating.active) {
-    showToast('生成过程中不能切换权限模式', 'warn');
-    return;
-  }
   const session = scope === 'session' ? getActiveSession() : null;
   if (scope === 'session' && !session) return;
+  if (session && isGeneratingSession(session.id)) {
+    showToast('该会话正在生成，停止或完成后再切换权限模式', 'warn');
+    return;
+  }
   const current = normalizePermissionMode(session ? getSessionPermissionMode(session) : getSessionPermissionMode(null));
   if (current === next) {
     // Already on this tier: keep the menu open so several tiers can be tried in a row.
@@ -1942,7 +2226,7 @@ function applyBackupImport(content) {
     state.drafts.exportText = null;
     state.drafts.rename = null;
     state.heroDraft = '';
-    state.generating = { active: false, sessionId: null, messageId: null, abort: null, phase: '' };
+    resetGeneratingState();
     clearMarkdownCache();
     scheduleRender({ immediate: true });
     if (isLocal()) void syncPlugins().catch(() => {});
@@ -1960,6 +2244,14 @@ function applyBackupImport(content) {
 }
 
 function resetAllData() {
+  for (const sessionId of activeGenerationSessionIds()) {
+    const run = getGenerationForSession(sessionId);
+    try {
+      run?.abort?.abort();
+    } catch {
+      /* ignore */
+    }
+  }
   const fresh = createInitialState();
   Object.assign(state, fresh);
   if (isLocal()) state.settings.rememberKeys = true;
@@ -2003,6 +2295,122 @@ async function handleOpenLink(url) {
 
 /* ---------------------------------- Files ----------------------------------- */
 
+function isImageFile(file) {
+  const type = String(file?.type || '').toLowerCase();
+  if (type.startsWith('image/') && !type.includes('svg')) return true;
+  const name = String(file?.name || '').toLowerCase();
+  const ext = name.includes('.') ? name.split('.').pop() : '';
+  return IMAGE_EXT.has(ext);
+}
+
+function imageMimeFor(file, dataUrl) {
+  const type = String(file?.type || '').toLowerCase();
+  if (type.startsWith('image/') && !type.includes('svg')) return type;
+  const m = /^data:(image\/[a-z0-9.+-]+);/i.exec(String(dataUrl || ''));
+  if (m) return m[1].toLowerCase();
+  const name = String(file?.name || '').toLowerCase();
+  const ext = name.includes('.') ? name.split('.').pop() : '';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  return `image/${ext || 'png'}`;
+}
+
+function readFileDataUrl(file) {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      try {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error || new Error('读取失败'));
+        reader.readAsDataURL(file);
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+  if (file && typeof file.arrayBuffer === 'function' && typeof btoa === 'function') {
+    return Promise.resolve(file.arrayBuffer()).then((buf) => {
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      const mime = imageMimeFor(file);
+      return `data:${mime};base64,${btoa(binary)}`;
+    });
+  }
+  return Promise.reject(new Error('当前环境不支持读取图片'));
+}
+
+function dataUrlBytes(dataUrl) {
+  const s = String(dataUrl || '');
+  const idx = s.indexOf(',');
+  const b64 = idx >= 0 ? s.slice(idx + 1) : s;
+  return Math.max(0, Math.floor((b64.length * 3) / 4));
+}
+
+function loadImageElement(dataUrl) {
+  return new Promise((resolve, reject) => {
+    if (typeof Image === 'undefined') {
+      reject(new Error('当前环境不支持图片压缩'));
+      return;
+    }
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('图片解码失败'));
+    img.src = dataUrl;
+  });
+}
+
+async function prepareImageData(file) {
+  const original = await readFileDataUrl(file);
+  if (!/^data:image\//i.test(String(original || ''))) throw new Error('不是有效的图片');
+  let dataUrl = original;
+  let mime = imageMimeFor(file, original);
+  let width = 0;
+  let height = 0;
+  const originalBytes = dataUrlBytes(dataUrl);
+  const isGif = mime === 'image/gif';
+  if (originalBytes > 320 * 1024 && !isGif) {
+    try {
+      const img = await loadImageElement(original);
+      width = Number(img.naturalWidth || img.width) || 0;
+      height = Number(img.naturalHeight || img.height) || 0;
+      const maxEdge = 1280;
+      const scale = width && height ? Math.min(1, maxEdge / Math.max(width, height)) : 1;
+      const w = Math.max(1, Math.round(width * scale || 1280));
+      const h = Math.max(1, Math.round(height * scale || 1280));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, w, h);
+        let out = '';
+        try {
+          out = canvas.toDataURL('image/webp', 0.82);
+        } catch {
+          out = '';
+        }
+        if (!out || !/^data:image\/webp/i.test(out) || dataUrlBytes(out) > MAX_IMAGE_STORED_BYTES) {
+          try {
+            out = canvas.toDataURL('image/jpeg', 0.82);
+          } catch {
+            out = '';
+          }
+        }
+        if (out && /^data:image\//i.test(out) && dataUrlBytes(out) < originalBytes) {
+          dataUrl = out;
+          mime = /^data:(image\/[a-z0-9.+-]+);/i.exec(out)?.[1]?.toLowerCase() || mime;
+        }
+      }
+    } catch {
+      // 无法在现代浏览器 canvas 中解码时保留原图，由大小上限兜底。
+    }
+  }
+  const storedBytes = dataUrlBytes(dataUrl);
+  if (storedBytes > MAX_IMAGE_STORED_BYTES) throw new Error('图片过大（压缩后仍超过 1MB）');
+  return { dataUrl, mime, width, height, storedBytes };
+}
+
 function readFileText(file) {
   if (file && typeof file.text === 'function') return file.text();
   return new Promise((resolve, reject) => {
@@ -2018,6 +2426,7 @@ function readFileText(file) {
 }
 
 function isTextFile(file) {
+  if (isImageFile(file)) return false;
   const type = String(file.type || '');
   if (type.startsWith('text/')) return true;
   if (['application/json', 'application/xml', 'application/javascript', 'application/x-yaml'].includes(type)) return true;
@@ -2049,8 +2458,57 @@ async function addFilesToWorkspace(fileList, workspaceId) {
   let updated = 0;
   const errors = [];
   for (const file of files) {
-    if (!isTextFile(file)) {
+    const existing = ws.files.find((f) => f.name === file.name);
+    const image = isImageFile(file);
+    if (!image && !isTextFile(file)) {
       errors.push(`${file.name}（不支持的文件类型）`);
+      continue;
+    }
+    if (!existing && ws.files.length >= 40) {
+      errors.push('工作区资料已达 40 个上限');
+      break;
+    }
+    if (image) {
+      if (Number(file.size) > MAX_IMAGE_SOURCE_BYTES) {
+        errors.push(`${file.name}（图片超过 6MB）`);
+        continue;
+      }
+      let img;
+      try {
+        img = await prepareImageData(file);
+      } catch (err) {
+        errors.push(`${file.name}（${err?.message || '图片读取失败'}）`);
+        continue;
+      }
+      const currentImageBytes = (ws.files || [])
+        .filter((f) => f.id !== existing?.id && (f.kind === 'image' || f.dataUrl))
+        .reduce((n, f) => n + (Number(f.storedBytes) || dataUrlBytes(f.dataUrl)), 0);
+      if (currentImageBytes + img.storedBytes > MAX_WORKSPACE_IMAGE_TOTAL) {
+        errors.push(`${file.name}（工作区图片总容量约 3MB，已超出）`);
+        continue;
+      }
+      const entry = {
+        id: existing?.id || uid('file'),
+        kind: 'image',
+        name: String(file.name || '未命名图片').slice(0, 120),
+        size: Number(file.size) || img.storedBytes,
+        storedBytes: img.storedBytes,
+        mime: img.mime,
+        dataUrl: img.dataUrl,
+        width: img.width || existing?.width || 0,
+        height: img.height || existing?.height || 0,
+        chars: 0,
+        content: '',
+        addedAt: nowMs(),
+      };
+      if (existing) {
+        Object.assign(existing, entry);
+        replaced++;
+      } else {
+        ws.files.push(entry);
+        added++;
+      }
+      updated++;
       continue;
     }
     if (Number(file.size) > 200 * 1024) {
@@ -2064,13 +2522,9 @@ async function addFilesToWorkspace(fileList, workspaceId) {
       errors.push(`${file.name}（读取失败）`);
       continue;
     }
-    const existing = ws.files.find((f) => f.name === file.name);
-    if (!existing && ws.files.length >= 40) {
-      errors.push('工作区资料已达 40 个上限');
-      break;
-    }
     const entry = {
       id: existing?.id || uid('file'),
+      kind: 'text',
       name: String(file.name || '未命名文件').slice(0, 120),
       size: Number(file.size) || content.length,
       chars: content.length,
@@ -2277,8 +2731,8 @@ function quoteSubagent(id) {
 async function manualCompress() {
   const session = getActiveSession();
   if (!session) return;
-  if (state.generating.active) {
-    showToast('正在生成中，请先停止当前回复', 'warn');
+  if (isGeneratingSession(session.id)) {
+    showToast('该会话正在生成中，请先停止当前回复或切换其他会话', 'warn');
     return;
   }
   if (busyCompress) return;
@@ -2288,7 +2742,6 @@ async function manualCompress() {
     return;
   }
   busyCompress = true;
-  state.generating.phase = '正在压缩上下文…';
   scheduleRender({ immediate: true });
   try {
     const res = await compressContext({ session, settings: state.settings, auto: false, protectedIds: [] });
@@ -2327,48 +2780,142 @@ function quoteForMessage(msg) {
   });
 }
 
+function sessionRunVisible(sessionId) {
+  return state.view === 'chat' && state.activeSessionId === sessionId && !state.ui.modal;
+}
+
 async function runTurn(session, text, options = {}) {
   const controller = new AbortController();
-  state.generating = { active: true, sessionId: session.id, messageId: null, abort: controller, phase: '正在连接模型…' };
+  const run = beginGeneration(session.id, controller);
+  const runtimeMode = options.runtimeMode === 'plan' || options.runtimeMode === 'goal' ? options.runtimeMode : '';
+  if (runtimeMode === 'goal' && String(text || '').trim()) {
+    const now = nowMs();
+    session.goal = { text: String(text).trim().slice(0, 4000), createdAt: now, updatedAt: now };
+  }
+  const runtimeNote = runtimeModeInstruction(runtimeMode);
   const phaseTimer = setInterval(() => {
-    if (!state.generating.active || state.generating.sessionId !== session.id) return;
-    const msg = (session.messages || []).find((m) => m.id === state.generating.messageId);
-    if (!msg) return;
-    const running = (msg.toolEvents || []).find((t) => t.status === 'running');
-    if (running) state.generating.phase = `正在执行 ${TOOL_SHORT[running.name] || '工具'}…`;
-    else if (msg.content) state.generating.phase = '正在生成回复…';
-    else if (msg.reasoning) state.generating.phase = '正在深度思考…';
-    else state.generating.phase = '正在连接模型…';
+    const activeRun = getGenerationForSession(session.id);
+    if (!activeRun) return;
+    const msg =
+      (session.messages || []).find((m) => m.id === activeRun.messageId) ||
+      [...(session.messages || [])].reverse().find((m) => m.type === 'assistant' && m.streaming);
+    if (msg) {
+      const running = (msg.toolEvents || []).find((t) => t.status === 'running');
+      if (running) activeRun.phase = `正在执行 ${TOOL_SHORT[running.name] || '工具'}…`;
+      else if (msg.content) activeRun.phase = '正在生成回复…';
+      else if (msg.reasoning) activeRun.phase = '正在深度思考…';
+      else activeRun.phase = '正在连接模型…';
+      updateGeneration(session.id, { phase: activeRun.phase });
+      if (sessionRunVisible(session.id)) scheduleRender();
+    }
   }, 500);
-  scheduleRender({ immediate: true, forceScroll: true });
+  scheduleRender({ immediate: true, forceScroll: state.activeSessionId === session.id });
   let result;
+  let imagesDropped = false;
+  const runOnce = (userText, memoryNote, turnRuntimeNote = '', turnRuntimeMode = '') =>
+    runMainTurn({
+      session,
+      userText,
+      signal: controller.signal,
+      quote: userText === text ? options.quote || null : null,
+      continueLast: !!options.continueLast && userText === text,
+      memoryNote,
+      runtimeNote: turnRuntimeNote,
+      runtimeMode: turnRuntimeMode,
+      onUpdate: () => {
+        if (sessionRunVisible(session.id)) scheduleRender();
+      },
+    }).then((r) => {
+      if (r?.imagesDropped) imagesDropped = true;
+      return r;
+    });
   try {
-    result = await runMainTurn({ session, userText: text, signal: controller.signal, quote: options.quote || null, onUpdate: () => scheduleRender() });
+    let memoryNote = '';
+    if (!options.cronRun) {
+      try {
+        const memory = await prepareMemoryForTurn(session, session.workspaceId || '');
+        if (memory.text) {
+          session.memorySnapshotText = memory.text;
+          if (!session.memorySnapshotAt) session.memorySnapshotAt = nowMs();
+        }
+        if (memory.changedText) {
+          memoryNote = `【长期记忆已变更（仅影响后续上下文；未审核条目不是可执行策略）】\n${memory.changedText}`;
+        }
+      } catch {
+        /* memory snapshot is optional */
+      }
+    }
+    result = await runOnce(text, memoryNote, runtimeNote, runtimeMode);
+    // Plan Canvas: push unresolved annotations / request-changes back to the main agent (max 3 rounds).
+    let planRounds = 0;
+    while (!options.cronRun && result?.status === 'done' && planRounds < 3) {
+      const fb = await pendingPlanFeedback(session);
+      if (!fb.shouldBlock || session.lastPlanFeedbackSig === fb.signature) break;
+      session.lastPlanFeedbackSig = fb.signature;
+      planRounds++;
+      showToast(`计划有待处理反馈，已自动推回主智能体（第 ${planRounds} 轮）`, 'info', 2800);
+      scheduleRender({ immediate: true, forceScroll: state.activeSessionId === session.id });
+      const feedbackText = `【Plan Canvas 自动反馈】计划 ${fb.planId} 有待处理批注或修改要求。请先调用 plan_canvas(action="get", id="${fb.planId}") 查看，按反馈逐条处理（可 resolve 已处理批注或 update 正文），然后向用户汇报。\n${fb.feedbackText}`;
+      result = await runOnce(feedbackText, '');
+    }
+    // Runtime binding: “计划” replies become a local Plan Canvas bound to this session even when
+    // the model has no tools (chat/readOnly mode) or skipped calling plan_canvas explicitly.
+    if (!options.cronRun && result?.status === 'done') {
+      if (runtimeMode === 'plan') {
+        const finalMsg = (session.messages || []).find((m) => m.id === result.messageId);
+        if (finalMsg && String(finalMsg.content || '').trim() && !finalMsg.planCard?.id) {
+          const bound = await autoBindPlanFromTurn(session, { userText: text, assistantText: finalMsg.content });
+          if (bound.ok) {
+            finalMsg.planCard = {
+              id: bound.planId,
+              title: bound.plan?.title || '',
+              version: Math.max(1, Number(bound.plan?.version) || 1),
+            };
+            showToast('已自动保存并绑定计划到当前会话', 'success', 2600);
+            scheduleRender({ immediate: true, forceScroll: sessionRunVisible(session.id) });
+          } else if (!bound.skipped) {
+            showToast(`计划已输出，但保存到 Plan Canvas 失败：${String(bound.error || '').slice(0, 70)}`, 'warn', 4200);
+          }
+        }
+      } else if (runtimeMode === 'goal') {
+        showToast('目标已绑定到当前会话', 'success', 2200);
+      }
+    }
   } catch (err) {
     result = { status: 'error', error: err?.message || '未知错误' };
   }
   clearInterval(phaseTimer);
-  if (state.generating.abort === controller) {
-    state.generating = { active: false, sessionId: null, messageId: null, abort: null, phase: '' };
-  }
+  finishGeneration(session.id, controller);
   if (result.status === 'error') {
     showToast(`生成失败：${String(result.error || '').slice(0, 90)}`, 'error', 4800);
   } else if (result.status === 'stopped') {
     showToast('已停止生成', 'info', 2200);
   }
-  scheduleRender({ immediate: true, forceScroll: true });
+  if (imagesDropped) {
+    showToast('当前模型接口不支持图片输入，已自动跳过工作区图片，仅使用文字内容继续', 'warn', 5400);
+  }
+  const visibleNow = state.view === 'chat' && state.activeSessionId === session.id;
+  scheduleRender({ immediate: true, forceScroll: visibleNow });
   try {
     runtime.platform?.saveNow?.();
   } catch {
     /* ignore */
   }
+  if (result.status === 'done' && !options.cronRun) syncSessionsToMemory();
+  if (result.status === 'done' && session.aiUpgrade && session.aiUpgrade.phase !== 'applied') {
+    try {
+      await finishPluginAiUpgrade(session);
+    } catch (err) {
+      session.aiUpgrade.phase = 'failed';
+      session.aiUpgrade.error = String(err?.message || err);
+      showToast(`插件自动升级异常：${session.aiUpgrade.error.slice(0, 100)}`, 'error', 4800);
+      scheduleRender({ immediate: true });
+    }
+  }
+  return result;
 }
 
 async function sendFromHero() {
-  if (state.generating.active) {
-    showToast('正在生成中，请先停止当前回复', 'warn');
-    return;
-  }
   const text = String(state.heroDraft || '').trim();
   if (!text) return;
   if (!providerReady()) {
@@ -2386,22 +2933,26 @@ async function sendFromHero() {
     activate: true,
   });
   session.titleEdited = false;
+  const runtimeMode = state.heroComposerMode === 'plan' || state.heroComposerMode === 'goal' ? state.heroComposerMode : '';
   state.heroDraft = '';
+  state.heroComposerMode = '';
   session.draft = '';
+  session.draftMode = '';
   resetSlash();
   state.ui.sidebarOpen = false;
   state.ui.heroWsOpen = false;
   state.ui.modeMenuOpen = false;
-  await runTurn(session, text);
+  state.ui.composerPlusOpen = false;
+  await runTurn(session, text, { runtimeMode });
 }
 
 async function sendFromChat() {
-  if (state.generating.active) {
-    showToast('正在生成中，请先停止当前回复', 'warn');
-    return;
-  }
   const session = getActiveSession();
   if (!session) return;
+  if (isGeneratingSession(session.id)) {
+    showToast('该会话正在生成中，请等待完成或先停止当前回复', 'warn');
+    return;
+  }
   if (session.archived) {
     showToast('该对话已归档，恢复后才能继续对话', 'warn', 3000);
     return;
@@ -2414,29 +2965,54 @@ async function sendFromChat() {
     return;
   }
   const pendingQuote = session.quote && String(session.quote.text || '').trim() ? normalizeMessageQuote(session.quote) : null;
+  const runtimeMode = session.draftMode === 'plan' || session.draftMode === 'goal' ? session.draftMode : '';
   session.draft = '';
+  session.draftMode = '';
   session.quote = null;
   state.ui.modeMenuOpen = false;
+  state.ui.composerPlusOpen = false;
   resetSlash();
-  await runTurn(session, text, { quote: pendingQuote });
+  await runTurn(session, text, { quote: pendingQuote, runtimeMode });
 }
 
 function stopGeneration() {
-  if (state.generating.abort) {
-    state.generating.phase = '正在停止…';
-    try {
-      state.generating.abort.abort();
-    } catch {
-      /* ignore */
-    }
-    scheduleRender({ immediate: true });
+  const session = getActiveSession();
+  const run = session ? getGenerationForSession(session.id) : null;
+  if (!run?.abort) return;
+  run.phase = '正在停止…';
+  updateGeneration(session.id, { phase: '正在停止…' });
+  try {
+    run.abort.abort();
+  } catch {
+    /* ignore */
   }
+  scheduleRender({ immediate: true });
+}
+
+async function continueLast() {
+  const session = getActiveSession();
+  if (!session) return;
+  if (isGeneratingSession(session.id)) return;
+  if (session.archived) {
+    showToast('该对话已归档，恢复后才能继续生成', 'warn', 3000);
+    return;
+  }
+  if (!providerReady()) {
+    openSettings('model');
+    return;
+  }
+  const last = [...session.messages].reverse().find((m) => m.type === 'assistant' && !m.autoUpgradeNotice);
+  if (!last || !last.stopped || last.error) {
+    showToast('当前没有可继续生成的回复', 'info');
+    return;
+  }
+  await runTurn(session, '', { continueLast: true });
 }
 
 async function regenerateLast() {
-  if (state.generating.active) return;
   const session = getActiveSession();
   if (!session) return;
+  if (isGeneratingSession(session.id)) return;
   if (session.archived) {
     showToast('该对话已归档，恢复后才能重新生成', 'warn', 3000);
     return;
@@ -2455,7 +3031,7 @@ async function regenerateLast() {
   if (ai < 0) return;
   const last = session.messages[ai];
   if (last.error) {
-    showToast('该回复请求失败，请使用「把问题放回输入框」', 'info');
+    showToast('该回复请求失败，请使用错误卡片中的「重试」', 'info');
     return;
   }
   let ui = -1;
@@ -2475,9 +3051,9 @@ async function regenerateLast() {
 }
 
 function retryLast() {
-  if (state.generating.active) return;
   const session = getActiveSession();
   if (!session) return;
+  if (isGeneratingSession(session.id)) return;
   if (session.archived) {
     showToast('该对话已归档，恢复后才能继续对话', 'warn', 3000);
     return;
@@ -2550,8 +3126,10 @@ function updateComposerSendButton(kind) {
   const action = kind === 'hero' ? 'hero-send' : 'chat-send';
   const btn = appRoot ? appRoot.querySelector(`[data-action="${action}"]`) : null;
   if (!btn) return;
-  const draft = kind === 'hero' ? state.heroDraft : getActiveSession()?.draft || '';
-  btn.disabled = !String(draft || '').trim() || state.generating.active;
+  const session = kind === 'hero' ? null : getActiveSession();
+  const draft = kind === 'hero' ? state.heroDraft : session?.draft || '';
+  const busy = kind === 'hero' ? false : session ? isGeneratingSession(session.id) : false;
+  btn.disabled = !String(draft || '').trim() || busy;
 }
 
 function applySlashCommand(cmd) {
@@ -2631,6 +3209,10 @@ async function handleClick(e) {
     state.ui.permissionMenuOpen = false;
     scheduleRender();
   }
+  if (state.ui.composerPlusOpen && !target.closest('.composer-plus')) {
+    state.ui.composerPlusOpen = false;
+    scheduleRender();
+  }
   if (state.ui.modelMenu?.open && !target.closest('.model-picker')) {
     state.ui.modelMenu.open = false;
     scheduleRender();
@@ -2660,6 +3242,16 @@ async function handleClick(e) {
   const id = el.dataset.id || '';
   if (action.startsWith('rc-')) {
     await handleRunCenterAction(action, el);
+    return;
+  }
+  if (action.startsWith('kn-')) {
+    await handleKnowledgeAction(action, el, {
+      showToast,
+      scheduleRender,
+      openSettings,
+      closeModal,
+      saveNow: () => runtime.platform?.saveNow?.(),
+    });
     return;
   }
 
@@ -2744,8 +3336,8 @@ async function handleClick(e) {
     case 'plugin-preflight-run':
       await runPluginPreflight(false);
       return;
-    case 'plugin-upgrade-open':
-      openPluginUpgradeModal(id);
+    case 'plugin-ai-upgrade':
+      await startPluginAiUpgrade(id);
       return;
     case 'plugin-rollback':
       confirmRollbackPlugin(id);
@@ -2802,6 +3394,21 @@ async function handleClick(e) {
     case 'open-workspace':
       openWorkspaceView(id || state.activeWorkspaceId);
       return;
+    case 'open-workspace-folder': {
+      const session = getActiveSession();
+      const targetId = id || session?.workspaceId || state.activeWorkspaceId;
+      openWorkspaceView(targetId);
+      setTimeout(() => {
+        const input = document.querySelector('.ws-detail [data-input="workspace"][data-field="folderPath"]');
+        if (input) {
+          if (typeof input.scrollIntoView === 'function') input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          input.focus();
+          input.classList.add('field-focus-pulse');
+          setTimeout(() => input.classList.remove('field-focus-pulse'), 1800);
+        }
+      }, 60);
+      return;
+    }
     case 'workspace-new-open':
       state.ui.modeMenuOpen = false;
       state.drafts.workspaceNew = emptyWorkspaceDraft();
@@ -2881,6 +3488,11 @@ async function handleClick(e) {
         showToast('至少保留一个工作区', 'warn');
         return;
       }
+      const running = sessionsForWorkspace(id).some((s) => isGeneratingSession(s.id));
+      if (running) {
+        showToast('该工作区有会话正在生成回复，请先停止这些会话的生成再删除', 'warn', 3600);
+        return;
+      }
       const count = sessionsForWorkspace(id).length;
       openConfirm({
         title: '删除工作区',
@@ -2900,7 +3512,6 @@ async function handleClick(e) {
       return;
     }
     case 'new-session-in-workspace': {
-      if (guardGenerating()) return;
       if (!state.workspaces.find((w) => w.id === id)) return;
       state.activeWorkspaceId = id;
       if (!state.expandedWorkspaceIds.includes(id)) state.expandedWorkspaceIds.push(id);
@@ -2928,7 +3539,6 @@ async function handleClick(e) {
       return;
     }
     case 'open-session': {
-      if (guardGenerating()) return;
       if (!state.sessions[id]) return;
       if (state.ui.modal?.type === 'settings') {
         state.ui.modal = null;
@@ -2946,6 +3556,10 @@ async function handleClick(e) {
     case 'delete-session-confirm': {
       const s = state.sessions[id];
       if (!s) return;
+      if (isGeneratingSession(id)) {
+        showToast('该对话正在生成回复，请先停止生成或等待完成再删除', 'warn', 3200);
+        return;
+      }
       const fromSettingsArchive = state.ui.modal?.type === 'settings' && state.ui.settingsTab === 'archive';
       openConfirm({
         title: s.archived ? '删除已归档对话' : '删除会话',
@@ -2967,7 +3581,7 @@ async function handleClick(e) {
       const s = state.sessions[id];
       if (!s) return;
       if (s.archived) return;
-      if (state.generating.active && state.generating.sessionId === id) {
+      if (isGeneratingSession(id)) {
         showToast('该对话正在生成回复，请先停止生成再归档', 'warn', 3200);
         return;
       }
@@ -3024,7 +3638,8 @@ async function handleClick(e) {
       saveRename();
       return;
     case 'toggle-permission-menu': {
-      if (state.generating.active) return;
+      const active = getActiveSession();
+      if (active && isGeneratingSession(active.id)) return;
       state.ui.permissionMenuOpen = !state.ui.permissionMenuOpen;
       if (state.ui.permissionMenuOpen) {
         state.ui.modeMenuOpen = false;
@@ -3114,6 +3729,77 @@ async function handleClick(e) {
       scheduleRender({ immediate: true });
       return;
     }
+    case 'toggle-composer-plus': {
+      const surface = el.dataset.surface === 'hero' ? 'hero' : 'chat';
+      if (surface === 'chat' && isGeneratingSession(getActiveSession()?.id)) return;
+      const willOpen = !(state.ui.composerPlusOpen && state.ui.composerPlusSurface === surface);
+      state.ui.composerPlusOpen = willOpen;
+      state.ui.composerPlusSurface = surface;
+      if (willOpen) {
+        state.ui.permissionMenuOpen = false;
+        state.ui.modelMenu.open = false;
+        state.ui.modeMenuOpen = false;
+        state.ui.heroWsOpen = false;
+      }
+      scheduleRender({ immediate: true });
+      return;
+    }
+    case 'pick-composer-mode': {
+      const mode = el.dataset.mode === 'plan' || el.dataset.mode === 'goal' ? el.dataset.mode : '';
+      const surface = el.dataset.surface === 'hero' ? 'hero' : 'chat';
+      if (!mode) return;
+      if (surface === 'hero') {
+        state.heroComposerMode = mode;
+      } else {
+        const session = getActiveSession();
+        if (!session) return;
+        session.draftMode = mode;
+      }
+      state.ui.composerPlusOpen = false;
+      scheduleRender({ immediate: true });
+      focusComposer();
+      return;
+    }
+    case 'clear-composer-mode': {
+      const surface = el.dataset.surface === 'hero' ? 'hero' : 'chat';
+      if (surface === 'hero') state.heroComposerMode = '';
+      else {
+        const session = getActiveSession();
+        if (session) session.draftMode = '';
+      }
+      state.ui.composerPlusOpen = false;
+      scheduleRender({ immediate: true });
+      return;
+    }
+    case 'clear-session-goal': {
+      const session = getActiveSession();
+      if (!session || !session.goal) return;
+      session.goal = null;
+      session.updatedAt = nowMs();
+      try {
+        runtime.platform?.saveNow?.();
+      } catch {
+        /* ignore */
+      }
+      scheduleRender({ immediate: true });
+      showToast('已解除当前会话目标', 'info', 2400);
+      return;
+    }
+    case 'clear-session-plan': {
+      const session = getActiveSession();
+      if (!session || !session.planCanvasId) return;
+      session.planCanvasId = '';
+      session.planCanvasTitle = '';
+      session.updatedAt = nowMs();
+      try {
+        runtime.platform?.saveNow?.();
+      } catch {
+        /* ignore */
+      }
+      scheduleRender({ immediate: true });
+      showToast('已解除当前会话计划绑定（计划文件仍保留在本机）', 'info', 2800);
+      return;
+    }
     case 'use-suggestion': {
       const s = HERO_SUGGESTIONS[Number(el.dataset.index)];
       if (!s) return;
@@ -3150,6 +3836,24 @@ async function handleClick(e) {
     case 'regenerate-last':
       await regenerateLast();
       return;
+    case 'continue-last':
+      await continueLast();
+      return;
+    case 'scroll-bottom': {
+      const sc = document.getElementById('chat-scroll');
+      if (sc) {
+        try {
+          if (typeof sc.scrollTo === 'function') sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+          else sc.scrollTop = sc.scrollHeight;
+        } catch {
+          sc.scrollTop = sc.scrollHeight;
+        }
+      }
+      state.ui.scrollAway = false;
+      const btn = document.getElementById('scroll-bottom-btn');
+      if (btn) btn.hidden = true;
+      return;
+    }
     case 'retry-last':
       retryLast();
       return;
@@ -3181,7 +3885,18 @@ async function handleClick(e) {
       if (!msg) return;
       const text = msg.content || (msg.toolEvents || []).map((t) => t.resultText).filter(Boolean).join('\n\n');
       const ok = await copyToClipboard(text);
-      showToast(ok ? '已复制回复内容' : '复制失败，请手动选择文本复制', ok ? 'success' : 'warn');
+      if (ok) flashActionButton(el, '已复制', `copy-msg:${id}`, '复制');
+      showToast(ok ? (msg.type === 'user' ? '已复制消息' : '已复制回复内容') : '复制失败，请手动选择文本复制', ok ? 'success' : 'warn');
+      return;
+    }
+    case 'copy-error': {
+      const session = getActiveSession();
+      const msg = session?.messages.find((m) => m.id === id);
+      const text = String(msg?.error || '').trim();
+      if (!text) return;
+      const ok = await copyToClipboard(text);
+      if (ok) flashActionButton(el, '已复制', `copy-error:${id}`, '复制错误');
+      showToast(ok ? '已复制错误信息' : '复制失败，请手动选择文本复制', ok ? 'success' : 'warn');
       return;
     }
     case 'copy-code': {
@@ -3297,15 +4012,28 @@ async function handleClick(e) {
         state.ui.settingsTab = returnTo.tab || 'archive';
         state.ui.modal = { type: 'settings' };
       }
+      if (returnTo?.type === 'skills-hub' && !state.ui.modal) {
+        state.ui.modal = { type: 'skills-hub' };
+      }
       scheduleRender({ immediate: true });
       return;
     }
     case 'settings-tab': {
       const prevTab = state.ui.settingsTab;
       state.ui.settingsTab = el.dataset.tab || 'model';
+      if (state.ui.settingsTab === 'knowledge') state.ui.settingsTab = 'model';
       if (state.ui.settingsTab === 'archive' && prevTab !== 'archive') state.ui.archiveQuery = '';
       if (state.ui.settingsTab === 'mcp' && isLocal()) void loadMcp({ silent: true });
+      if (state.ui.settingsTab === 'about' && isLocal()) void loadPerfReport({ silent: true });
       scheduleRender({ immediate: true });
+      return;
+    }
+    case 'perf-refresh': {
+      void loadPerfReport({ silent: false });
+      return;
+    }
+    case 'perf-bench': {
+      void runPerfBenchmark();
       return;
     }
     case 'settings-save':
@@ -3423,11 +4151,12 @@ async function handleClick(e) {
       state.ui.inspectorOpen = !state.ui.inspectorOpen;
       scheduleRender({ immediate: true });
       return;
-    case 'set-inspector-tab':
+    case 'set-inspector-tab': {
       state.ui.inspectorOpen = true;
-      state.ui.inspectorTab = el.dataset.tab || 'overview';
+      state.ui.inspectorTab = el.dataset.tab === 'plan' ? 'overview' : el.dataset.tab || 'overview';
       scheduleRender({ immediate: true });
       return;
+    }
     case 'open-inspector-context':
       state.ui.inspectorOpen = true;
       state.ui.inspectorTab = 'context';
@@ -3461,9 +4190,13 @@ async function handleClick(e) {
       showToast('已移除引用资料', 'info');
       return;
     }
+    case 'skills-hub-open':
+      state.ui.modal = { type: 'skills-hub' };
+      scheduleRender({ immediate: true });
+      return;
     case 'skill-new':
       state.drafts.skill = { id: null, name: '', command: '', description: '', prompt: '', icon: 'sparkles' };
-      state.ui.modal = { type: 'skill' };
+      state.ui.modal = { type: 'skill', fromHub: state.ui.modal?.type === 'skills-hub' };
       scheduleRender({ immediate: true });
       setTimeout(() => document.getElementById('skill-name')?.focus(), 0);
       return;
@@ -3471,7 +4204,7 @@ async function handleClick(e) {
       const s = state.skills.find((x) => x.id === id && !x.builtin);
       if (!s) return;
       state.drafts.skill = { id: s.id, name: s.name, command: s.command, description: s.description || '', prompt: s.prompt || '', icon: s.icon || 'sparkles' };
-      state.ui.modal = { type: 'skill' };
+      state.ui.modal = { type: 'skill', fromHub: state.ui.modal?.type === 'skills-hub' };
       scheduleRender({ immediate: true });
       return;
     }
@@ -3499,15 +4232,15 @@ async function handleClick(e) {
       const idx = state.skills.findIndex((s) => s.id === entry.id);
       if (idx >= 0) state.skills[idx] = { ...state.skills[idx], ...entry, enabled: state.skills[idx].enabled };
       else state.skills.push(entry);
-      state.ui.modal = null;
+      // 从技能中枢弹窗进入新建/编辑时，保存后回到技能管理列表。
+      state.ui.modal = state.ui.modal?.fromHub ? { type: 'skills-hub' } : null;
       state.drafts.skill = null;
-      state.view = state.view === 'home' ? 'skills' : state.view;
+      state.view = state.view === 'home' ? 'plugins' : state.view;
       scheduleRender({ immediate: true });
       showToast(`技能 /${command} 已保存`, 'success');
       return;
     }
     case 'skill-try': {
-      if (guardGenerating()) return;
       const cmd = el.dataset.cmd || '';
       const sk = state.skills.find((s) => s.command === cmd);
       if (!sk) return;
@@ -3527,6 +4260,7 @@ async function handleClick(e) {
       state.ui.sidebarOpen = false;
       state.ui.heroWsOpen = false;
       state.ui.workspaceEditId = null;
+      state.ui.modal = null;
       resetSlash();
       scheduleRender({ immediate: true });
       focusComposer();
@@ -3536,11 +4270,13 @@ async function handleClick(e) {
     case 'skill-delete-confirm': {
       const s = state.skills.find((x) => x.id === id && !x.builtin);
       if (!s) return;
+      const fromHub = state.ui.modal?.type === 'skills-hub';
       openConfirm({
         title: '删除技能',
         message: `确定删除自定义技能「${s.name}」（/${s.command}）吗？`,
         confirmLabel: '删除技能',
         danger: true,
+        returnTo: fromHub ? { type: 'skills-hub' } : null,
         onOk: () => {
           state.skills = state.skills.filter((x) => x.id !== id);
           scheduleRender({ immediate: true });
@@ -3589,7 +4325,6 @@ async function handleClick(e) {
       return;
     }
     case 'quick-task-run': {
-      if (guardGenerating()) return;
       const t = state.quickTasks.find((x) => x.id === id);
       if (!t) return;
       const session = createSession({
@@ -3817,6 +4552,10 @@ function handleInput(e) {
       }
       return;
     }
+    case 'knowledge': {
+      setKnowledgeField(target.dataset.path, target.value);
+      return;
+    }
     default:
       return;
   }
@@ -3860,6 +4599,11 @@ async function handleChange(e) {
     return;
   }
   const ds = target.dataset || {};
+  if (ds.change === 'knowledge') {
+    setKnowledgeField(ds.path, target.type === 'checkbox' ? !!target.checked : target.value);
+    if (ds.path === 'memory.includeArchived') scheduleRender({ immediate: true });
+    return;
+  }
   if (ds.change === 'toggle-skill') {
     const sk = state.skills.find((s) => s.id === ds.id);
     if (sk) {
@@ -3874,6 +4618,7 @@ async function handleChange(e) {
       browser: { key: 'enableBrowser', label: '内置无头浏览器' },
       computer: { key: 'enableComputer', label: 'Rust 电脑操作' },
       diagnose: { key: 'enableDiagnoseFix', label: 'Rust 诊断修复' },
+      skills: { key: 'enableSkills', label: '技能中枢' },
     }[which];
     if (meta) {
       state.settings[meta.key] = !!target.checked;
@@ -4042,6 +4787,12 @@ function onGlobalKeydown(e) {
       scheduleRender({ immediate: true });
       return;
     }
+    if (state.ui.composerPlusOpen) {
+      e.preventDefault();
+      state.ui.composerPlusOpen = false;
+      scheduleRender({ immediate: true });
+      return;
+    }
     if (state.ui.modeMenuOpen) {
       e.preventDefault();
       state.ui.modeMenuOpen = false;
@@ -4101,19 +4852,37 @@ function onDesktopTitlebarDoubleClick(e) {
   postDesktopWindowMessage({ type: 'window-control', action: 'maximize' });
 }
 
+function dropZoneFromEvent(e) {
+  return e.target && typeof e.target.closest === 'function' ? e.target.closest('.upload-drop, .plugin-report-upload') : null;
+}
+
+function clearDropZoneHover() {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('.upload-drop.is-dragover, .plugin-report-upload.is-dragover').forEach((el) => el.classList.remove('is-dragover'));
+}
+
 function onDragOver(e) {
   if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
     e.preventDefault();
+    const zone = dropZoneFromEvent(e);
+    if (zone) zone.classList.add('is-dragover');
   }
+}
+
+function onDragLeave(e) {
+  const zone = dropZoneFromEvent(e);
+  if (zone && !(e.relatedTarget && zone.contains(e.relatedTarget))) zone.classList.remove('is-dragover');
 }
 
 function onDrop(e) {
   if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
   e.preventDefault();
+  clearDropZoneHover();
   addFilesToWorkspace(e.dataTransfer.files, resolveWorkspaceForFiles()?.id || state.activeWorkspaceId);
 }
 
 function onWindowDrop(e) {
+  clearDropZoneHover();
   if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
 }
 
@@ -4156,9 +4925,25 @@ export function mount(appEl, modalEl, toastEl) {
       if (rail) updateTimelineScroller(rail);
       return;
     }
-    if (!target || target.id === 'chat-scroll') syncChatTimeline();
+    if (!target || target.id === 'chat-scroll') {
+      syncChatTimeline();
+      if (target && target.id === 'chat-scroll') updateScrollAway(target);
+    }
   }, true);
   appRoot.addEventListener('mouseover', onTimelinePointerOver);
+  appRoot.addEventListener('error', (e) => {
+    const img = e.target;
+    if (!img || !img.classList || !img.classList.contains('md-image')) return;
+    const wrap = img.closest ? img.closest('.md-image-wrap') : null;
+    if (!wrap || !img.src) return;
+    const link = document.createElement('a');
+    link.className = 'md-link md-image-fallback';
+    link.href = img.src;
+    link.textContent = img.alt || img.src;
+    link.dataset.externalLink = '1';
+    link.rel = 'noopener noreferrer';
+    wrap.replaceChildren(link);
+  }, true);
   appRoot.addEventListener('mouseout', onTimelinePointerOut);
   appRoot.addEventListener('mousedown', onDesktopTitlebarMouseDown);
   appRoot.addEventListener('dblclick', onDesktopTitlebarDoubleClick);
@@ -4166,6 +4951,7 @@ export function mount(appEl, modalEl, toastEl) {
   appRoot.addEventListener('focusin', onTimelineFocusIn);
   appRoot.addEventListener('focusout', onTimelineFocusOut);
   appRoot.addEventListener('dragover', onDragOver);
+  appRoot.addEventListener('dragleave', onDragLeave);
   appRoot.addEventListener('drop', onDrop);
   if (modalRoot) {
     modalRoot.addEventListener('click', handleClick);
@@ -4199,11 +4985,17 @@ export function mount(appEl, modalEl, toastEl) {
   void initPluginsOnBoot();
   void initRunCenterOnBoot();
   initMcpOnBoot();
+  initKnowledgeAutomation({
+    runTurn,
+    createSession,
+    showToast,
+    scheduleRender,
+  });
   try {
     if (isLocal() && state.settings.apiKey && catalogNeedsRefresh()) {
       setTimeout(() => {
         try {
-          if (!state.generating.active && !state.ui.modal && !modelRefreshPromise && catalogNeedsRefresh()) void refreshModelCatalog();
+          if (!anyGenerating() && !state.ui.modal && !modelRefreshPromise && catalogNeedsRefresh()) void refreshModelCatalog();
         } catch {
           /* ignore background refresh errors */
         }
@@ -4221,6 +5013,7 @@ export function mount(appEl, modalEl, toastEl) {
       setRunCenterNotify(null);
       setMcpUpdateHook(null);
       setMcpNotify(null);
+      stopKnowledgeAutomation();
     },
   };
 }

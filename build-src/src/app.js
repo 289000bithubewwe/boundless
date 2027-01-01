@@ -1,5 +1,5 @@
 import { runtime } from './bridge.js';
-import { state } from './state.js';
+import { state, mergeSkillCatalog } from './state.js';
 import { mount, appActions } from './events.js';
 
 export async function startApp() {
@@ -23,6 +23,20 @@ export async function startApp() {
     console.warn('[boundlss] 恢复本地数据失败：', err);
   }
   try {
+    const host = String(window.location?.hostname || '');
+    if (desktopWindow || host === '127.0.0.1' || host === 'localhost') {
+      const res = await fetch('/api/skills/list', { headers: { 'X-Boundlss-Local': '1' } });
+      if (res.ok) {
+        const data = await res.json();
+        mergeSkillCatalog(Array.isArray(data?.bundled) ? data.bundled : []);
+        mergeSkillCatalog(Array.isArray(data?.installed) ? data.installed : []);
+        state.skillPacks = data?.packs && typeof data.packs === 'object' ? data.packs : null;
+      }
+    }
+  } catch (err) {
+    console.warn('[boundlss] 技能知识包加载失败：', err);
+  }
+  try {
     // On narrow screens (including the host simulator) the inspector starts closed so the chat keeps full width.
     if (window.innerWidth < 1040) state.ui.inspectorOpen = false;
   } catch {
@@ -40,6 +54,11 @@ export async function startApp() {
   const toastEl = document.getElementById('toast-root');
   const api = mount(appEl, modalEl, toastEl);
   if (desktopWindow) setupDesktopWindow();
+  for (const s of state.skills) {
+    if (s.prerequisite && s.prerequisite.ready === false) {
+      console.info(`[boundlss] 技能 /${s.command} 需要配置：${(s.prerequisite.env || []).join(', ') || '见技能说明'}`);
+    }
+  }
   runtime.ready = true;
   if (conn && conn.ok === false) {
     appActions.showToast('宿主握手失败：导入导出与外部链接等宿主能力可能不可用', 'warn', 5200);

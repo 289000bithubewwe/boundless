@@ -480,6 +480,10 @@ impl AppState {
             self.fail(&format!("界面加载失败：{}", status));
             return;
         }
+        crate::perf::startup_mark("webview:navigated");
+        if self.smoke_path.is_none() {
+            crate::perf::startup_persist();
+        }
         if self.smoke_path.is_some() {
             let hwnd = self.hwnd.get();
             if !hwnd.is_null() {
@@ -536,6 +540,10 @@ impl AppState {
                 self.begin_window_drag();
             }
             "window-ready" => {
+                crate::perf::startup_mark("ui:ready");
+                if self.smoke_path.is_none() {
+                    crate::perf::startup_persist();
+                }
                 self.send_window_state();
             }
             "pick-folder" => {
@@ -649,6 +657,7 @@ impl AppState {
     }
 
     fn on_controller_created(self: &Rc<Self>, hr: i32, controller_ptr: *mut c_void) {
+        crate::perf::startup_mark("webview:controller");
         dlog(&format!("controller created hr=0x{:08X} ptr={:?}", hr as u32, controller_ptr));
         if hr < 0 || controller_ptr.is_null() {
             self.fail(&format!(
@@ -938,6 +947,7 @@ fn start_webview(app: Rc<AppState>) {
     };
     let app_cb = app.clone();
     let handler = webview::make_completed_handler(webview::IID_ENV_COMPLETED, move |hr, env_ptr| {
+        crate::perf::startup_mark("webview:env");
         dlog(&format!("env completed hr=0x{:08X} ptr={:?}", hr as u32, env_ptr));
         if hr < 0 || env_ptr.is_null() {
             app_cb.fail(&format!(
@@ -1192,7 +1202,8 @@ unsafe extern "system" fn wndproc(hwnd: win::HWND, msg: u32, wparam: win::WPARAM
     }
 }
 
-fn run_main_window(server: LocalServer, smoke_path: Option<String>) -> Result<bool, String> {
+fn run_main_window(server: LocalServer, smoke_path: Option<String>, start_hidden: bool) -> Result<bool, String> {
+    let is_smoke = smoke_path.is_some();
     let server = std::sync::Arc::new(server);
     let app = Rc::new(AppState {
         server: server.clone(),
@@ -1273,12 +1284,37 @@ fn run_main_window(server: LocalServer, smoke_path: Option<String>) -> Result<bo
             return Err(format!("创建窗口失败（Win32 错误 {}）", err));
         }
         app.hwnd.set(hwnd);
-        // Kick off WebView2 environment/controller creation before DWM chrome setup and the first
-        // ShowWindow/UpdateWindow, so WebView2 browser startup overlaps first-paint latency.
+        crate::perf::startup_mark("window:created");
+        if crate::perf::shared_mailbox_ready() {
+            let hwnd_addr = hwnd as usize;
+            let _ = thread::Builder::new()
+                .name("boundlss-hot-wake".to_string())
+                .spawn(move || {
+                    crate::perf::watch_wake_mailbox(move |_opcode, _seq, _req_id| {
+                        win::PostMessageW(hwnd_addr as win::HWND, WM_SHOW_FROM_TRAY, 0, 0);
+                    });
+                });
+        }
+        // Kick off WebView2 environment/controller creation before ShowWindow/UpdateWindow.
+        // The native ShowWindow call was measured to block for hundreds of milliseconds on this
+        // Win11 shell; starting WebView2 first lets environment startup overlap that wait and
+        // cuts time-to-ready by roughly 0.7-1.0s compared with showing the window first.
         start_webview(app.clone());
+        crate::perf::startup_mark("webview:started");
         apply_white_chrome(hwnd);
-        win::ShowWindow(hwnd, win::SW_SHOW);
-        win::UpdateWindow(hwnd);
+        crate::perf::startup_mark("window:chrome");
+        if start_hidden && !is_smoke {
+            // Resident prewarmed mode: window stays hidden in tray while WebView loads;
+            // a later launch wakes it through the 64-byte shared mailbox instead of CreateProcess.
+            crate::perf::startup_mark("window:hidden_prewarmed");
+            dlog("started hidden to tray with prewarmed WebView2");
+        } else {
+            win::ShowWindow(hwnd, win::SW_SHOW);
+            crate::perf::startup_mark("window:shown");
+            win::UpdateWindow(hwnd);
+            crate::perf::startup_mark("window:visible");
+        }
+        crate::perf::startup_mark("message_loop");
 
         let mut msg = win::MSG::default();
         dlog("message loop start");
@@ -1329,14 +1365,20 @@ fn write_error_report(path: &str, message: &str) {
 }
 
 pub fn main_entry() -> i32 {
+    crate::perf::startup_mark("entry");
+    crate::perf::prewarm();
     let args: Vec<String> = std::env::args().collect();
     let mut mode = "app";
     let mut arg_path = String::new();
     let mut requested_port: Option<i32> = None;
+    let mut start_hidden = false;
     let mut i = 1usize;
     while i < args.len() {
         let a = args[i].as_str();
-        if a == "--smoke-test" && i + 1 < args.len() {
+        if a == "--background" || a == "--tray" {
+            start_hidden = true;
+            i += 1;
+        } else if a == "--smoke-test" && i + 1 < args.len() {
             mode = "smoke";
             arg_path = args[i + 1].clone();
             i += 2;
@@ -1397,7 +1439,7 @@ pub fn main_entry() -> i32 {
                 return 1;
             }
         };
-        match run_main_window(server, Some(arg_path.clone())) {
+        match run_main_window(server, Some(arg_path.clone()), false) {
             Ok(true) => return 0,
             Ok(false) => return 1,
             Err(e) => {
@@ -1412,7 +1454,12 @@ pub fn main_entry() -> i32 {
     let mutex = unsafe { win::CreateMutexW(ptr::null_mut(), 1, mutex_name.as_ptr()) };
     let last_err = unsafe { win::GetLastError() };
     if last_err == win::ERROR_ALREADY_EXISTS {
-        focus_existing_instance();
+        // Prefer the shared-memory mailbox: the resident process wakes via WaitOnAddress and
+        // shows the already-warm window (no window enumeration or WebView creation).
+        let woke = crate::perf::wake_existing_instance();
+        if !woke {
+            focus_existing_instance();
+        }
         if !mutex.is_null() {
             unsafe {
                 win::CloseHandle(mutex);
@@ -1420,8 +1467,15 @@ pub fn main_entry() -> i32 {
         }
         return 0;
     }
+    crate::perf::startup_mark("single_instance");
+
+    if let Err(e) = crate::perf::init_shared_mailbox() {
+        dlog(&format!("shared mailbox init failed: {}", e));
+    }
+    crate::perf::startup_mark("hot_mailbox");
 
     crate::mcp::startup_sync();
+    crate::perf::startup_mark("mcp_sync");
     let server = match requested_port.filter(|p| *p >= 0) {
         Some(port) => match LocalServer::new(port as u16, false) {
             Ok(s) => s,
@@ -1466,7 +1520,8 @@ pub fn main_entry() -> i32 {
         }
     };
 
-    let result = run_main_window(server, None);
+    crate::perf::startup_mark("server_ready");
+    let result = run_main_window(server, None, start_hidden);
     if !mutex.is_null() {
         unsafe {
             win::CloseHandle(mutex);

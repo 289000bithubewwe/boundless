@@ -39,6 +39,7 @@ pub struct LocalServer {
 impl LocalServer {
     pub fn new(port: u16, verbose: bool) -> io::Result<LocalServer> {
         let listener = TcpListener::bind(("127.0.0.1", port))?;
+        crate::perf::startup_mark("server:bound");
         let actual_port = listener.local_addr()?.port();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = stop.clone();
@@ -287,8 +288,15 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
                     ("codingDiagnoseFix", Json::Bool(true)),
                     ("polyglotRuntime", Json::Bool(true)),
                     ("pluginConverterCore", Json::Bool(true)),
+                    ("skillChannel", Json::Bool(true)),
+                    ("skillPacks", Json::Bool(true)),
+                    ("designTools", Json::Bool(true)),
+                    ("doctor", Json::Bool(true)),
                     ("sse", Json::Bool(true)),
                     ("audit", Json::Bool(true)),
+                    ("hotCore", Json::Bool(true)),
+                    ("microMailbox", Json::Bool(true)),
+                    ("startupTrace", Json::Bool(true)),
                 ]),
             ),
             (
@@ -299,11 +307,17 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
                     ("events", Json::Str("/api/events".to_string())),
                     ("checkpoints", Json::Str("/api/checkpoints/list".to_string())),
                     ("framework", Json::Str("/api/framework".to_string())),
+                    ("skills", Json::Str("/api/skills/list".to_string())),
+                    ("doctor", Json::Str("/api/skills/doctor".to_string())),
+                    ("perf", Json::Str("/api/perf/report".to_string())),
+                    ("bench", Json::Str("/api/perf/bench".to_string())),
                 ]),
             ),
         ]);
         if let Json::Obj(items) = &mut payload {
             items.push(("framework".to_string(), crate::framework::health_summary()));
+            items.push(("skillPacks".to_string(), crate::packs::stats()));
+            items.push(("perf".to_string(), crate::perf::health_summary()));
             items.push((
                 "permissionModes".to_string(),
                 Json::Arr(crate::policy::PERMISSION_MODES.iter().map(|m| Json::Str((*m).to_string())).collect()),
@@ -342,7 +356,15 @@ fn process_request(stream: &mut TcpStream, port: u16) -> io::Result<()> {
         || req.path.starts_with("/api/mcp")
         || req.path == "/api/framework"
         || req.path.starts_with("/api/framework/")
+        || req.path.starts_with("/api/skills")
+        || req.path.starts_with("/api/memory")
+        || req.path.starts_with("/api/plans")
+        || req.path.starts_with("/api/cron")
+        || req.path.starts_with("/api/capabilities")
+        || req.path.starts_with("/api/eval")
+        || req.path == "/api/doctor"
         || req.path == "/api/events/poll"
+        || req.path.starts_with("/api/perf")
     {
         return handle_tool_kernel(stream, &req, port);
     }
@@ -662,6 +684,11 @@ fn handle_tool_kernel(stream: &mut TcpStream, req: &RequestData, port: u16) -> i
     let is_get = req.method == "GET";
     let is_post = req.method == "POST";
     let path = req.path.as_str();
+    let is_knowledge_path = path.starts_with("/api/memory")
+        || path.starts_with("/api/plans")
+        || path.starts_with("/api/cron")
+        || path.starts_with("/api/capabilities")
+        || path.starts_with("/api/eval");
 
     let needs_post = matches!(
         path,
@@ -680,14 +707,22 @@ fn handle_tool_kernel(stream: &mut TcpStream, req: &RequestData, port: u16) -> i
             | "/api/mcp/rpc"
             | "/api/framework/convert/analyze"
             | "/api/framework/convert/run"
+            | "/api/skills/read"
+            | "/api/skills/search"
+            | "/api/skills/route"
+            | "/api/skills/preflight"
+            | "/api/skills/install"
+            | "/api/perf/bench"
     );
-    if needs_post && !is_post {
+    if is_knowledge_path {
+        if !is_get && !is_post {
+            return send_json_obj(stream, 405, &kernel_error("仅支持 GET / POST", "METHOD_NOT_ALLOWED"));
+        }
+    } else if needs_post && !is_post {
         return send_json_obj(stream, 405, &kernel_error("仅支持 POST", "METHOD_NOT_ALLOWED"));
-    }
-    if !needs_post && path != "/api/tools/catalog" && !is_get {
+    } else if !needs_post && path != "/api/tools/catalog" && !is_get {
         return send_json_obj(stream, 405, &kernel_error("仅支持 GET", "METHOD_NOT_ALLOWED"));
-    }
-    if path == "/api/tools/catalog" && !is_get && !is_post {
+    } else if path == "/api/tools/catalog" && !is_get && !is_post {
         return send_json_obj(stream, 405, &kernel_error("仅支持 GET / POST", "METHOD_NOT_ALLOWED"));
     }
 
@@ -718,6 +753,24 @@ fn handle_tool_kernel(stream: &mut TcpStream, req: &RequestData, port: u16) -> i
             Ok(v) => send_json_obj(stream, 200, &v),
             Err(msg) => send_json_obj(stream, 200, &kernel_error(&msg, "CONVERTER_ERROR")),
         },
+        "/api/doctor" => send_json_obj(stream, 200, &crate::skills::doctor()),
+        "/api/perf/report" => send_json_obj(stream, 200, &crate::perf::report()),
+        "/api/perf/bench" => send_json_obj(stream, 200, &crate::perf::run_benchmark_json(&payload)),
+        p if p.starts_with("/api/skills") => match crate::skills::handle_api(p, &payload) {
+            Ok(v) => send_json_obj(stream, 200, &v),
+            Err(msg) => send_json_obj(stream, 404, &kernel_error(&msg, "NOT_FOUND")),
+        },
+        p if p.starts_with("/api/memory")
+            || p.starts_with("/api/plans")
+            || p.starts_with("/api/cron")
+            || p.starts_with("/api/capabilities")
+            || p.starts_with("/api/eval") =>
+        {
+            match crate::knowledge::handle_api(p, &payload) {
+                Ok(v) => send_json_obj(stream, 200, &v),
+                Err(msg) => send_json_obj(stream, 404, &kernel_error(&msg, "NOT_FOUND")),
+            }
+        }
         "/api/tools/catalog" => send_json_obj(stream, 200, &crate::tools::catalog()),
         "/api/tools/register" => match crate::tools::register_external(&payload) {
             Ok(v) => send_json_obj(stream, 200, &v),
@@ -1174,7 +1227,7 @@ fn fs_list(p: &Json) -> Result<Json, String> {
     let raw_path = p.str_field("path").trim().to_string();
     let full = if raw_path.is_empty() {
         if root.is_empty() {
-            return Ok(local_error("未指定目录，且当前工作区没有设置本地文件夹。"));
+            return Ok(local_error("未指定目录，且当前工作区没有绑定本地文件夹；请到「工作区 → 本地文件夹」选择文件夹，或传入绝对路径。"));
         }
         match win::get_full_path(&root) {
             Some(v) => v,
@@ -1503,7 +1556,7 @@ fn fs_search(p: &Json, cancel: Option<&AtomicBool>) -> Result<Json, String> {
     let raw_path = p.str_field("path").trim().to_string();
     let start_dir = if raw_path.is_empty() {
         if root_raw.is_empty() {
-            return Ok(local_error("未指定搜索目录，且当前工作区没有设置本地文件夹。"));
+            return Ok(local_error("未指定搜索目录，且当前工作区没有绑定本地文件夹；请到「工作区 → 本地文件夹」选择文件夹，或传入绝对路径。"));
         }
         match win::get_full_path(&root_raw) {
             Some(v) => v,
@@ -1751,6 +1804,26 @@ pub(crate) fn execute_native_direct(tool: &str, p: &Json, cancel: Option<&Atomic
         "computer" => crate::computer::execute(p, cancel),
         "diagnose" => crate::diagnose::execute(p, cancel),
         "polyglot" => crate::polyglot::execute(p, cancel),
+        "skill" => crate::skills::tool_skill(p),
+        "skill_list" => crate::skills::tool_list(p),
+        "skill_read" => crate::skills::tool_read(p),
+        "skill_search" => crate::skills::tool_search(p),
+        "skill_doctor" | "doctor" => crate::skills::doctor_tool(p),
+        "ui_hig_search" => crate::skills::tool_hig_search(p),
+        "web_guidance_search" => crate::skills::tool_web_search(p),
+        "ui_contrast_check" => Ok(crate::design::contrast_check(p)),
+        "ui_color_tokens_lint" => Ok(crate::design::color_tokens_lint(p)),
+        "ui_a11y_lint" => Ok(crate::design::a11y_lint(p)),
+        "memory" => crate::knowledge::tool_memory(p),
+        "session_search" => crate::knowledge::tool_session_search(p),
+        "plan_canvas" => crate::knowledge::tool_plan_canvas(p),
+        "cron" => crate::knowledge::tool_cron(p),
+        "document_convert" => crate::capabilities::tool_document_convert(p),
+        "solver" => crate::capabilities::tool_solver(p),
+        "writing_voice_stats" => crate::capabilities::tool_writing_voice_stats(p),
+        "http_fetch" => crate::capabilities::tool_http_fetch(p),
+        "transcribe_audio" => crate::capabilities::tool_transcribe_audio(p),
+        "daily_brief" => crate::capabilities::tool_daily_brief(p),
         other => Err(format!("未知本地工具：{}", other)),
     }
 }

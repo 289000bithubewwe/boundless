@@ -23,10 +23,10 @@ if ($tagExists) {
   Write-Host "$tag does not exist; create release."
 }
 
-Invoke-Checked 'sync main' { git pull --ff-only origin main }
+git fetch origin main | Out-Null
 git add -A
 if (-not (git diff --cached --quiet)) {
-  git commit -m "feat: boundlss $version (Rust core framework 3.1, polyglot runtime, settings center)"
+  git commit -m "feat: boundlss $version (knowledge layer, optional capability packs, DSH 0.4 bridge)"
   Invoke-Checked 'push source payload' { git push origin HEAD:main }
 }
 
@@ -48,61 +48,63 @@ Write-Host "sfx=$sfx exe=$exe"
 
 $releaseUrl = "https://github.com/289000bithubewwe/boundless/releases/tag/$tag"
 $learningUrl = 'https://github.com/289000bithubewwe/boundless/blob/main/docs/LEARNING_PATH.md'
+$v121Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1'
 $v120Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0'
 $v110Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0'
 $v100Url = 'https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0'
 
 $notes = @(
-  '# 🚀 无界 boundlss v1.2.1 — Rust 原生全栈 AI 工作台底座，炸场登场！',
+  '# 🚀 无界 boundlss v1.5.0 — 可沉淀的本地知识层 · 可选能力包 · 把 AI 工作台变成个人操作系统',
   '',
-  '> **不是小修小补，是一次底层换代。** 浏览器操作、电脑操作、代码诊断修复、多语言运行时——还有原本占着插件位的插件转换器——现在全部编译进 `boundlss.exe`，成为 `boundlss-core-rust 3.1` 原生框架的一部分。不是可选插件，不是散落提示词，是 AI 工作台的发动机本身。',
+  '> **不是再加几个按钮，而是把“记忆、计划、技能、评测、兼容、能力包”全部收进一个完全本地的 Rust 原生工作台。** v1.5.0 继承 v1.4.0 的长期记忆冻结快照、本地会话检索、Plan Canvas、分层 cron、技能库体检归档与防篡改评测审计，并新增 DSH 0.4 旧插件兼容桥与默认离线的可选本地能力包。',
   '>',
-  '> **Rust 是骨骼，老牌语言是战场。** 新增 Rust 原生多语言运行时 `polyglot`：探测本机 26 项工具链、分析 10 种主流语言项目、自动生成并执行 `install / build / run / test / lint` 命令、对 14+ 类跨语言报错给出分类和修复建议。Python、Java、Kotlin、C#/.NET、C/C++、JavaScript/TypeScript、Go、Ruby、PHP、Rust 项目，都能在这张工作台上被 AI 分析、运行、排查。',
+  '> **技能不是提示词碎片，而是可验证的资产。** 真正 `SKILL.md` 技能通道 + 单个 `skill` 技能中枢插件：模型只看到一个工具，按任务自动路由并只加载命中的那一份技能，省 Token；离线内置 **Apple HIG 124 篇原文**、**modern-web-guidance 217 篇**、**demolab 4 技能**、**ECC 精选 8 技能**，不联网、不执行上游脚本。',
   '',
-  '## ⚡ 为什么这一版值得立刻更新',
+  '## ⚡ v1.5.0 值得立刻更新',
   '',
-  '- **🔥 底层框架化：四大能力 + 一项核心服务直接长进 exe**',
-  '  - `browser-operator` → 原生无头浏览器 `browser`（复用系统 Edge / Chrome，零 Node/Playwright 依赖，紧凑页面快照 + 元素引用 + 截图产物）',
-  '  - `computer-operator` → 原生电脑操作 `computer`（Win32 窗口枚举 / 控件树 / PNG 截图 / 键鼠输入，归一化坐标 0–1000）',
-  '  - `coding-diagnose-fix` → 原生诊断修复基线 `diagnose`（git 状态 + 复现命令 + 稳定指纹 + JSON 证据 + `verify` 复验）',
-  '  - `polyglot-runtime` → 原生多语言运行时 `polyglot`（始终启用，不占插件位）',
-  '  - `plugin-converter` → 核心插件转换服务（`converter.rs`）：插件页不再有转换器卡片，安装 / 扫描 / 预检时内部自动调用，支持 CommonJS / ESM / DSH / Cordis / 清单 v2 / 无清单脚本转换',
-  '- **🌍 多语言通吃：老牌语言项目也能分析、运行、排障**',
-  '  - `detect`：一次性索引 PATH + 并行探测 **26 项**运行时/包管理器/编译器版本，列出可用项、路径与缺失安装建议',
-  '  - `analyze`：BFS 扫描项目（深度 6 / 最多 3200 文件），识别 **10 种语言**、框架、入口、依赖清单，生成五类推荐命令',
-  '  - `run`：传 `command` 或 `task`（`install / build / run / test / lint`）受控执行，复用 Job Object 进程树管理与取消超时',
-  '  - `troubleshoot`：跨语言报错分类（模块缺失、端口占用、JDK 版本、链接错误、.NET SDK / NuGet、Go 模块、测试失败、超时等）并给出证据与修复建议',
-  '- **🎛️ 设置中心归位：MCP 服务 + 归档对话**',
-  '  - MCP 双向桥从插件页迁入 **设置 → MCP 服务**：stdio 服务配置独立保存、即时生效，支持工具发现、重连、移除与失败原因展示；本地 JSON-RPC 2.0 服务端继续可用',
-  '  - 豆包 / DeepSeek Harness 同款 **归档对话** 入驻 **设置 → 归档对话**：侧栏会话悬停归档、独立标签页带数量角标、搜索、只读查看完整历史、一键恢复、二次确认删除；侧栏底部不再占位',
-  '- **🧱 全部硬实力完整继承**',
-  '  - 插件平台 2.0：清单 v2 `capabilities` / `contributes` 门控、四类 UI 插槽、安装/升级/回滚/禁用隔离、3 个官方示例与插件模板、8 个 DSH / Cordis 兼容垫片',
-  '  - 工作区检查点与一键回滚（上限 600 文件 / 32 MB，超出标记不完整并拒绝不安全回滚）',
-  '  - OpenAPI 3.1 文档 + `/api/health` 健康巡检 + `/api/framework` 能力发现接口',
-  '  - ToolHost 六段执行链路、五档权限 + 自动审查 + JSONL 审计、JobCenter + SSE + 运行中心、系统托盘后台运行',
+  '- **🧠 长期记忆与本地知识层（v1.4.0 起）**',
+  '  - 每回合自动注入冻结的长期记忆快照，会话中修改只落盘并在下条消息附变更注记，避免上下文漂移',
+  '  - 零 LLM 本地会话检索：不调用模型也能搜索历史会话；技能库体检与可恢复归档 ledger',
+  '  - Plan Canvas 计划画布：批注回推、版本冲突检测、verdict 审批与归档；对话输入框左下角 `+` 直接选「计划 / 目标」，运行时自动绑定当前会话，回复内嵌计划卡片，输入框上方显示可解绑 chip',
+  '  - 分层 cron 触发器：执行前零 Token 预检，缺配置 `blocked_config` 只提醒一次，不偷偷执行 shell',
+  '  - 防篡改评测审计：内容寻址 SHA-256、append-only 记录、配对比较、激活失败自动回滚',
+  '- **🧩 DSH 0.4 旧插件兼容桥（v1.5.0）**',
+  '  - `POST /api/plugins/dsh/rpc` 支持 `listBundles / listVersionExemptions / setVersionExemption / listVersions / updateBundle`',
+  '  - 版本豁免仅绑定精确非预发布版本；更新暂存校验失败自动回滚；写操作需高权限并显式 `confirm:true`',
+  '- **📦 可选本地能力包（v1.5.0，默认离线、不自动下载模型、可卸载）**',
+  '  - `document_convert`（MinerU 4.x，缺失返回 `NEED_SETUP`）、`transcribe_audio`（仅本地 whisper.cpp）、`solver`（匈牙利最优指派 / 确定性调度）、`writing_voice_stats`（中文文风统计）',
+  '  - `http_fetch` 受控只读抓取 + `daily_brief` 评分、跨日 URL 去重与配额截断，组合出每日简报；原生工具由 19 个增至 **22 个**，全部走 ToolHost 权限链与审计',
+  '- **🎯 技能中枢单插件：一个 `skill` 工具自动应对不同任务**',
+  '  - 自动路由 14 个内置技能与已安装技能，仅加载最匹配的 `SKILL.md`；未命中直接通用作答，不再常驻技能目录',
+  '  - 内置 Apple HIG / modern-web-guidance / demolab / ECC 离线知识包，并附带 boundlss 适配说明与第三方许可声明',
+  '  - 证据式写入门禁：没有真实读取/诊断证据时拒绝凭空改写，连续拦截 3 次带警告放行防卡死',
+  '  - 原独立技能页已删除，管理入口收进插件页「技能中枢」弹窗，卡片只保留摘要',
+  '- **🦀 Rust 原生底座完整继承**',
+  '  - Rust x64 原生桌面壳 + WebView2 + 本地 HTTP + HTTPS-only 代理，无 .NET / Electron / 常驻 Node 运行时',
+  '  - 五档权限 × ToolHost 六段执行链路 × JobCenter × SSE × JSONL 审计 × 运行中心 × 检查点一键回滚',
+  '  - 核心框架 3.1：原生无头浏览器 `browser`、Win32 电脑操作 `computer`、诊断修复基线 `diagnose`、多语言运行时 `polyglot`',
+  '  - 插件平台 2.0、清单 v2 能力/贡献点门控、四类 UI 插槽、升级/回滚/禁用隔离、8 个 DSH/Cordis 兼容垫片、MCP 双向桥、OpenAPI 3.1',
+  '  - 白色 UI、蜜桃调色器、多会话后台并发、工作区图片资料多模态输入、模型胶囊、回答框架与友好错误卡',
   '',
-  '## 🧠 这一版教给开发者的三件事',
-  '',
-  '1. **基础设施要长在核心里，第三方扩展才走插件。** 浏览器、电脑、诊断、多语言、转换器如果被做成可随手关闭的插件，权限、提示词、审计和模型工具表就会被拆散；下沉为底层框架后，`/api/framework`、`/api/health`、OpenAPI、工具目录与运行中心共享同一份元数据。',
-  '2. **Rust 写的工具，必须能服务不是 Rust 写的世界。** `polyglot.rs` 不靠模型猜命令，而是真实扫描项目文件与工具链，给出可执行的推荐命令和跨语言排障建议。',
-  '3. **信息架构按用户心智归位。** 连接配置（MCP）与数据管理（归档）归「设置」，第三方扩展归「插件页」，执行证据与任务归「运行中心」。',
-  '',
-  '## 🎓 学习版与学习/开发路线（本次重点升级）',
-  '',
-  '> **v1.2.0、v1.1.0、v1.0.0 全部作为学习版长期保留**，且本次统一更新了更完整的「学习版说明」：每个版本都写清“这一版真正教什么、先读哪个文件、怎么动手练、如何过渡到下一版”。',
+  '## 🧭 六版阶梯，全部可学可读',
   '',
   '| 版本 | 定位 | 学习重点 |',
   '| --- | --- | --- |',
-  "| [v1.2.0 学习版]($v120Url) | 插件平台 2.0 的转折点 | 清单 v2 能力/贡献点门控、UI 插槽、生命周期与 .history 回滚、MCP 双向桥、检查点回滚、OpenAPI 3.1；对照 v1.2.1 思考哪些能力应下沉底层 |",
-  "| [v1.1.0 学习版]($v110Url) | 平台工具内核的起点 | ToolHost 六段执行链路、ToolDescriptor、五档权限矩阵、自动审查、JobCenter / EventBus / SSE、JSONL 审计、运行中心 |",
-  "| [v1.0.0 最老学习版]($v100Url) | 最小原生桌面壳 | Win32 + WebView2 + 内嵌前端、本地 HTTP、HTTPS-only 代理、单文件自解压安装器、零 .NET/Electron 依赖 |",
+  "| [v1.5.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.5.0) | 当前最新版 | 可沉淀知识层 + DSH 兼容桥 + 可选能力包；先读 `knowledge.rs`、`dsh.rs`、`capabilities.rs`、`test/v15.test.mjs` |",
+  "| [v1.4.0 学习版](https://github.com/289000bithubewwe/boundless-legacy) | 知识层转折 | 长期记忆冻结、会话检索、Plan Canvas、cron、技能体检、评测审计 |",
+  "| [v1.3.0 学习版](https://github.com/289000bithubewwe/boundless-legacy) | 技能与设计质量 | 真 `SKILL.md` 通道、技能中枢单插件、离线知识包、证据式写入门禁、常驻热核 |",
+  "| [v1.2.1 学习版]($v121Url) | Rust 核心框架 3.1 | 四大底层能力、多语言运行时、插件转换器核心服务化、设置中心归位 |",
+  "| [v1.2.0 学习版]($v120Url) | 插件平台 2.0 | 清单 v2、UI 插槽、生命周期回滚、MCP 双向桥、检查点、OpenAPI |",
+  "| [v1.1.0 学习版]($v110Url) | 工具内核 | ToolHost 六段链路、五档权限、JobCenter/SSE、审计、运行中心 |",
+  "| [v1.0.0 最老学习版]($v100Url) | 最小原生桌面壳 | Win32 + WebView2 + 内嵌前端 + 本地 HTTP + SFX 自解压 |",
   '',
-  "- 📚 **完整学习与开发路线**：[docs/LEARNING_PATH.md]($learningUrl) —— 四版阶梯、源码地图、推荐阅读顺序、逐版本开发思路、动手练习、自检清单、从 0 复刻的 12 步路线。",
+  '- 📚 **完整学习与开发路线**：[docs/LEARNING_PATH.md]($learningUrl)',
+  '- 🏛 **老版本档案馆**：[boundless-legacy](https://github.com/289000bithubewwe/boundless-legacy) · 🎓 **学习与源码注解**：[boundless-learn](https://github.com/289000bithubewwe/boundless-learn) · 🧩 **模块拆解**：[boundless-modules](https://github.com/289000bithubewwe/boundless-modules)',
   '- 🎓 学习版源码分支：[learning-edition](https://github.com/289000bithubewwe/boundless/tree/learning-edition)',
   '',
   '## 📦 下载资产',
   '',
-  '- `boundlss-self-extract.exe` —— 单文件自解压安装包（推荐，Windows 10/11 x64，系统需 WebView2 Runtime）',
+  '- `boundlss-self-extract.exe` —— 单文件自解压安装包（推荐，Windows 10/11 x64，需系统 WebView2 Runtime）',
   '- `boundlss-desktop/boundlss.exe` —— 免安装绿色目录主程序（与 `WebView2Loader.dll`、`README.md` 同目录使用）',
   '- `SHA256SUMS.txt` —— 资产校验和',
   '',
@@ -113,22 +115,23 @@ $notes = @(
   '',
   '## 🧪 验证结果',
   '',
-  '- **自动化测试：74 / 74 通过**（8 个测试文件串行：`core / ui-local / ui-workbench / desktop / static / plugins / kernel / v12`）。',
-  '- 覆盖真实 Edge headless 无头浏览器全链路、原生电脑操作枚举/截图、诊断基线与复验、多语言运行时 detect/analyze/run/troubleshoot、55 格权限矩阵、MCP 双向桥、检查点回滚、插件平台 2.0 后端与前端集成、设置内 MCP 面板、设置内归档对话、SFX 字节一致解压与真实 WebView2 冒烟。',
-  '- 版本号：`Cargo.toml` / `Cargo.lock` / `APP_VERSION` / 插件运行时版本统一为 `1.2.1`，`GET /api/health` 与 OpenAPI `info.version` 同步为 `1.2.1`。',
+  '- **自动化测试：106 / 106 通过**（10 个测试文件串行：`core / ui-local / ui-workbench / desktop / static / plugins / kernel / v12 / v13 / v15`）。',
+  '- **Rust 库单元测试：12 / 12 通过**。',
+  '- 版本号：`Cargo.toml` / `Cargo.lock` / 运行时健康检查 / 前端状态 / 插件运行时统一为 `1.5.0`。',
+  '- 覆盖：五档权限矩阵、真实 Edge headless、电脑操作、诊断基线、多语言运行时、MCP 双向桥、检查点回滚、插件平台 2.0、DSH 0.4 RPC、记忆冻结/会话检索、cron 零模型预检、评测回滚、`http_fetch`、每日简报、本地语音 fake whisper、技能中枢、设置与对话框运行时绑定、SFX 字节一致解压、真实 WebView2 冒烟。',
   '',
   '## 🛠️ 升级建议',
   '',
   '- 直接下载并运行新的 `boundlss-self-extract.exe`，选择原安装目录覆盖安装即可；本地会话、工作区、插件、MCP 配置、归档对话与检查点数据保留。',
-  '- 升级后可在 `GET /api/framework` 查看四项底层能力与 `coreServices`，在「设置 → MCP 服务」「设置 → 归档对话」体验归位后的设置中心。',
+  '- 升级后打开「设置 → 关于」查看启动性能时间线；在输入框左下角 `+` 体验「计划 / 目标」运行时绑定；在插件页打开「技能中枢」管理离线知识包。',
   '',
   '---',
   '',
-  "**无界 boundlss v1.2.1 · 本地优先 · Rust 原生 · BYOK · MIT Open Source**"
+  '**无界 boundlss v1.5.0 · 本地优先 · Rust 原生 · BYOK · MIT Open Source**'
 ) -join "`n"
 [System.IO.File]::WriteAllText((Join-Path $root 'release-notes.md'), $notes, (New-Object System.Text.UTF8Encoding($false)))
 
-$title = "无界 boundlss v$version — Rust 原生全栈 AI 工作台底座 · 核心框架 3.1 · 多语言运行时 · 四大底层能力"
+$title = "无界 boundlss v$version — 本地知识层 · 技能中枢 · DSH 0.4 兼容桥 · 可选能力包 · Rust 原生"
 if ($tagExists) {
   Invoke-Checked 'upload release assets' { gh release upload $tag boundlss-self-extract.exe boundlss-desktop/boundlss.exe SHA256SUMS.txt --clobber }
   Invoke-Checked 'update release' { gh release edit $tag --title $title --notes-file release-notes.md --latest }
@@ -173,20 +176,20 @@ function Set-ReleaseLearningNote {
     return
   }
   $body = [string]$rel.body
-  $marker = '<!-- boundlss-learning-note:v121 -->'
+  $marker = '<!-- boundlss-learning-note:v150 -->'
   $body = [regex]::Replace($body, '(?s)<!-- boundlss-learning-note(?::[^>]*)? -->.*?<!-- /boundlss-learning-note -->\r?\n*', '')
   $body = [regex]::Replace($body, '(?m)^> 🎓 \*\*学习版说明\*\*[^\r\n]*\r?\n(?:\r?\n)*', '')
   $body = $body.TrimStart()
 
   $block = @(
     $marker,
-    "> 🎓 **学习版说明（v1.2.1 学习路线版）**：本版本作为**学习版**长期保留，不是过期的废稿，而是 boundlss 从 0 到 1 的完整教材。最新版请查看 [v1.2.1（无界）]($releaseUrl)。",
+    "> 🎓 **学习版说明（v1.5.0 学习路线版）**：本版本作为**学习版**长期保留，不是过期的废稿，而是 boundlss 从 0 到 1 的完整教材。最新版请查看 [v1.5.0（无界）]($releaseUrl)。",
     '>',
     "> **这一版重点学什么**：$LearningFocus",
     '>',
     "> **建议阅读顺序**：$ReadingOrder",
     '>',
-    "> 📚 完整学习与开发路线（四版阶梯、源码地图、开发思路、动手练习、自检清单、从 0 复刻的 12 步路线）：[docs/LEARNING_PATH.md]($learningUrl)",
+    "> 📚 完整学习与开发路线：[docs/LEARNING_PATH.md]($learningUrl) · 🏛 老版本档案馆：[boundless-legacy](https://github.com/289000bithubewwe/boundless-legacy) · 🎓 源码注解：[boundless-learn](https://github.com/289000bithubewwe/boundless-learn)",
     '<!-- /boundlss-learning-note -->',
     '',
     ''
@@ -203,7 +206,7 @@ function Set-ReleaseLearningNote {
 
 Set-ReleaseLearningNote -ReleaseTag 'v1.2.0' `
   -ReleaseTitle 'boundlss v1.2.0 · 学习版 — 插件平台 2.0 · MCP 双向桥 · 检查点回滚 · OpenAPI' `
-  -LearningFocus '插件平台 2.0（清单 v2 的 capabilities / contributes 门控、四类 UI 插槽、安装/升级/回滚/禁用隔离）、MCP 客户端与服务端、工作区检查点与一键回滚、OpenAPI 3.1 与健康巡检；这是从“可扩展工作台”走向“平台化”的转折点。对照 v1.2.1 思考：为什么浏览器、电脑操作、诊断修复、多语言运行时与插件转换器应该下沉为 Rust 底层框架，而不是继续做成插件卡片？' `
+  -LearningFocus '插件平台 2.0（清单 v2 的 capabilities / contributes 门控、四类 UI 插槽、安装/升级/回滚/禁用隔离）、MCP 客户端与服务端、工作区检查点与一键回滚、OpenAPI 3.1 与健康巡检；这是从“可扩展工作台”走向“平台化”的转折点。对照后续版本思考：为什么浏览器、电脑操作、诊断修复、多语言运行时与插件转换器应该下沉为 Rust 底层框架，而不是继续做成插件卡片？' `
   -ReadingOrder '先读 `plugins.rs` 与 `plugins.js` 理解扩展边界，再读 `mcp.rs`、`checkpoints.rs`、`openapi.rs`；对照 `README.md` 的 v1.2.0 章节，最后看 v1.2.1 如何把关键能力收进 `framework.rs`。'
 
 Set-ReleaseLearningNote -ReleaseTag 'v1.1.0' `
@@ -219,7 +222,7 @@ Set-ReleaseLearningNote -ReleaseTag 'v1.0.0' `
 git add -A
 if (-not (git diff --cached --quiet)) {
   git commit -m "chore(release): sync $version binaries, checksums and learning notes"
-  Invoke-Checked 'sync main before artifacts push' { git pull --rebase origin main }
+  Invoke-Checked 'refresh main before artifacts push' { git fetch origin main | Out-Null }
   Invoke-Checked 'push release artifacts' { git push origin HEAD:main }
 }
 Write-Host "release $tag complete"

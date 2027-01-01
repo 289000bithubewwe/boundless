@@ -4,7 +4,7 @@ boundlss 的插件模块是一个 **桌面端本地插件插槽平台**：把外
 
 ![插件流程图](https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/plugin-flow.svg)
 
-> 当前插件运行时版本：`1.2.1`。界面不显示版本号，“当前运行时版本”仅用于清单 `engines.boundlss` 兼容判断；`>=1.2.0` 的旧插件仍兼容。
+> 当前插件运行时版本：`1.5.0`。界面不显示版本号，“当前运行时版本”仅用于清单 `engines.boundlss` 兼容判断；`>=1.2.0` 的旧插件仍兼容。DSH 0.4 旧插件可通过 `POST /api/plugins/dsh/rpc` 的兼容桥（`listBundles / listVersionExemptions / setVersionExemption / listVersions / updateBundle`）查询版本、设置豁免与兼容更新。
 
 ## 1. 快速开始：写一个清单 v2 插件
 
@@ -488,7 +488,7 @@ ctx.commands.register({
   "effectiveCapabilities": ["tools", "prompts"],
   "contributes": { "tools": ["my_tool"], "prompts": ["my-prompt"] },
   "engines": { "boundlss": ">=1.2.0" },
-  "runtimeVersion": "1.2.1",
+  "runtimeVersion": "1.5.0",
   "compat": { "ok": true, "shims": [], "unsupported": [] },
   "preflight": {
     "ok": true,
@@ -516,7 +516,7 @@ ctx.commands.register({
 | error | `DUPLICATE_CONTRIBUTE` / `DUPLICATE_COMMAND` / `DUPLICATE_SLOT_ID` | 同一贡献点重复声明；改名去重 |
 | error | `INVALID_SLOT_MODE` | 插槽 `mode` 不是 `readonly` 或 `interactive` |
 | error | `HOOK_UNSUPPORTED` | `contributes.hooks` 含不支持的钩子事件；只支持 `tools/post-execute`、`agent/pre-step` |
-| error | `INVALID_ENGINE` / `RUNTIME_UNSUPPORTED` | `engines.boundlss` 格式无效或不满足当前运行时 `1.2.1`；使用 `>=1.2.0`、`>=1.2.1` 等语义化范围 |
+| error | `INVALID_ENGINE` / `RUNTIME_UNSUPPORTED` | `engines.boundlss` 格式无效或不满足当前运行时 `1.5.0`；使用 `>=1.2.0`、`>=1.2.1` 等语义化范围 |
 | warning | `EMPTY_CONTRIBUTES` / `NO_CONTRIBUTES` / `NO_CAPABILITIES` | 声明了能力但没有列出贡献点，或插件没有任何贡献点；不阻止安装但建议补齐 |
 | warning | `LEGACY_MANIFEST` | 旧版清单兼容模式；需要能力门控与 UI 插槽时升级为清单 v2 |
 | warning | `RENDERER_TOOL_UNKNOWN` | 结果渲染器引用的工具不在 `contributes.tools` 中 |
@@ -528,6 +528,10 @@ ctx.commands.register({
 - 服务端先预检，再把当前已安装版本备份到 `<数据根>\plugins\.history\<id>\<backupId>`（`backupId` 形如 `<时间戳>-<版本>[-序号]`），然后替换为新目录并返回 `{ ok, id, backupId, previousVersion, version }`。
 - 前端收到成功后调用 `/api/plugins/rollback { id, backupId }` 恢复旧版本并提示失败原因（“升级失败，已自动回滚到旧版本”），当前插件列表刷新为旧版本继续可用。
 - 升级接口在预检不通过或源目录无效时直接返回错误，不覆盖旧版本。
+- **AI 自动升级入口（仅不兼容时出现）**：插件卡片只在 `pluginIncompatibilityIssues(item)` 非空（运行时/引擎约束失败、`compat.ok=false`、预检 error、插件加载错误或 `blocked` 状态）时显示「发送到工作区升级」；仅有 warning（例如旧版清单兼容模式）不显示。点击后：
+  1. `POST /api/plugins/upgrade-workspace { id }` 把已安装插件复制到 `<数据根>\plugin-upgrade-workspaces\<id>` 暂存副本并返回工作区路径；
+  2. 前端创建/复用一个指向该暂存目录的工作区「插件 AI 升级 · 插件名」和代码模式会话（权限「工作区内修改」），把包含不兼容问题、清单 v2 规范、可用垫片与禁止越界写入的提示词发送给当前连接的 AI；若尚未连接模型，提示词留在工作区输入框；
+  3. AI 本轮正常结束后，前端自动对暂存目录调用 `/api/plugins/preflight`；预检通过且插件 `id` 未变才调用 `/api/plugins/upgrade { source: 暂存目录 }` 备份并安装，激活失败自动回滚；预检/激活失败保留旧版，用户可在同一会话继续让 AI 修正后再次自动预检和升级。
 
 ### 6.3 手动回滚
 
@@ -556,7 +560,7 @@ ctx.commands.register({
 
 | 入口 | id | 内容 |
 | --- | --- | --- |
-| 文本工具（DSH 兼容样例） | `boundlss-text-kit` | v1 兼容写法：`text_inspect`、`timestamp_convert` 两个工具、提示词段、`maxPreview` / `addPrompt` 配置项；演示旧版插件无需改造即可运行 |
+| 文本工具（原生清单 v2 示例） | `boundlss-text-kit` | 清单 v2：`capabilities: ["tools","prompts"]`；`text_inspect`、`timestamp_convert` 两个工具、提示词段、`maxPreview` / `addPrompt` Config 表单；已从旧版 DSH 包升级为纯原生示例，不再产生兼容提示 |
 | HTTPS 查询 | `boundlss-https-query` | 清单 v2：`capabilities: ["tools","http.fetch","ui.slot","storage"]`；`https_query` 工具经 `ctx.http.fetch` 发 HTTPS GET；右侧交互面板 `query-panel` 与设置卡片 `query-settings`；含 `icon.svg` 与 `README.md` |
 | 工作区报告生成 | `boundlss-workspace-report` | 清单 v2：`capabilities: ["tools","prompts","hooks","commands","ui.slot","storage"]`；`workspace_report` 工具、提示词段 `workspace-report`、`tools/post-execute` 钩子、命令 `/report`、右侧只读面板 `report-panel`、设置交互卡片 `report-settings`、输入区动作 `quick-report`、结果渲染器 `report-card`；演示全套插槽 |
 | 插件模板 | `boundlss-starter-plugin` | 一键写出 `plugin.json`、`index.js`、`icon.svg`、`README.md` 四文件骨架；默认声明 `tools, prompts, hooks, commands, ui.slot, storage` 与完整 `contributes`；入口含 `starter_echo` 工具、`starter` 命令、`starter-panel`、`starter-settings`、`starter-note` 输入动作与 `starter-result` 渲染器 |
@@ -636,3 +640,25 @@ node --test --test-concurrency=1 --test-name-pattern="local UI v2" test/plugins.
 - 插件代码在前端页面上下文中运行（与页面同源），因此插件代码可以访问页面 DOM 与当前工作区的 `localStorage`；**只植入你信任来源的插件**。能力门控是平台 API 层面的强制约束，不是进程级隔离；需要严格隔离的代码请改造成独立后端能力。
 - 插件安装目录与静态资源由 Rust 后端提供，路径穿越、文件数量/大小限制、符号链接与沙箱越界均由后端拒绝；插件工具执行、`ctx.shell` 与审计统一走 ToolHost。
 - 后续可扩展方向：插件级 CSP 与静态扫描告警、配置项敏感字段存储、DSH `ctx.inject` 依赖声明校验、插件工具声明 v1.1 ToolDescriptor 元数据（`sideEffect / timeout / cancellable / parallelSafe / renderer`）并在运行中心展示、更多 UI 插槽（如侧栏导航项）与插槽数据持久化。欢迎通过 Issue / PR 讨论。
+
+## 12. 插件 vs 纯 `SKILL.md` 技能包（v1.3.0）
+
+v1.3.0 新增了独立的**技能通道**，不要把它和插件混为一谈：
+
+- **插件**（本指南）：带 `plugin.json`（通常为清单 v2），可以贡献工具、提示词、钩子、命令、右侧面板、设置卡片、输入区动作与结果渲染器；由插件页管理生命周期（安装/升级/回滚/禁用隔离）。
+- **纯 `SKILL.md` 技能包**：根目录只有 `SKILL.md`（无 `plugin.json` / `package.json`），提供**说明性知识/工作流提示词**而不是可执行前端代码。通过 `/api/skills/preflight` 预检、`/api/skills/install` 安装到数据目录 `skills/`，Rust 转换器会识别为 `format:"skill-md"`，不会当成插件植入、不执行其中任何脚本（`trusted:false`、`executesScripts:false`），缺失引用会直接阻断安装。
+- 内置离线知识包（Apple Design/HIG、modern-web-guidance、demolab、ECC）走同一技能索引通道，由统一的 `skill` 工具（首选 `action="auto"` 自动路由并按需加载，另有 `list/read/search/doctor/hig/web/contrast/tokens/a11y`）与 `/command` 展开使用；来源与许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 13. DSH 0.4 旧插件兼容桥（v1.5.0）
+
+`POST /api/plugins/dsh/rpc`（需本机头 + 同源 POST；`POST /api/plugins/dsh/list` 为 `listBundles` 兼容别名）接受 `{ "method": "...", "params": { ... } }`：
+
+| method | 作用 |
+| --- | --- |
+| `pluginManager.listBundles` | 返回 `{ runtimeVersion, bundles }`，列出本机 DSH 插件包及兼容信息 |
+| `pluginManager.listVersionExemptions` | 列出已记录的版本豁免 |
+| `pluginManager.setVersionExemption` | 为单个精确版本（`name@x.y.z`，预发布版本不可豁免）设置/撤销豁免；仅绕过 DSH 0.4 的版本号检查，不保证运行时行为兼容 |
+| `pluginManager.listVersions` | 列出指定插件的可用版本与兼容标记 |
+| `pluginManager.updateBundle` | 兼容更新插件；更新暂存、校验失败自动回滚 |
+
+成功返回 `{ "ok": true, "value": ... }`；失败返回 `{ "ok": false, "error": { "code": "...", "message": "..." } }`，未知方法 `METHOD_NOT_FOUND`。`setVersionExemption` 与 `updateBundle` 属于高危写操作：调用方必须携带 `fullAccess` 或 `autoReview` 权限模式以及显式 `confirm:true`，否则分别返回 `PERMISSION_DENIED` 或 `CONFIRM_REQUIRED`；兼容桥只管理 DSH 兼容插件，不替代 boundlss 插件平台 2.0 的清单、预检与生命周期。

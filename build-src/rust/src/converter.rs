@@ -2493,17 +2493,167 @@ pub(crate) fn analyze_source_json(source: &Path) -> Result<Json, String> {
 
 pub(crate) fn analyze_api(payload: &Json) -> Result<Json, String> {
     let source = source_from_payload(payload)?;
+    if is_skill_only_package(&source) {
+        return Ok(skill_package_json(&source, false));
+    }
     analyze_source_json(&source)
+}
+
+/// A pure skill package has a root `SKILL.md` but no code-plugin manifest
+/// (`package.json` / `plugin.json`). It installs into the skills library and is
+/// never transformed into executable plugin code.
+fn is_skill_only_package(source: &Path) -> bool {
+    source.join("SKILL.md").is_file()
+        && !source.join("package.json").is_file()
+        && !source.join("plugin.json").is_file()
+}
+
+fn skill_package_json(source: &Path, install: bool) -> Json {
+    let pf = crate::skills::preflight_dir(source);
+    let id = {
+        let s = pf.str_field("skillId");
+        if s.is_empty() { "skill".to_string() } else { s }
+    };
+    let name = {
+        let n = pf.str_field("name");
+        if n.is_empty() { id.clone() } else { n }
+    };
+    let installable = pf.bool_field("installable");
+    let warning_msgs: Vec<String> = match pf.get("problems") {
+        Some(Json::Arr(list)) => list
+            .iter()
+            .filter(|p| p.str_field("severity") == "warning")
+            .map(|p| p.str_field("message"))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let error_msgs: Vec<String> = match pf.get("problems") {
+        Some(Json::Arr(list)) => list
+            .iter()
+            .filter(|p| p.str_field("severity") == "error")
+            .map(|p| p.str_field("message"))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let summary = if installable {
+        format!(
+            "识别为 SKILL.md 技能包：{}，将安装到技能库（不转换为代码插件，不自动执行脚本）",
+            pf.str_field("summary")
+        )
+    } else {
+        format!("识别为 SKILL.md 技能包，但预检未通过：{}", error_msgs.join("；"))
+    };
+    let steps = Json::Arr(vec![
+        Json::obj(vec![
+            ("key", jstr("classify")),
+            ("title", jstr("识别来源")),
+            ("detail", jstr("纯 SKILL.md 技能包（无 package.json / plugin.json）")),
+            ("status", jstr("ok")),
+        ]),
+        Json::obj(vec![
+            ("key", jstr("preflight")),
+            ("title", jstr("静态预检")),
+            ("detail", jstr(pf.str_field("summary"))),
+            ("status", jstr(if installable { "ok" } else { "blocked" })),
+        ]),
+        Json::obj(vec![
+            ("key", jstr("install")),
+            ("title", jstr("安装到技能库")),
+            ("detail", jstr("复制到 %LOCALAPPDATA%/boundlss/skills/<name>/；外部技能默认不可信，脚本不自动执行")),
+            ("status", jstr("ok")),
+        ]),
+    ]);
+    let mut files_vec: Vec<String> = Vec::new();
+    fn walk_skill(root: &Path, dir: &Path, out: &mut Vec<String>, depth: usize) {
+        if depth > 8 || out.len() >= 200 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            if out.len() >= 200 {
+                break;
+            }
+            let p = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.file_type().is_symlink() || meta.is_dir() {
+                if meta.is_dir() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if !matches!(name.as_str(), ".git" | "node_modules" | "__pycache__") {
+                        walk_skill(root, &p, out, depth + 1);
+                    }
+                }
+                continue;
+            }
+            if let Ok(rel) = p.strip_prefix(root) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    walk_skill(source, source, &mut files_vec, 0);
+    let files = Json::Arr(files_vec.into_iter().map(jstr).collect());
+    Json::obj(vec![
+        ("ok", Json::Bool(true)),
+        ("id", jstr(id)),
+        ("name", jstr(name)),
+        ("version", jstr("")),
+        ("description", jstr(pf.str_field("description"))),
+        ("icon", jstr("sparkles")),
+        ("format", jstr("skill-md")),
+        ("formatLabel", jstr("纯 SKILL.md 技能包")),
+        ("sourceKind", jstr("skill")),
+        ("target", jstr("skills")),
+        ("supported", Json::Bool(true)),
+        ("convertible", Json::Bool(installable)),
+        ("alreadyUsable", Json::Bool(false)),
+        ("changed", Json::Bool(false)),
+        ("blockers", jarr_str(&error_msgs)),
+        ("warnings", jarr_str(&warning_msgs)),
+        ("summary", jstr(summary)),
+        ("preflight", pf),
+        ("files", files),
+        ("shims", Json::Arr(vec![])),
+        ("steps", steps),
+        ("installed", Json::Bool(install)),
+        ("converted", Json::Bool(false)),
+    ])
 }
 
 pub(crate) fn convert_api(payload: &Json) -> Result<Json, String> {
     let source = source_from_payload(payload)?;
-    let a = analyze_dir(&source)?;
     let install = match payload.get("install") {
         Some(Json::Bool(b)) => *b,
         _ => true,
     };
     let replace = payload.bool_field("replace");
+    if is_skill_only_package(&source) {
+        let mut base = skill_package_json(&source, false);
+        if !install {
+            return Ok(base);
+        }
+        let res = crate::skills::install_skill(&source.to_string_lossy(), replace);
+        let ok = res.bool_field("ok");
+        if let Json::Obj(items) = &mut base {
+            items.retain(|(k, _)| k != "installed");
+            items.push(("installed".to_string(), Json::Bool(ok)));
+            items.push(("converted".to_string(), Json::Bool(false)));
+            items.push(("convertedKind".to_string(), jstr("skill")));
+            items.push(("alreadyUsable".to_string(), Json::Bool(false)));
+            items.push(("target".to_string(), jstr("skills")));
+            items.push(("installResult".to_string(), res.clone()));
+            if ok {
+                items.push(("skill".to_string(), res.get("skill").cloned().unwrap_or(Json::Null)));
+                items.push(("summary".to_string(), jstr("SKILL.md 技能包已安装到技能库，可在插件页「技能中枢」查看并按需启用")));
+            } else {
+                items.push(("ok".to_string(), Json::Bool(false)));
+                items.push(("error".to_string(), jstr(res.str_field("error"))));
+                items.push(("blockers".to_string(), Json::Arr(vec![jstr(res.str_field("error"))])));
+            }
+        }
+        return Ok(base);
+    }
+    let a = analyze_dir(&source)?;
 
     if a.already_usable {
         if install {

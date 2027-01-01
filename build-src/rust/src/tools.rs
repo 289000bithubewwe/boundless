@@ -38,10 +38,14 @@ fn j(raw: &str) -> Json {
 }
 
 fn err_json(code: &str, message: &str) -> Json {
+    let (hint, retryable, next_action) = crate::skills::error_entry(code);
     Json::obj(vec![
         ("ok", Json::Bool(false)),
         ("code", Json::Str(code.to_string())),
         ("error", Json::Str(message.to_string())),
+        ("retryable", Json::Bool(retryable)),
+        ("hint", Json::Str(hint.to_string())),
+        ("nextAction", Json::Str(next_action.to_string())),
     ])
 }
 
@@ -78,6 +82,27 @@ fn descriptor(
 }
 
 pub fn native_descriptors() -> Vec<Json> {
+    let mut all = native_descriptors_all();
+    // v1.4: the nine skill/design tools are consolidated into one `skill` hub tool.
+    // Legacy names stay executable as compatibility aliases but are no longer catalogued.
+    all.retain(|d| {
+        !matches!(
+            d.str_field("id").as_str(),
+            "skill_list"
+                | "skill_read"
+                | "skill_search"
+                | "skill_doctor"
+                | "ui_hig_search"
+                | "web_guidance_search"
+                | "ui_contrast_check"
+                | "ui_color_tokens_lint"
+                | "ui_a11y_lint"
+        )
+    });
+    all
+}
+
+fn native_descriptors_all() -> Vec<Json> {
     let read_out = r#"{"type":"object","properties":{"ok":{"type":"boolean"},"path":{"type":"string"}},"required":["ok"]}"#;
     vec![
         descriptor(
@@ -234,11 +259,292 @@ pub fn native_descriptors() -> Vec<Json> {
             r#"{"type":"object","properties":{"action":{"type":"string","enum":["detect","analyze","run","troubleshoot"],"description":"detect：探测运行时；analyze：分析项目；run：运行命令或 task；troubleshoot：排障"},"cwd":{"type":"string","description":"项目/工作目录；省略时使用当前工作区文件夹"},"task":{"type":"string","enum":["install","build","run","test","lint"],"description":"run/troubleshoot：按项目分析自动选择推荐命令"},"command":{"type":"string","description":"run/troubleshoot：要执行的命令（PowerShell），传入时优先于 task"},"language":{"type":"string","description":"可选：限定语言，如 python/java/csharp/cpp/javascript/go/ruby/php/rust/kotlin"},"error":{"type":"string","description":"troubleshoot：可选的外部报错文本（离线分析）"},"timeout_ms":{"type":"integer","description":"命令超时毫秒，1000-60000，默认 60000"}},"required":["action"]}"#,
             r#"{"type":"object","properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"cwd":{"type":"string"},"primaryLanguage":{"type":"string"},"commands":{"type":"object"},"likelyCategory":{"type":"string"},"hints":{"type":"array"},"exitCode":{"type":"integer"},"text":{"type":"string"}},"required":["ok","action"]}"#,
         ),
+        descriptor(
+            "skill",
+            "技能中枢",
+            "单个省 Token 技能插件：一个 schema 自动应对所有技能/知识/设计任务。首选 action=auto 并传 task（用户任务的自然语言描述），系统确定性选出最匹配的技能，只返回该技能元数据并自动加载其 SKILL.md（默认 8000 字符，避免整库提示词与 9 份工具定义常驻上下文）；未命中则不加载任何技能。也可用 skill 强制指定命令名。其余动作按需：list 列出索引；read 读原文；search 全文检索（Apple HIG 原文 / modern-web-guidance 217 篇 / demolab / ecc / 已安装技能）；hig 检索 Apple HIG；web 检索现代 Web 指南；contrast 检查 WCAG 对比度；tokens 静态检查 CSS 变量；a11y 静态无障碍检查；doctor 体检与错误码目录。",
+            "skills",
+            "read",
+            "read",
+            30_000,
+            true,
+            true,
+            "skill",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["auto","list","read","search","doctor","hig","web","contrast","tokens","a11y"],"description":"auto 自动选技能并加载正文（首选）；list 技能索引；read 读原文；search 全文检索；hig/web 检索规范；contrast/tokens/a11y 设计检查；doctor 体检"},"task":{"type":"string","description":"auto：用自然语言描述用户任务，系统自动匹配技能"},"skill":{"type":"string","description":"auto：可选，强制指定技能命令名（如 apple-design / web / tdd）"},"path":{"type":"string","description":"read/tokens/a11y：技能或知识文件相对路径，或 CSS/HTML 文件路径"},"name":{"type":"string","description":"read：可选技能命令名"},"query":{"type":"string","description":"search/hig/web：检索关键词（中英文均可）"},"scope":{"type":"string","description":"search：all/hig/web/demolab/ecc/installed，默认 all"},"limit":{"type":"integer","description":"search/hig/web：返回条数上限"},"max_chars":{"type":"integer","description":"auto/read：正文最多返回字符数"},"include_content":{"type":"boolean","description":"list：是否内联全文，默认 false"},"foreground":{"type":"string","description":"contrast：前景色"},"background":{"type":"string","description":"contrast：背景色（必须不透明）"},"large":{"type":"boolean","description":"contrast：是否大字号"},"level":{"type":"string","enum":["AA","AAA"],"description":"contrast：目标等级，默认 AA"},"pairs":{"type":"array","description":"contrast：批量检查项 [{name,foreground,background,large?}]","items":{"type":"object"}},"content":{"type":"string","description":"tokens/a11y：直接传 CSS/HTML 文本"}},"required":["action"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"action":{"type":"string"},"matched":{"type":"boolean"},"skill":{"type":"object"},"selected":{"type":"array"},"related":{"type":"array"},"path":{"type":"string"},"content":{"type":"string"},"truncated":{"type":"boolean"},"text":{"type":"string"}},"required":["ok","action"]}"#,
+        ),
+        descriptor(
+            "skill_list",
+            "列出技能",
+            "列出内置与已安装的真实 SKILL.md 技能（名称、命令、描述、来源、路径）。include_content=true 时才内联正文，平时只返回索引以节省 Token。",
+            "skills",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "skill",
+            r#"{"type":"object","properties":{"include_content":{"type":"boolean","description":"是否内联每个技能的 SKILL.md 全文，默认 false"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"count":{"type":"integer"},"skills":{"type":"array"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "skill_read",
+            "读取技能原文",
+            "按需读取内置知识包或已安装技能的完整文本。支持 apple-design/SKILL.md、apple-design/references/hig/...md、modern-web-guidance/guides/...md、demolab/.../SKILL.md、ecc/.../SKILL.md、installed/<name>/SKILL.md，也可直接传技能命令名。",
+            "skills",
+            "read",
+            "read",
+            20_000,
+            true,
+            true,
+            "skill",
+            r#"{"type":"object","properties":{"path":{"type":"string","description":"知识/技能文件相对路径，如 apple-design/SKILL.md"},"name":{"type":"string","description":"也可传技能命令名，如 apple-design / web / tdd"},"max_chars":{"type":"integer","description":"最多返回字符数，默认 40000，最大 120000"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"path":{"type":"string"},"source":{"type":"string"},"content":{"type":"string"},"truncated":{"type":"boolean"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "skill_search",
+            "检索技能与知识库",
+            "在完整的本地内置知识包（Apple HIG 原文、modern-web-guidance 217 篇指南、demolab、ECC 技能）和已安装技能中全文检索，返回 path、标题、行号与短摘录，再用 skill_read 读全文。scope 可选 all/hig/web/demolab/ecc/installed。",
+            "skills",
+            "read",
+            "read",
+            20_000,
+            true,
+            true,
+            "skill",
+            r#"{"type":"object","properties":{"query":{"type":"string","description":"检索关键词（中英文均可）"},"scope":{"type":"string","description":"hig / web / demolab / ecc / installed / all，默认 all"},"limit":{"type":"integer","description":"返回条数 1-30，默认 8"}},"required":["query"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"count":{"type":"integer"},"results":{"type":"array"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "skill_doctor",
+            "技能与配置体检",
+            "检查内置技能/离线知识包是否完整、本地技能目录与已安装技能状态、GEMINI_API_KEY 等可选配置是否就绪，并返回统一错误码目录（BAD_INPUT/NEED_SETUP/NOT_FOUND/RATE_LIMITED/UPSTREAM_BROKEN 等）与修复建议。",
+            "skills",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "skill",
+            r#"{"type":"object","properties":{}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"checks":{"type":"array"},"errors":{"type":"object"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "ui_hig_search",
+            "检索 Apple HIG 原文",
+            "在完整内置的 Apple HIG 原文中全文检索，返回「文件.md › 行号」与摘录；用于设计审查时引用带出处的规范，而不是凭记忆。",
+            "skills",
+            "read",
+            "read",
+            20_000,
+            true,
+            true,
+            "skill",
+            r#"{"type":"object","properties":{"query":{"type":"string","description":"关键词，如 contrast / tab bar / Liquid Glass"},"limit":{"type":"integer","description":"返回条数 1-20，默认 6"}},"required":["query"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"count":{"type":"integer"},"results":{"type":"array"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "web_guidance_search",
+            "检索现代 Web 指南",
+            "在完整内置的 217 篇 modern-web-guidance 指南中检索现代 HTML/CSS/JS 最佳实践，返回路径与摘录，再用 skill_read 读取全文。",
+            "skills",
+            "read",
+            "read",
+            20_000,
+            true,
+            true,
+            "skill",
+            r#"{"type":"object","properties":{"query":{"type":"string","description":"关键词，如 dialog / container query / view transition"},"limit":{"type":"integer","description":"返回条数 1-20，默认 6"}},"required":["query"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"count":{"type":"integer"},"results":{"type":"array"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "ui_contrast_check",
+            "检查颜色对比度",
+            "确定性 WCAG 2.x 对比度计算：传 foreground/background，或 pairs 数组批量检查；返回 ratio、AA/AAA 通过情况与等级。支持 #rgb/#rrggbb/rgb()/rgba()/常见命名色。",
+            "skills",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "design",
+            r#"{"type":"object","properties":{"foreground":{"type":"string","description":"前景色（文字色）"},"background":{"type":"string","description":"背景色（必须不透明）"},"large":{"type":"boolean","description":"是否大字号（≥24px 或 ≥18.66px bold）"},"level":{"type":"string","enum":["AA","AAA"],"description":"目标等级，默认 AA"},"pairs":{"type":"array","description":"批量检查：每项 {name, foreground, background, large?}","items":{"type":"object"}}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"pairs":{"type":"array"},"failed":{"type":"integer"},"allPass":{"type":"boolean"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "ui_color_tokens_lint",
+            "检查颜色 Token",
+            "静态检查 CSS 自定义属性：统计 token、发现重复定义、找出未走 token 的原始颜色，并在存在 --bg/--text 类 token 时自动检查 AA 对比度。只读，不修改文件。",
+            "skills",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "design",
+            r#"{"type":"object","properties":{"path":{"type":"string","description":"CSS 文件路径"},"content":{"type":"string","description":"或直接传 CSS 文本"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"tokenCount":{"type":"integer"},"issues":{"type":"array"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "ui_a11y_lint",
+            "静态无障碍检查",
+            "对 HTML/JSX/CSS 片段做只读静态无障碍检查：图片 alt、按钮可访问名称、输入框标签、html lang、正数 tabindex、禁止缩放、target=_blank rel、移除 outline 无替代焦点、非交互元素绑定点击等。",
+            "skills",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "design",
+            r#"{"type":"object","properties":{"path":{"type":"string","description":"HTML/JSX/CSS 文件路径"},"content":{"type":"string","description":"或直接传文本内容"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"errorCount":{"type":"integer"},"warningCount":{"type":"integer"},"issues":{"type":"array"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "memory",
+            "长期记忆",
+            "有限长期记忆：list / write / promote / archive / snapshot。写入默认 unreviewed 仅作上下文参考；用户级全局记忆（level=user）必须 explicitUserRequest=true 才能写入；snapshot 返回会话开始时冻结的快照文本与会话中变更注记。",
+            "knowledge",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "generic",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["list","write","promote","archive","snapshot"]},"id":{"type":"string"},"level":{"type":"string","enum":["memory","user","rules"]},"title":{"type":"string"},"content":{"type":"string"},"workspaceId":{"type":"string"},"explicitUserRequest":{"type":"boolean"},"sessionId":{"type":"string"},"refresh":{"type":"boolean"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"text":{"type":"string"},"entries":{"type":"array"},"entry":{"type":"object"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "session_search",
+            "本地会话检索",
+            "纯本地关键词/中文二元组检索已同步的历史会话消息，不调用模型（零 Token），返回带会话 id、角色和片段的命中列表。",
+            "knowledge",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "generic",
+            r#"{"type":"object","properties":{"query":{"type":"string","description":"检索关键词"},"limit":{"type":"number"},"sessionId":{"type":"string"}},"required":["query"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"text":{"type":"string"},"count":{"type":"number"},"results":{"type":"array"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "plan_canvas",
+            "Plan Canvas 计划画布",
+            "可批注的计划：list / get / create / update / annotate / resolve / verdict / pending。批注包含 selector+snippet+comment；verdict 为 approve 或 request-changes；正文修改后 version 递增且原 verdict 失效；pending 返回 shouldBlock 与 feedbackText。",
+            "knowledge",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "generic",
+            r#"{"type":"object","properties":{"action":{"type":"string"},"id":{"type":"string"},"title":{"type":"string"},"content":{"type":"string"},"note":{"type":"string"},"selector":{"type":"string"},"snippet":{"type":"string"},"comment":{"type":"string"},"author":{"type":"string"},"annotationId":{"type":"string"},"decision":{"type":"string"},"version":{"type":"number"},"expectedVersion":{"type":"number"},"sessionId":{"type":"string"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"text":{"type":"string"},"plan":{"type":"object"},"pending":{"type":"object"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "cron",
+            "定时任务",
+            "分层触发器：list / preflight / create / update / delete / run-now / claim / result。支持 every:N、每N分钟、*/N * * * *、0 * * * *、M H * * *；先做零 Token 预检（模型未配置、技能缺失、工具缺失、危险命令均阻断）；不会自动执行危险 shell 命令。",
+            "knowledge",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "generic",
+            r#"{"type":"object","properties":{"action":{"type":"string"},"id":{"type":"string"},"name":{"type":"string"},"schedule":{"type":"string"},"prompt":{"type":"string"},"workspaceId":{"type":"string"},"sessionId":{"type":"string"},"modelConfigured":{"type":"boolean"},"enabled":{"type":"boolean"},"requiresSkills":{"type":"array"},"requiresCommands":{"type":"array"},"command":{"type":"string"},"now":{"type":"number"},"status":{"type":"string"},"summary":{"type":"string"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"text":{"type":"string"},"jobs":{"type":"array"},"blockedNotices":{"type":"array"},"job":{"type":"object"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "document_convert",
+            "文档转换（可选 MinerU）",
+            "action=status 或 convert。txt/md/json/csv/html/xml/yaml 用内置零依赖文本读取输出 Markdown 到工作区 document-convert/；pdf/Office/OFD 使用可选的本地 MinerU 4.x（缺失则 NEED_SETUP 返回安装说明和 nextAction，不自动下载模型）；禁用遥测，--remote 默认拒绝。",
+            "knowledge",
+            "read",
+            "read",
+            600_000,
+            false,
+            false,
+            "generic",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["status","convert"]},"path":{"type":"string"},"workspaceRoot":{"type":"string"},"tier":{"type":"string"},"remote":{"type":"boolean"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"code":{"type":"string"},"error":{"type":"string"},"hint":{"type":"string"},"nextAction":{"type":"string"},"outputPath":{"type":"string"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "solver",
+            "确定性求解器",
+            "action=status / assignment / schedule。assignment 用内置匈牙利算法求精确最优指派（costs 二维矩阵）；schedule 用内置确定性贪心列表调度（tasks: id/duration/deps，machines），返回机器、起止时间、makespan 及 assumptions/constraints；无需 or-tools。",
+            "knowledge",
+            "read",
+            "read",
+            30_000,
+            true,
+            true,
+            "generic",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["status","assignment","schedule"]},"costs":{"type":"array"},"tasks":{"type":"array"},"machines":{"type":"number"},"constraints":{"type":"string"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"text":{"type":"string"},"assignment":{"type":"array"},"schedule":{"type":"array"},"assumptions":{"type":"array"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "writing_voice_stats",
+            "中文文风体检",
+            "纯本地统计中文句长分布、套话密度、四字排比密度、顿号密度、逗号/句，返回 metrics、issues、evidence 与 text（零网络、零模型）。",
+            "knowledge",
+            "read",
+            "read",
+            15_000,
+            true,
+            true,
+            "generic",
+            r#"{"type":"object","properties":{"text":{"type":"string"},"path":{"type":"string"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"text":{"type":"string"},"score":{"type":"number"},"metrics":{"type":"object"},"issues":{"type":"array"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "http_fetch",
+            "受控网络抓取",
+            "显式只读抓取公开 http/https 页面（本机 curl，无自定义请求头/无账号密码，最多重定向 3 次、2.5MB、30 秒），返回文本（可截断）。用于 RSS / GitHub Releases 等每日简报来源；不自动在后台联网，不携带用户密钥。",
+            "knowledge",
+            "read",
+            "read",
+            40_000,
+            false,
+            true,
+            "generic",
+            r#"{"type":"object","properties":{"url":{"type":"string","description":"http:// 或 https:// 公开地址"},"maxChars":{"type":"integer","description":"返回文本最大字符数，默认 20000，范围 500-200000"},"timeoutSec":{"type":"integer","description":"超时秒数，默认 15，范围 3-30"}},"required":["url"]}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"code":{"type":"string"},"error":{"type":"string"},"url":{"type":"string"},"bytes":{"type":"number"},"chars":{"type":"number"},"truncated":{"type":"boolean"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "transcribe_audio",
+            "本地语音转写",
+            "可选本地 whisper.cpp sidecar：action=status 探测环境/模型；action=transcribe 传用户明确选择的本地音频 path（wav/mp3/m4a/flac/ogg/mp4/webm/aac），模型自动取数据目录 models/whisper/ggml-*.bin 或显式 model；使用 2 线程，完全离线、不上传音频、不自动下载模型，未安装返回 NEED_SETUP。转写写入数据目录 transcripts/<文件名>.md。",
+            "knowledge",
+            "read",
+            "read",
+            600_000,
+            false,
+            false,
+            "generic",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["status","transcribe"]},"path":{"type":"string"},"model":{"type":"string"},"language":{"type":"string","description":"auto 或 zh/en/ja 等语言码"}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"code":{"type":"string"},"error":{"type":"string"},"hint":{"type":"string"},"text":{"type":"string"},"outputPath":{"type":"string"},"modelName":{"type":"string"},"elapsedMs":{"type":"number"}},"required":["ok"]}"#,
+        ),
+        descriptor(
+            "daily_brief",
+            "每日简报（Horizon 风格）",
+            "action=status 查看已有简报表；action=save 传 date（YYYY-MM-DD 可省略）与 items=[{title,url,summary,score,source}]，按 score 降序、maxItems（默认 8）截断、跨日 URL 去重后写入数据目录 daily-brief/YYYY-MM-DD.md；同一天可覆盖重写但不会跨日重复收录同一 URL。只整理传入的真实条目，不编造内容。",
+            "knowledge",
+            "read",
+            "read",
+            20_000,
+            true,
+            false,
+            "generic",
+            r#"{"type":"object","properties":{"action":{"type":"string","enum":["status","save"]},"date":{"type":"string"},"maxItems":{"type":"integer"},"items":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"url":{"type":"string"},"summary":{"type":"string"},"score":{"type":"number"},"source":{"type":"string"}}}}}}"#,
+            r#"{"type":"object","properties":{"ok":{"type":"boolean"},"written":{"type":"boolean"},"outputPath":{"type":"string"},"count":{"type":"number"},"skippedDuplicates":{"type":"number"},"titles":{"type":"array"},"text":{"type":"string"}},"required":["ok"]}"#,
+        ),
     ]
 }
 
 pub fn native_descriptor(id: &str) -> Option<Json> {
-    native_descriptors().into_iter().find(|d| d.str_field("id") == id)
+    // Legacy skill tool names are hidden from the catalog but remain executable aliases.
+    native_descriptors_all().into_iter().find(|d| d.str_field("id") == id)
 }
 
 pub fn native_label(id: &str) -> String {
@@ -254,6 +560,26 @@ pub fn native_label(id: &str) -> String {
         "computer" => "电脑操作",
         "diagnose" => "诊断与修复基线",
         "polyglot" => "多语言运行时与排障",
+        "skill" => "技能中枢",
+        "skill_list" => "列出技能",
+        "skill_read" => "读取技能原文",
+        "skill_search" => "检索技能与知识库",
+        "skill_doctor" | "doctor" => "系统自检",
+        "ui_hig_search" => "检索 Apple HIG 原文",
+        "web_guidance_search" => "检索现代 Web 指南",
+        "ui_contrast_check" => "检查颜色对比度",
+        "ui_color_tokens_lint" => "检查颜色 Token",
+        "ui_a11y_lint" => "静态无障碍检查",
+        "memory" => "长期记忆",
+        "session_search" => "本地会话检索",
+        "plan_canvas" => "Plan Canvas 计划画布",
+        "cron" => "定时任务",
+        "document_convert" => "文档转换",
+        "solver" => "确定性求解器",
+        "writing_voice_stats" => "中文文风体检",
+        "http_fetch" => "受控网络抓取",
+        "transcribe_audio" => "本地语音转写",
+        "daily_brief" => "每日简报",
         _ => id,
     }
     .to_string()
@@ -426,7 +752,7 @@ pub fn register_external(payload: &Json) -> Result<Json, String> {
     if raw_list.is_empty() {
         return Err("缺少要注册的工具描述（tools 数组或单个描述对象）".to_string());
     }
-    let native_ids: Vec<String> = native_descriptors().iter().map(|d| d.str_field("id")).collect();
+    let native_ids: Vec<String> = native_descriptors_all().iter().map(|d| d.str_field("id")).collect();
     let mut registered: Vec<String> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
     for raw in raw_list {
@@ -934,6 +1260,237 @@ fn validate_native_args(tool: &str, args: &Json) -> Result<(), (String, String)>
                 return Err(v_err("polyglot run 需要传入 command，或传入 task（install / build / run / test / lint）"));
             }
         }
+        "skill" => {
+            let action = get_any(args, &["action"])
+                .and_then(|v| match v {
+                    Json::Str(s) => Some(s.trim().to_lowercase()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            match action.as_str() {
+                "auto" | "route" => {
+                    let has_text = ["task", "query", "skill"]
+                        .iter()
+                        .any(|k| matches!(get_any(args, &[k]), Some(Json::Str(s)) if !s.trim().is_empty()));
+                    if !has_text {
+                        return Err(v_err("skill action=auto 需要 task（任务描述）或 skill（技能命令名）"));
+                    }
+                    val_optional_str(args, &["task", "skill", "query"], 2000)?;
+                    val_optional_number(args, &["max_chars", "maxChars"])?;
+                }
+                "list" => {
+                    val_optional_bool(args, &["include_content", "includeContent"])?;
+                }
+                "read" => {
+                    let has_path = get_any(args, &["path", "name"])
+                        .and_then(|v| match v {
+                            Json::Str(s) => Some(!s.trim().is_empty()),
+                            _ => None,
+                        })
+                        .unwrap_or(false);
+                    if !has_path {
+                        return Err(v_err("skill action=read 需要 path（如 apple-design/SKILL.md）或 name（如 apple-design）"));
+                    }
+                    val_optional_str(args, &["path", "name"], 300)?;
+                    val_optional_number(args, &["max_chars", "maxChars"])?;
+                }
+                "search" => {
+                    val_required_str(args, &["query"], "检索关键词", 500)?;
+                    val_optional_str(args, &["scope"], 40)?;
+                    val_optional_number(args, &["limit"])?;
+                }
+                "doctor" => {}
+                "hig" | "web" => {
+                    val_required_str(args, &["query"], "检索关键词", 500)?;
+                    val_optional_number(args, &["limit"])?;
+                }
+                "contrast" => {
+                    if get_any(args, &["foreground"]).is_none() && get_any(args, &["pairs"]).is_none() {
+                        return Err(v_err("skill action=contrast 需要 foreground + background，或 pairs 数组"));
+                    }
+                    val_optional_str(args, &["foreground", "background", "name"], 120)?;
+                    val_optional_str(args, &["level"], 8)?;
+                    val_optional_bool(args, &["large"])?;
+                }
+                "tokens" | "a11y" => {
+                    if get_any(args, &["path"]).is_none() && get_any(args, &["content"]).is_none() {
+                        return Err(v_err("skill action=tokens/a11y 需要 path（文件路径）或 content（文本内容）"));
+                    }
+                    val_optional_str(args, &["path"], 300)?;
+                }
+                _ => return Err(v_err("skill action 仅支持 auto / list / read / search / doctor / hig / web / contrast / tokens / a11y")),
+            }
+        }
+        "skill_list" => {
+            val_optional_bool(args, &["include_content", "includeContent"])?;
+        }
+        "skill_read" => {
+            let has_path = get_any(args, &["path", "name"])
+                .and_then(|v| match v { Json::Str(s) => Some(!s.trim().is_empty()), _ => None })
+                .unwrap_or(false);
+            if !has_path {
+                return Err(v_err("skill_read 需要 path（如 apple-design/SKILL.md）或 name（如 apple-design）"));
+            }
+            val_optional_str(args, &["path", "name"], 300)?;
+            val_optional_number(args, &["max_chars", "maxChars"])?;
+        }
+        "skill_search" => {
+            val_required_str(args, &["query"], "检索关键词", 500)?;
+            val_optional_str(args, &["scope"], 40)?;
+            val_optional_number(args, &["limit"])?;
+        }
+        "skill_doctor" | "doctor" => {}
+        "ui_hig_search" | "web_guidance_search" => {
+            val_required_str(args, &["query"], "检索关键词", 500)?;
+            val_optional_number(args, &["limit"])?;
+        }
+        "ui_contrast_check" => {
+            if get_any(args, &["foreground"]).is_none() && get_any(args, &["pairs"]).is_none() {
+                return Err(v_err("ui_contrast_check 需要 foreground + background，或 pairs 数组"));
+            }
+            val_optional_str(args, &["foreground", "background", "name"], 120)?;
+            val_optional_str(args, &["level"], 8)?;
+            val_optional_bool(args, &["large"])?;
+        }
+        "ui_color_tokens_lint" | "ui_a11y_lint" => {
+            if get_any(args, &["path"]).is_none() && get_any(args, &["content"]).is_none() {
+                return Err(v_err("需要 path（文件路径）或 content（文本内容）"));
+            }
+            val_optional_str(args, &["path"], 1000)?;
+            val_optional_str(args, &["content"], 1_000_000)?;
+        }
+        "memory" => {
+            let action = args.str_field("action").trim().to_ascii_lowercase();
+            if !action.is_empty() && !matches!(action.as_str(), "list" | "write" | "promote" | "archive" | "snapshot") {
+                return Err(v_err("memory action 仅支持 list / write / promote / archive / snapshot"));
+            }
+            if matches!(action.as_str(), "write" | "promote" | "archive") {
+                if action == "write" && args.str_field("content").trim().is_empty() {
+                    return Err(v_err("memory write 需要 content"));
+                }
+                if action != "write" && args.str_field("id").trim().is_empty() {
+                    return Err(v_err("memory promote/archive 需要 id"));
+                }
+            }
+            if action == "snapshot" && args.str_field("sessionId").trim().is_empty() {
+                return Err(v_err("memory snapshot 需要 sessionId"));
+            }
+            val_optional_str(args, &["action", "id", "level", "title", "workspaceId", "sessionId", "source"], 4000)?;
+            val_optional_str(args, &["content"], 40_000)?;
+            val_optional_bool(args, &["explicitUserRequest", "refresh"])?;
+        }
+        "session_search" => {
+            if args.str_field("query").trim().is_empty() && args.str_field("q").trim().is_empty() {
+                return Err(v_err("session_search 需要 query（检索关键词）"));
+            }
+            val_optional_str(args, &["query", "q", "sessionId"], 1000)?;
+            val_optional_number(args, &["limit"])?;
+        }
+        "plan_canvas" => {
+            let action = args.str_field("action").trim().to_ascii_lowercase();
+            if !action.is_empty()
+                && !matches!(action.as_str(), "list" | "get" | "create" | "update" | "annotate" | "resolve" | "verdict" | "pending")
+            {
+                return Err(v_err("plan_canvas action 仅支持 list / get / create / update / annotate / resolve / verdict / pending"));
+            }
+            if matches!(action.as_str(), "get" | "update" | "annotate" | "resolve" | "verdict") && args.str_field("id").trim().is_empty() {
+                return Err(v_err("plan_canvas 该动作需要计划 id"));
+            }
+            if action == "create" && args.str_field("content").trim().is_empty() {
+                return Err(v_err("plan_canvas create 需要 content"));
+            }
+            if action == "annotate" && args.str_field("comment").trim().is_empty() {
+                return Err(v_err("plan_canvas annotate 需要 comment"));
+            }
+            val_optional_str(args, &["action", "id", "title", "selector", "author", "annotationId", "decision", "sessionId", "sourcePath"], 4000)?;
+            val_optional_str(args, &["content", "comment", "note", "snippet"], 200_000)?;
+            val_optional_number(args, &["version", "expectedVersion"])?;
+        }
+        "cron" => {
+            let action = args.str_field("action").trim().to_ascii_lowercase();
+            if !action.is_empty()
+                && !matches!(action.as_str(), "list" | "preflight" | "create" | "update" | "delete" | "run-now" | "run_now" | "claim" | "result")
+            {
+                return Err(v_err("cron action 仅支持 list / preflight / create / update / delete / run-now / claim / result"));
+            }
+            if matches!(action.as_str(), "update" | "delete" | "run-now" | "run_now" | "result") && args.str_field("id").trim().is_empty() {
+                return Err(v_err("cron 该动作需要 id"));
+            }
+            val_optional_str(args, &["action", "id", "name", "schedule", "workspaceId", "sessionId", "command", "status"], 4000)?;
+            val_optional_str(args, &["prompt", "summary"], 40_000)?;
+            val_optional_bool(args, &["modelConfigured", "enabled"])?;
+            val_optional_number(args, &["now"])?;
+        }
+        "document_convert" => {
+            let action = args.str_field("action").trim().to_ascii_lowercase();
+            if !action.is_empty() && !matches!(action.as_str(), "status" | "convert") {
+                return Err(v_err("document_convert action 仅支持 status / convert"));
+            }
+            if action == "convert" && args.str_field("path").trim().is_empty() {
+                return Err(v_err("document_convert convert 需要 path"));
+            }
+            val_optional_str(args, &["action", "tier"], 40)?;
+            val_optional_str(args, &["path", "workspaceRoot"], 2000)?;
+            val_optional_bool(args, &["remote"])?;
+        }
+        "solver" => {
+            let action = args.str_field("action").trim().to_ascii_lowercase();
+            if !action.is_empty() && !matches!(action.as_str(), "status" | "assignment" | "assign" | "schedule" | "scheduling") {
+                return Err(v_err("solver action 仅支持 status / assignment / schedule"));
+            }
+            if action == "assignment" && args.get("costs").is_none() {
+                return Err(v_err("solver assignment 需要 costs 二维数组"));
+            }
+            if action.starts_with("sched") && args.get("tasks").is_none() {
+                return Err(v_err("solver schedule 需要 tasks 数组"));
+            }
+            val_optional_str(args, &["action", "constraints"], 4000)?;
+            val_optional_number(args, &["machines"])?;
+        }
+        "writing_voice_stats" => {
+            if args.str_field("text").trim().is_empty() && args.str_field("path").trim().is_empty() {
+                return Err(v_err("writing_voice_stats 需要 text（文本）或 path（文本文件路径）"));
+            }
+            val_optional_str(args, &["text"], 500_000)?;
+            val_optional_str(args, &["path"], 2000)?;
+        }
+        "http_fetch" => {
+            if args.str_field("url").trim().is_empty() {
+                return Err(v_err("http_fetch 需要 url"));
+            }
+            val_optional_str(args, &["url"], 4096)?;
+            val_optional_number(args, &["maxChars", "timeoutSec"])?;
+        }
+        "transcribe_audio" => {
+            let action = args.str_field("action").trim().to_ascii_lowercase();
+            if !action.is_empty() && !matches!(action.as_str(), "status" | "transcribe") {
+                return Err(v_err("transcribe_audio action 仅支持 status / transcribe"));
+            }
+            if action == "transcribe" && args.str_field("path").trim().is_empty() {
+                return Err(v_err("transcribe_audio transcribe 需要 path（本地音频路径）"));
+            }
+            val_optional_str(args, &["action"], 40)?;
+            val_optional_str(args, &["path", "model"], 2000)?;
+            val_optional_str(args, &["language"], 16)?;
+        }
+        "daily_brief" => {
+            let action = args.str_field("action").trim().to_ascii_lowercase();
+            if !action.is_empty() && !matches!(action.as_str(), "status" | "save") {
+                return Err(v_err("daily_brief action 仅支持 status / save"));
+            }
+            if action == "save" {
+                match args.get("items").and_then(|v| v.as_array()) {
+                    Some(items) => {
+                        if items.len() > 300 {
+                            return Err(v_err("daily_brief items 一次最多 300 条"));
+                        }
+                    }
+                    None => return Err(v_err("daily_brief save 需要 items 数组")),
+                }
+            }
+            val_optional_str(args, &["action", "date"], 40)?;
+            val_optional_number(args, &["maxItems"])?;
+        }
         _ => return Err(v_err(format!("未注册的原生工具：{}", tool))),
     }
     Ok(())
@@ -1143,14 +1700,24 @@ fn envelope_from_snapshot(snapshot: &Json, fallback_tool: &str, fallback_source:
         if s.is_empty() { fallback_source.to_string() } else { s }
     };
     let approval = snapshot.get("approval").cloned().unwrap_or(Json::Null);
+    let error_code = snapshot.str_field("code");
+    let (hint, retryable, next_action) = if error_code.is_empty() {
+        (String::new(), false, String::new())
+    } else {
+        let (h, r, n) = crate::skills::error_entry(&error_code);
+        (h.to_string(), r, n.to_string())
+    };
     Json::obj(vec![
         ("ok", Json::Bool(ok)),
         ("jobId", Json::Str(snapshot.str_field("id"))),
         ("tool", Json::Str(tool)),
         ("source", Json::Str(source)),
         ("state", Json::Str(state)),
-        ("code", Json::Str(snapshot.str_field("code"))),
+        ("code", Json::Str(error_code)),
         ("error", Json::Str(snapshot.str_field("error"))),
+        ("hint", Json::Str(hint)),
+        ("retryable", Json::Bool(retryable)),
+        ("nextAction", Json::Str(next_action)),
         ("durationMs", snapshot.get("durationMs").cloned().unwrap_or(Json::Num(0.0))),
         ("startedAt", snapshot.get("startedAt").cloned().unwrap_or(Json::Num(0.0))),
         ("endedAt", snapshot.get("endedAt").cloned().unwrap_or(Json::Num(0.0))),

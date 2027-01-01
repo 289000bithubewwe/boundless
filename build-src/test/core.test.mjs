@@ -16,6 +16,8 @@ import {
   settingsCatalogKey,
   normalizeReasoningEffort,
   reasoningLabel,
+  RESPONSE_STYLES,
+  normalizeResponseStyle,
   PROVIDERS,
   WORKBENCH_PROVIDER_IDS,
   availableProviderIds,
@@ -30,6 +32,14 @@ import {
   sessionsForWorkspace,
   archivedSessionsSorted,
   archivedSessionCount,
+  beginGeneration,
+  updateGeneration,
+  finishGeneration,
+  getGenerationForSession,
+  isGeneratingSession,
+  anyGenerating,
+  activeGenerationSessionIds,
+  resetGeneratingState,
 } from '../src/state.js';
 import {
   PERMISSION_MODES,
@@ -48,10 +58,11 @@ import { localFsToolDefs, executeLocalFsTool } from '../src/local-fs.js';
 import { parseAutoReviewOutput, runAutoReview, addReviewUsage } from '../src/auto-review.js';
 import { runtime } from '../src/bridge.js';
 import { estimateTokens, cleanBaseUrl, buildEndpoint, validateProviderSettings, normalizeApiError, streamChat, testConnection, completeOnce, buildChatPayload, listModelEntries, listModels } from '../src/api.js';
-import { computeContextState, sessionContextState, compressContext, runMainTurn, buildModelMessages, getCompressionState, buildSystemPrompt, buildToolDefs, githubAllowed, subagentsAllowed } from '../src/agent.js';
+import { computeContextState, sessionContextState, compressContext, runMainTurn, buildModelMessages, buildWorkspaceContext, workspaceImageFiles, getCompressionState, buildSystemPrompt, buildToolDefs, githubAllowed, subagentsAllowed } from '../src/agent.js';
 import { normalizeRepo, validateRepoName, executeGithubTool, githubErrorMessage, searchRepos } from '../src/github.js';
 import { executeSpawnTool, snapshotSubagentRun, createSubagentRun, startStandaloneSubagent, cancelSubagent, deleteSubagentRun, runningSubagentCount, setSubagentUpdateHook } from '../src/subagents.js';
 import { renderMarkdown, stripMarkdown, escapeHtml } from '../src/markdown.js';
+import { highlightCode } from '../src/syntax.js';
 import { BG_PRESETS, DEFAULT_BG_BUBBLE_TINT, DEFAULT_BG_COLOR, DEFAULT_BG_DIALOG_TINT, DEFAULT_BG_INTENSITY, applyBackgroundTheme, bgWheelPoint, clampBgBubbleTint, clampBgDialogTint, clampBgIntensity, computeBackgroundTheme, findBgPreset, hexToHsv, hsvToHex, normalizeBgColor } from '../src/theme.js';
 import { CHAT_MODES, DEFAULT_CHAT_MODE, normalizeChatMode, isChatMode, modeInfo, chatModePrompt, chatModeCapabilities, isToolAllowedInChatMode } from '../src/modes.js';
 
@@ -85,7 +96,7 @@ function jsonResponse(obj, { status = 200, headers = {} } = {}) {
 test('state: initial state, providers, sanitize and backup restore', () => {
   resetAll();
   assert.equal(APP_NAME, 'boundlss');
-  assert.equal(APP_VERSION, '1.2.1');
+  assert.equal(APP_VERSION, '1.5.0');
   assert.equal(state.settings.provider, 'deepseek');
   assert.equal(state.settings.rememberKeys, false);
   assert.ok(state.workspaces.length >= 1);
@@ -763,8 +774,10 @@ test('markdown/context helpers: tool permission flags and windows', () => {
   assert.ok(sys.includes('代码开发'));
   assert.ok(sys.includes('notes.md'));
   assert.ok(sys.includes('对话引用资料'));
-  assert.ok(sys.includes('【输出规范 · 思考链】'), 'system prompt carries the thinking-chain output spec');
-  assert.ok(sys.includes('**思考链**') && sys.includes('**结论**'), 'spec asks for 思考链 followed by 结论');
+  assert.ok(sys.includes('【回答框架】'), 'system prompt carries the adaptive answer framework');
+  assert.ok(sys.includes('结论先行') && sys.includes('回复风格（自动）'), 'framework defaults to conclusion-first and auto style');
+  assert.ok(!sys.includes('**思考链**') && !sys.includes('【输出规范 · 思考链】'), 'legacy forced thinking-chain template is removed');
+  assert.ok(sys.includes('不要在正文以“思考链”“分析过程”等标题重复输出'));
   assert.equal(sessionContextState(null).used, 0);
 });
 
@@ -778,7 +791,7 @@ test('quote: quoted message is normalized, persisted on user message and sent as
     id: 'a1',
     role: 'assistant',
     author: 'boundlss',
-    text: '**思考链** 1. 上一条失败发生在 17:17:00\n2. 继续排查',
+    text: '上一条失败发生在 17:17:00，继续排查',
     createdAt: 100,
   });
   assert.ok(quote && quote.text.includes('上一条失败发生在 17:17:00'));
@@ -1173,9 +1186,15 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
   const ar = namesFor('autoReview');
   assert.ok(ar.includes('run_command') && ar.includes('fs_write') && ar.includes('browser'));
   assert.equal(localFsToolDefs('chat').length, 0);
-  assert.equal(localFsToolDefs('readOnly').length, 7);
-  assert.equal(localFsToolDefs('workspaceWrite').length, 10);
-  assert.equal(localFsToolDefs('fullAccess').length, 11);
+  assert.equal(localFsToolDefs('readOnly').length, 18);
+  assert.equal(localFsToolDefs('workspaceWrite').length, 21);
+  assert.equal(localFsToolDefs('fullAccess').length, 22);
+  const skillDef = localFsToolDefs('readOnly').find((d) => d.function?.name === 'skill');
+  assert.ok(skillDef && skillDef.function.parameters.required.includes('action'), 'single skill hub def has action schema');
+  assert.deepEqual(skillDef.function.parameters.properties.action.enum, ['auto', 'list', 'read', 'search', 'doctor', 'hig', 'web', 'contrast', 'tokens', 'a11y']);
+  for (const legacy of ['skill_list', 'skill_read', 'skill_search', 'skill_doctor', 'ui_hig_search', 'web_guidance_search', 'ui_contrast_check', 'ui_color_tokens_lint', 'ui_a11y_lint']) {
+    assert.ok(!localFsToolDefs('fullAccess').some((d) => d.function?.name === legacy), `legacy skill tool ${legacy} no longer exposed`);
+  }
   const browserDef = localFsToolDefs('readOnly').find((d) => d.function?.name === 'browser');
   assert.ok(browserDef && browserDef.function.parameters.required.includes('action'), 'browser def has action schema');
   assert.ok(browserDef.function.parameters.properties.action.enum.includes('open'));
@@ -1197,9 +1216,9 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
       assert.ok(!namesFor(mode).includes('browser'), `browser hidden when plugin switch is off (${mode})`);
       assert.ok(!localFsToolDefs(mode).some((d) => d.function?.name === 'browser'), `browser def omitted when plugin switch is off (${mode})`);
     }
-    assert.equal(localFsToolDefs('readOnly').length, 6);
-    assert.equal(localFsToolDefs('workspaceWrite').length, 9);
-    assert.equal(localFsToolDefs('fullAccess').length, 10);
+    assert.equal(localFsToolDefs('readOnly').length, 17);
+    assert.equal(localFsToolDefs('workspaceWrite').length, 20);
+    assert.equal(localFsToolDefs('fullAccess').length, 21);
   } finally {
     state.settings.enableBrowser = true;
   }
@@ -1213,7 +1232,7 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
       assert.ok(!namesFor(mode).includes('computer'), `computer hidden when switch is off (${mode})`);
     }
     assert.ok(namesFor('readOnly').includes('browser') && namesFor('readOnly').includes('diagnose'));
-    assert.equal(localFsToolDefs('readOnly').length, 6);
+    assert.equal(localFsToolDefs('readOnly').length, 17);
   } finally {
     state.settings.enableComputer = true;
   }
@@ -1222,14 +1241,25 @@ test('permissions tools: dynamic tool defs, subagent inheritance and local bridg
     for (const mode of ['readOnly', 'workspaceWrite', 'fullAccess', 'autoReview']) {
       assert.ok(!namesFor(mode).includes('diagnose'), `diagnose hidden when switch is off (${mode})`);
     }
-    assert.equal(localFsToolDefs('readOnly').length, 6);
+    assert.equal(localFsToolDefs('readOnly').length, 17);
   } finally {
     state.settings.enableDiagnoseFix = true;
+  }
+  state.settings.enableSkills = false;
+  try {
+    for (const mode of ['readOnly', 'workspaceWrite', 'fullAccess', 'autoReview']) {
+      assert.ok(!localFsToolDefs(mode).some((d) => d.function?.name === 'skill'), `skill hidden when plugin switch is off (${mode})`);
+    }
+    assert.equal(localFsToolDefs('readOnly').length, 17);
+  } finally {
+    state.settings.enableSkills = true;
   }
   assert.equal(sanitizeSettings({ enableComputer: false }).enableComputer, false);
   assert.equal(sanitizeSettings({}).enableComputer, true);
   assert.equal(sanitizeSettings({ enableDiagnoseFix: false }).enableDiagnoseFix, false);
   assert.equal(sanitizeSettings({}).enableDiagnoseFix, true);
+  assert.equal(sanitizeSettings({ enableSkills: false }).enableSkills, false);
+  assert.equal(sanitizeSettings({}).enableSkills, true);
   assert.ok(BUILTIN_SKILLS.some((s) => s.command === 'browser' && s.id === 'skill_browser_operator'));
   assert.ok(BUILTIN_SKILLS.some((s) => s.command === 'computer' && s.id === 'skill_computer_operator'));
   assert.ok(BUILTIN_SKILLS.some((s) => s.command === 'bugfix' && s.id === 'skill_diagnose_fix'));
@@ -1431,6 +1461,7 @@ test('agent permissions: chat exposes no tools and blocks hallucinated calls', a
 test('agent permissions: workspaceWrite allows in-workspace writes but blocks outside paths and commands', async () => {
   resetAll();
   state.settings.apiKey = 'sk-test';
+  state.settings.evidenceGate = false;
   state.settings.enableGitHub = true;
   state.settings.enableSubagents = true;
   state.settings.autoCompress = false;
@@ -1492,6 +1523,7 @@ test('agent permissions: workspaceWrite allows in-workspace writes but blocks ou
 test('agent auto-review: allows reviewed call, records usage, and fail-closed blocks denial/failure', async () => {
   resetAll();
   state.settings.apiKey = 'sk-test';
+  state.settings.evidenceGate = false;
   state.settings.enableGitHub = true;
   state.settings.enableSubagents = true;
   state.settings.autoCompress = false;
@@ -1721,4 +1753,262 @@ test('modes: original office/code presets plus five DSH-style modes with real ca
     globalThis.fetch = originalFetch;
     globalThis.window = originalWindow;
   }
+});
+
+test('response style: sanitize, prompt hints and adaptive framework', () => {
+  resetAll();
+  assert.deepEqual(RESPONSE_STYLES.map((x) => x.id), ['auto', 'concise', 'standard', 'detailed']);
+  assert.equal(normalizeResponseStyle(' concise '), 'concise');
+  assert.equal(normalizeResponseStyle('invalid'), 'auto');
+  assert.equal(sanitizeSettings({ responseStyle: 'detailed' }).responseStyle, 'detailed');
+  assert.equal(sanitizeSettings({ responseStyle: 'nope' }).responseStyle, 'auto');
+  const session = createSession(state.workspaces[0].id);
+  const ws = state.workspaces[0];
+  const detailed = buildSystemPrompt(session, ws, { ...state.settings, responseStyle: 'detailed' });
+  assert.ok(detailed.includes('【回答框架】'));
+  assert.ok(detailed.includes('回复风格（详细）'));
+  assert.ok(detailed.includes('代码/工程'));
+  assert.ok(!detailed.includes('**思考链**'), 'no forced visible thinking-chain template');
+  const concise = buildSystemPrompt(session, ws, { ...state.settings, responseStyle: 'concise' });
+  assert.ok(concise.includes('回复风格（精简）'));
+  const custom = buildSystemPrompt(session, ws, { ...state.settings, responseStyle: 'auto', customSystemPrompt: '始终用表格回答' });
+  assert.ok(custom.includes('【用户自定义指令（与默认格式冲突时以此为准）】'));
+});
+
+test('local fs: unbound workspace asks for a folder instead of failing an empty-path call', async () => {
+  const ws = { ...state.workspaces[0], id: 'ws-unbound-test', folderPath: '', folderName: '' };
+  const session = { id: 's-unbound-test', workspaceId: ws.id, permissionMode: 'readOnly', mode: 'code', pinnedContext: [], compressedHistory: [] };
+  state.activeSessionId = session.id;
+  state.sessions[session.id] = session;
+  state.workspaces.push(ws);
+  state.activeWorkspaceId = ws.id;
+  state.settings.customSystemPrompt = '';
+  try {
+    const prompt = buildSystemPrompt(session, ws, state.settings);
+    assert.match(prompt, /当前工作区尚未绑定本地文件夹/);
+    assert.match(prompt, /不要省略 path 调用 fs_list \/ fs_search/);
+    assert.match(prompt, /不要先发起一个必然失败的工具调用/);
+
+    const defs = localFsToolDefs('readOnly');
+    const listDef = defs.find((d) => d.function?.name === 'fs_list');
+    assert.match(listDef.function.description, /尚未绑定本地文件夹，必须传入绝对路径/);
+
+    const originalWindow = globalThis.window;
+    const originalFetch = globalThis.fetch;
+    let bridgeCalls = 0;
+    globalThis.window = { __BOUNDLSS_DESKTOP__: true };
+    globalThis.fetch = async (url) => {
+      bridgeCalls++;
+      if (String(url) === '/api/tools/execute') return jsonResponse({ ok: true, state: 'succeeded', result: { ok: true, path: 'C:\\Temp', entries: [], total: 0, truncated: false } });
+      throw new Error(`unexpected fetch ${url}`);
+    };
+    try {
+      const listOut = await executeLocalFsTool('fs_list', {}, { mode: 'readOnly', workspaceFolder: '' });
+      assert.equal(listOut.ok, false);
+      assert.equal(listOut.code, 'WORKSPACE_FOLDER_REQUIRED');
+      assert.equal(listOut.ui.kind, 'workspace-required');
+      assert.match(listOut.modelText, /选择文件夹/);
+      assert.equal(bridgeCalls, 0, 'empty-path fs_list is rejected before the native bridge');
+      const searchOut = await executeLocalFsTool('fs_search', { query: 'readme' }, { mode: 'readOnly', workspaceFolder: '' });
+      assert.equal(searchOut.code, 'WORKSPACE_FOLDER_REQUIRED');
+      const readOut = await executeLocalFsTool('fs_read', { path: 'notes.md' }, { mode: 'readOnly', workspaceFolder: '' });
+      assert.equal(readOut.code, 'WORKSPACE_FOLDER_REQUIRED');
+      assert.match(readOut.error, /相对路径/);
+      assert.equal(bridgeCalls, 0);
+      const absOut = await executeLocalFsTool('fs_list', { path: 'C:\\Temp' }, { mode: 'readOnly', workspaceFolder: '' });
+      assert.equal(absOut.ok, true);
+      assert.equal(bridgeCalls, 1, 'absolute paths still work without a bound folder');
+    } finally {
+      globalThis.window = originalWindow;
+      globalThis.fetch = originalFetch;
+    }
+  } finally {
+    delete state.sessions[session.id];
+    state.workspaces = state.workspaces.filter((w) => w.id !== ws.id);
+    state.activeWorkspaceId = state.workspaces[0].id;
+    state.activeSessionId = null;
+  }
+});
+
+test('markdown: GFM lists, callouts, tables, images, code highlighting and streaming safety', () => {
+  const md = [
+    '## 结论',
+    '',
+    '先看 **重点** 和 ``a`b``。',
+    '',
+    '- 一级',
+    '  - 二级',
+    '  - [x] 已完成',
+    '- [ ] 未完成',
+    '',
+    '> [!WARNING]',
+    '> 注意备份',
+    '',
+    '| 项目 | 状态 |',
+    '| :--- | ---: |',
+    '| A | 正常 |',
+    '',
+    '```js title="app.js"',
+    'const x = "hello"; // note',
+    'console.log(42);',
+    '```',
+    '',
+    '![示例](https://example.com/pic.png)',
+  ].join('\n');
+  const html = renderMarkdown(md);
+  assert.ok(html.includes('<ul class="md-list"><li>一级<ul class="md-list">'), 'nested list rendered');
+  assert.ok(html.includes('class="md-task-item"') && html.includes('checked'), 'task list rendered');
+  assert.ok(html.includes('md-callout-warning') && html.includes('注意备份'), 'callout rendered');
+  assert.ok(html.includes('<th style="text-align:left">项目</th>') && html.includes('<td style="text-align:right">正常</td>'), 'table alignment kept');
+  assert.ok(html.includes('<code class="md-code-inline">a`b</code>'), 'double-backtick inline code works');
+  assert.ok(html.includes('<span class="md-code-title">app.js</span>') && html.includes('class="language-js"'), 'code title and language label');
+  assert.ok(html.includes('<span class="tok-kw">const</span>') && html.includes('<span class="tok-com">// note</span>'), 'syntax highlighting applied');
+  assert.ok(html.includes('<img class="md-image"') && html.includes('loading="lazy"'), 'safe image rendered');
+  // Streaming unclosed fence must still render a code card.
+  const partial = renderMarkdown('```python\nprint("hi")\n');
+  assert.ok(partial.includes('md-code') && partial.includes('language-py') && !partial.includes('```'), 'unclosed fence tolerated');
+  // Single-column table separator and escaped pipe cells.
+  const oneCol = renderMarkdown('| 列 |\n| --- |\n| a\\|b |');
+  assert.ok(oneCol.includes('md-table') && oneCol.includes('a|b'), 'single-column table and escaped pipes');
+  // XSS safety.
+  const xss = renderMarkdown('[x](javascript:alert(1)) ![x](javascript:evil) <img src=x onerror=alert(1)> <script>alert(1)</script>');
+  assert.ok(!xss.includes('href="javascript:'), 'javascript link not emitted');
+  assert.ok(xss.includes('&lt;img src=x onerror=alert(1)&gt;') && xss.includes('&lt;script&gt;'), 'raw HTML escaped');
+  assert.ok(!xss.includes('<img ') && !xss.includes('<script>'), 'no executable markup injected');
+  assert.ok(highlightCode('<img src=x onerror=1>', 'js').includes('&lt;img'), 'highlighter escapes source');
+  assert.equal(stripMarkdown('**粗体** [链接](https://example.com) `code`'), '粗体 链接 code');
+});
+
+test('agent: continuation resumes a stopped assistant message without duplicating history', async () => {
+  resetAll();
+  state.settings.provider = 'custom';
+  state.settings.baseUrl = 'https://continue.example.com/v1';
+  state.settings.apiKey = 'sk-continue-test';
+  state.settings.model = 'continue-model';
+  const session = createSession(state.workspaces[0].id);
+  const user = { id: 'u1', type: 'user', content: '分两段说明', createdAt: 1 };
+  const stopped = {
+    id: 'a1', type: 'assistant', content: '第一段。', reasoning: '', toolEvents: [], usage: { prompt: 5, completion: 3, total: 8 },
+    model: 'continue-model', provider: 'custom', streaming: false, stopped: true, error: '', createdAt: 2, finishedAt: 3,
+  };
+  session.messages.push(user, stopped);
+  const originalFetch = globalThis.fetch;
+  const originalWindow = globalThis.window;
+  globalThis.window = { __BOUNDLSS_DESKTOP__: true };
+  let seen = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('/api/')) return jsonResponse({ ok: true });
+    seen.push(JSON.parse(init.body));
+    return sseResponse([
+      { choices: [{ delta: { content: '第二段。' } }] },
+      { choices: [], usage: { prompt_tokens: 7, completion_tokens: 4 } },
+    ]);
+  };
+  try {
+    const res = await runMainTurn({ session, userText: '', continueLast: true });
+    assert.equal(res.status, 'done');
+    assert.equal(session.messages.length, 2, 'no duplicate user/assistant bubbles');
+    assert.equal(session.messages[0].id, 'u1');
+    assert.equal(session.messages[1].id, 'a1');
+    assert.equal(session.messages[1].content, '第一段。\n\n第二段。');
+    assert.equal(session.messages[1].stopped, false);
+    assert.equal(session.messages[1].streaming, false);
+    assert.equal(session.messages[1].usage.prompt, 12);
+    assert.equal(session.messages[1].usage.completion, 7);
+    assert.equal(seen.length, 1);
+    const msgs = seen[0].messages;
+    assert.equal(msgs[msgs.length - 2].role, 'assistant');
+    assert.equal(msgs[msgs.length - 2].content, '第一段。');
+    assert.equal(msgs[msgs.length - 1].role, 'user');
+    assert.match(msgs[msgs.length - 1].content, /从已生成内容的断点处继续回答/);
+    assert.ok(!msgs.some((m) => m.content === ''), 'no empty user prompt sent');
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.window = originalWindow;
+  }
+});
+
+test('images: workspace image context, multimodal payload and text-only fallback', async () => {
+  resetAll();
+  state.settings.provider = 'custom';
+  state.settings.baseUrl = 'https://vision.example.com/v1';
+  state.settings.apiKey = 'sk-vision-test';
+  state.settings.model = 'vision-model';
+  const ws = state.workspaces[0];
+  const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  ws.files = [
+    { id: 'txt1', kind: 'text', name: '说明.md', size: 12, chars: 12, content: '文字资料内容', addedAt: 1 },
+    { id: 'img1', kind: 'image', name: '参考图.png', mime: 'image/png', size: 68, storedBytes: 68, width: 1, height: 1, dataUrl, chars: 0, content: '', addedAt: 2 },
+  ];
+  const session = createSession(ws.id);
+  session.messages.push({ id: 'u1', type: 'user', content: '请看工作区图片', createdAt: 1 });
+  assert.equal(workspaceImageFiles(ws).length, 1);
+  const ctx = buildWorkspaceContext(ws, session);
+  assert.match(ctx, /文字资料内容/, 'text workspace file still included');
+  assert.match(ctx, /工作区图片资料/, 'image metadata included in context');
+  assert.match(ctx, /参考图\.png/, 'image filename included');
+  assert.ok(!ctx.includes('data:image'), 'raw image data is not duplicated into system prompt');
+  const modelMsgs = buildModelMessages(session);
+  assert.ok(Array.isArray(modelMsgs[0].content), 'user message upgraded to multimodal content parts');
+  assert.equal(modelMsgs[0].content[0].type, 'text');
+  assert.equal(modelMsgs[0].content[1].type, 'image_url');
+  assert.equal(modelMsgs[0].content[1].image_url.url, dataUrl);
+  assert.ok(computeContextState(session).used >= 850, 'image token budget counted in context usage');
+
+  // Text-only endpoint rejects image parts with 400; client strips images and retries once.
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    const hasImage = Array.isArray(body.messages?.[0]?.content);
+    if (hasImage) {
+      return jsonResponse({ error: { message: 'image_url is not supported by this model' } }, { status: 400 });
+    }
+    return sseResponse([
+      { choices: [{ delta: { content: '已忽略图片并用文字回答' } }] },
+      { choices: [], usage: { prompt_tokens: 10, completion_tokens: 5 } },
+    ]);
+  };
+  try {
+    const res = await streamChat({
+      settings: state.settings,
+      messages: modelMsgs,
+      maxRetries: 0,
+    });
+    assert.equal(res.imagesDropped, true, 'fallback marks images dropped');
+    assert.equal(res.content, '已忽略图片并用文字回答');
+    assert.equal(bodies.length, 2, 'retried once after image rejection');
+    assert.ok(Array.isArray(bodies[0].messages[0].content), 'first request tried multimodal content');
+    assert.equal(typeof bodies[1].messages[0].content, 'string', 'fallback request uses plain text content');
+    assert.match(bodies[1].messages[0].content, /当前模型接口不支持图片输入/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('generation state: tracks multiple sessions independently without locking navigation', () => {
+  resetAll();
+  resetGeneratingState();
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+  beginGeneration('s1', c1);
+  assert.equal(anyGenerating(), true);
+  assert.equal(isGeneratingSession('s1'), true);
+  assert.equal(isGeneratingSession('s2'), false);
+  beginGeneration('s2', c2);
+  updateGeneration('s1', { messageId: 'm1', phase: '正在生成回复…' });
+  updateGeneration('s2', { messageId: 'm2', phase: '正在执行工具…' });
+  assert.deepEqual(activeGenerationSessionIds().sort(), ['s1', 's2']);
+  assert.equal(getGenerationForSession('s1').phase, '正在生成回复…');
+  assert.equal(getGenerationForSession('s2').phase, '正在执行工具…');
+  assert.equal(state.generating.active, true, 'legacy active flag stays true while any run is active');
+  assert.equal(finishGeneration('s1', c1), true);
+  assert.equal(isGeneratingSession('s1'), false);
+  assert.equal(isGeneratingSession('s2'), true, 'other session keeps generating');
+  assert.equal(anyGenerating(), true);
+  assert.equal(finishGeneration('s2', c2), true);
+  assert.equal(anyGenerating(), false);
+  assert.equal(state.generating.active, false);
+  assert.equal(state.generating.sessionId, null);
 });

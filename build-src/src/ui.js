@@ -18,6 +18,8 @@ import {
   REASONING_LEVELS,
   normalizeReasoningEffort,
   reasoningLabel,
+  RESPONSE_STYLES,
+  normalizeResponseStyle,
   statusLabel,
   CONTEXT_OPTIONS,
   HERO_SUGGESTIONS,
@@ -31,6 +33,8 @@ import {
   fmtTime,
   todayLabel,
   getSessionPermissionMode,
+  getGenerationForSession,
+  isGeneratingSession,
   APP_NAME,
 } from './state.js';
 import { runtime, isLocal } from './bridge.js';
@@ -50,6 +54,7 @@ import {
   getPluginSlotData,
   rememberPluginToolValue,
   pluginPreflightText,
+  pluginIncompatibilityIssues,
 } from './plugins.js';
 import {
   PERMISSION_MODES,
@@ -131,7 +136,6 @@ function renderSidebar() {
   const view = state.view;
   const activeRc = runCenterActiveCount();
   const navItems = [
-    { view: 'skills', icon: 'sparkles', label: '技能', count: state.skills.filter((s) => s.enabled).length },
     { view: 'plugins', icon: 'puzzle', label: '插件', count: activePluginCount() },
     { view: 'subagents', icon: 'bot', label: '子智能体', count: runningSubagentCount() || state.subagents.length, live: runningSubagentCount() > 0 },
     { view: 'runCenter', icon: 'terminal', label: '运行中心', count: activeRc > 0 ? activeRc : runCenterJobCount(), live: activeRc > 0 },
@@ -148,8 +152,9 @@ function renderSidebar() {
         ? sessions
             .map((s) => {
               const active = view === 'chat' && state.activeSessionId === s.id;
-              return `<div class="session-row ${active ? 'active' : ''}" data-action="open-session" data-id="${attr(s.id)}" role="button" tabindex="0">
-                ${icon('message', 15)}
+              const running = isGeneratingSession(s.id);
+              return `<div class="session-row ${active ? 'active' : ''}${running ? ' is-running' : ''}" data-action="open-session" data-id="${attr(s.id)}" role="button" tabindex="0">
+                ${running ? `<span class="session-running" title="后台生成中" aria-label="后台生成中"><span class="spinner-dot sm"></span></span>` : icon('message', 15)}
                 <span class="session-title" title="${attr(s.title)}">${esc(s.title)}</span>
                 <button type="button" class="icon-btn xs session-archive" data-action="archive-session" data-id="${attr(s.id)}" title="归档会话" aria-label="归档会话">${icon('archive', 13)}</button>
                 <button type="button" class="icon-btn xs session-del" data-action="delete-session-confirm" data-id="${attr(s.id)}" title="删除会话" aria-label="删除会话">${icon('trash', 13)}</button>
@@ -572,6 +577,71 @@ function renderModePicker(currentMode) {
   </div>`;
 }
 
+export const COMPOSER_MODES = [
+  { id: 'plan', label: '计划', icon: 'list', desc: '描述你的任务，执行前会先输出计划', placeholder: '描述你的任务，执行前会先输出计划…' },
+  { id: 'goal', label: '目标', icon: 'target', desc: '描述你的目标，成果定义越清晰效果越好', placeholder: '描述你的目标，成果定义越清晰效果越好…' },
+];
+
+export function composerModeMeta(mode) {
+  return COMPOSER_MODES.find((m) => m.id === mode) || null;
+}
+
+function renderComposerPlus(surface, { disabled = false } = {}) {
+  const open = !!state.ui.composerPlusOpen && state.ui.composerPlusSurface === surface;
+  return `<div class="composer-plus ${open ? 'open' : ''}">
+    <button type="button" class="composer-plus-btn" data-action="toggle-composer-plus" data-surface="${surface}" aria-haspopup="menu" aria-expanded="${open ? 'true' : 'false'}" title="${disabled ? '当前会话生成中，完成或停止后可发送计划或目标' : '计划 / 目标'}" aria-label="计划 / 目标" ${disabled ? 'disabled' : ''}>${icon('plus', 16)}</button>
+    ${
+      open && !disabled
+        ? `<div class="composer-plus-menu" role="menu" aria-label="选择发送给 AI 的运行时模式">
+            <div class="composer-plus-head">发送给 AI</div>
+            ${COMPOSER_MODES.map(
+              (m) => `<button type="button" role="menuitem" class="composer-plus-item" data-action="pick-composer-mode" data-surface="${surface}" data-mode="${m.id}">
+                <span class="composer-plus-ic">${icon(m.icon, 15)}</span>
+                <span class="composer-plus-text"><strong>${m.label}</strong><small>${m.desc}</small></span>
+              </button>`,
+            ).join('')}
+          </div>`
+        : ''
+    }
+  </div>`;
+}
+
+function renderComposerModeDraft(mode, surface) {
+  const meta = composerModeMeta(mode);
+  if (!meta) return '';
+  return `<div class="runtime-mode-draft" data-mode="${meta.id}">
+    <span class="runtime-mode-ic">${icon(meta.icon, 14)}</span>
+    <span class="runtime-mode-copy"><strong>${meta.label}</strong><small>${meta.desc}</small></span>
+    <button type="button" class="icon-btn xs" data-action="clear-composer-mode" data-surface="${surface}" title="取消${meta.label}模式" aria-label="取消${meta.label}模式">${icon('x', 12)}</button>
+  </div>`;
+}
+
+function renderRuntimeBindings(session) {
+  if (!session) return '';
+  const chips = [];
+  if (session.planCanvasId) {
+    const title = session.planCanvasTitle || session.planCanvasId;
+    chips.push(`<span class="runtime-bind-chip" title="已绑定计划：${attr(title)}">${icon('list', 12)}<span class="rb-label">计划</span><strong>${esc(clip(title, 32))}</strong><button type="button" data-action="clear-session-plan" title="解除计划绑定" aria-label="解除计划绑定">${icon('x', 11)}</button></span>`);
+  }
+  if (session.goal && String(session.goal.text || '').trim()) {
+    const goalText = String(session.goal.text).trim();
+    chips.push(`<span class="runtime-bind-chip" title="当前会话目标：${attr(goalText)}">${icon('target', 12)}<span class="rb-label">目标</span><strong>${esc(clip(goalText, 40))}</strong><button type="button" data-action="clear-session-goal" title="解除目标绑定" aria-label="解除目标绑定">${icon('x', 11)}</button></span>`);
+  }
+  return chips.length ? `<div class="runtime-bind-row">${chips.join('')}</div>` : '';
+}
+
+function renderPlanCard(msg) {
+  const pc = msg?.planCard;
+  if (!pc || !pc.id) return '';
+  return `<div class="runtime-plan-card">
+    <span class="runtime-plan-ic">${icon('list', 14)}</span>
+    <span class="runtime-plan-main">
+      <span class="runtime-plan-kicker">计划已绑定当前会话 · v${Math.max(1, Number(pc.version) || 1)}</span>
+      <strong>${esc(pc.title || '当前会话计划')}</strong>
+    </span>
+  </div>`;
+}
+
 function renderPluginInputActionButtons() {
   const actions = pluginInputActionSlots();
   if (!actions.length) return '';
@@ -586,10 +656,11 @@ function renderPluginInputActionButtons() {
 function renderHeroComposer() {
   const settings = state.settings;
   const draft = state.heroDraft || '';
+  const draftMode = composerModeMeta(state.heroComposerMode);
   const slash = computeSlash(draft, state.skills, state.ui.slash.index, state.ui.slash.dismissed);
   const ws = getActiveWorkspace();
-  const canSend = !!draft.trim() && !state.generating.active;
-  const busy = !!state.generating.active;
+  const canSend = !!draft.trim();
+  const busy = false;
   const permMode = normalizePermissionMode(getSessionPermissionMode(null));
   const caps = permissionCapabilities(permMode);
   const modeCaps = chatModeCapabilities(state.heroMode);
@@ -621,10 +692,12 @@ function renderHeroComposer() {
         ${renderPluginInputActionButtons()}
       </div>
     </div>
-    <textarea id="composer-input" class="composer-input hero-input" data-input="hero" rows="2" placeholder="告诉 boundlss 你想完成什么… 输入 / 使用技能">${esc(draft)}</textarea>
+    ${renderComposerModeDraft(draftMode?.id, 'hero')}
+    <textarea id="composer-input" class="composer-input hero-input" data-input="hero" rows="2" placeholder="${attr(draftMode?.placeholder || '告诉 boundlss 你想完成什么… 输入 / 使用技能')}">${esc(draft)}</textarea>
     ${renderSlashMenu(slash)}
     <div class="composer-foot">
       <div class="composer-hints">
+        ${renderComposerPlus('hero')}
         ${renderModelPicker()}
         <button type="button" class="ghost-chip" data-action="attach-hero-file">${icon('paperclip', 14)} 添加资料</button>
         <span class="hint-text ws-hint">${esc(ws.name)} · ${(ws.files || []).length} 个资料</span>
@@ -649,10 +722,11 @@ function renderChatComposer(session) {
   }
   const settings = state.settings;
   const draft = session.draft || '';
+  const draftMode = composerModeMeta(session.draftMode);
   const slash = computeSlash(draft, state.skills, state.ui.slash.index, state.ui.slash.dismissed);
-  const generating = state.generating.active && state.generating.sessionId === session.id;
-  const anyGenerating = state.generating.active;
-  const canSend = !!draft.trim() && !anyGenerating;
+  const generatingRun = getGenerationForSession(session.id);
+  const generating = !!generatingRun;
+  const canSend = !!draft.trim() && !generating;
   const permMode = normalizePermissionMode(getSessionPermissionMode(session));
   const caps = permissionCapabilities(permMode);
   const modeCaps = chatModeCapabilities(session.mode);
@@ -670,30 +744,32 @@ function renderChatComposer(session) {
   return `<div class="chat-composer-wrap">
     <div class="composer chat-composer">
       <div class="composer-toolbar chat-toolbar">
-        ${renderPermissionPicker(session, { disabled: anyGenerating })}
+        ${renderPermissionPicker(session, { disabled: generating })}
         <span class="toolbar-sep"></span>
         <button type="button" class="ghost-chip" data-action="attach-chat-file">${icon('paperclip', 14)} 添加资料</button>
-        <button type="button" class="ghost-chip" data-action="go-view" data-view="skills">${icon('sparkles', 14)} 技能 <kbd>/</kbd></button>
         ${session.pinnedContext?.length ? `<span class="pin-count" title="已引用资料">${icon('pin', 13)} 引用 ${session.pinnedContext.length}</span>` : ''}
         <div class="chat-tools">
-          ${renderToolChip({ target: 'session', tool: 'github', capAllowed: caps.github && modeCaps.github, enabled: session.tools.github, settingsEnabled: settings.enableGitHub, settingsTitle: '已在设置中关闭 GitHub', iconName: 'github', label: 'GitHub', disabled: anyGenerating })}
-          ${renderToolChip({ target: 'session', tool: 'subagents', capAllowed: caps.subagents && modeCaps.subagents, enabled: session.tools.subagents, settingsEnabled: settings.enableSubagents, settingsTitle: '已在设置中关闭子智能体', iconName: 'bot', label: '子智能体', disabled: anyGenerating })}
+          ${renderToolChip({ target: 'session', tool: 'github', capAllowed: caps.github && modeCaps.github, enabled: session.tools.github, settingsEnabled: settings.enableGitHub, settingsTitle: '已在设置中关闭 GitHub', iconName: 'github', label: 'GitHub', disabled: generating })}
+          ${renderToolChip({ target: 'session', tool: 'subagents', capAllowed: caps.subagents && modeCaps.subagents, enabled: session.tools.subagents, settingsEnabled: settings.enableSubagents, settingsTitle: '已在设置中关闭子智能体', iconName: 'bot', label: '子智能体', disabled: generating })}
           ${renderPluginInputActionButtons()}
         </div>
       </div>
       ${quoteDraftHtml}
-      <textarea id="composer-input" class="composer-input" data-input="chat" rows="2" placeholder="继续对话… 输入 / 调用技能">${esc(draft)}</textarea>
+      ${renderRuntimeBindings(session)}
+      ${renderComposerModeDraft(draftMode?.id, 'chat')}
+      <textarea id="composer-input" class="composer-input" data-input="chat" rows="2" placeholder="${attr(draftMode?.placeholder || '继续对话… 输入 / 调用技能')}">${esc(draft)}</textarea>
       ${renderSlashMenu(slash)}
       <div class="composer-foot">
         <div class="composer-hints">
+          ${renderComposerPlus('chat', { disabled: generating })}
           ${renderModelPicker()}
-          ${generating ? `<span class="phase-text"><span class="spinner-dot"></span>${esc(state.generating.phase || '正在生成…')}</span>` : `<span class="hint-text">上下文自动压缩已${settings.autoCompress ? '开启' : '关闭'}</span>`}
+          ${generating ? `<span class="phase-text"><span class="spinner-dot"></span>${esc(generatingRun?.phase || '正在生成…')}</span>` : `<span class="hint-text">上下文自动压缩已${settings.autoCompress ? '开启' : '关闭'}</span>`}
         </div>
         <div class="composer-send">
           <span class="kbd-hint">Enter 发送</span>
           ${
-            anyGenerating
-              ? `<button type="button" class="send-btn stop" data-action="stop-generation" title="停止生成" aria-label="停止生成">${icon('stop', 18)}</button>`
+            generating
+              ? `<button type="button" class="send-btn stop" data-action="stop-generation" title="停止当前会话生成" aria-label="停止生成">${icon('stop', 18)}</button>`
               : `<button type="button" class="send-btn" data-action="chat-send" ${canSend ? '' : 'disabled'} title="发送" aria-label="发送">${icon('send', 19)}</button>`
           }
         </div>
@@ -761,6 +837,26 @@ function toolLabel(name) {
       computer: '电脑操作',
       diagnose: '诊断与修复基线',
       polyglot: '多语言运行时',
+      skill: '技能中枢',
+      skill_list: '列出技能索引',
+      skill_read: '读取技能原文',
+      skill_search: '检索技能与指南',
+      skill_doctor: '技能库体检',
+      ui_hig_search: 'HIG 原文检索',
+      web_guidance_search: 'Web 指南检索',
+      ui_contrast_check: '对比度检查',
+      ui_color_tokens_lint: '颜色 Token 检查',
+      ui_a11y_lint: '无障碍静态检查',
+      memory: '长期记忆',
+      session_search: '本地会话检索',
+      plan_canvas: '计划画布',
+      cron: '定时任务',
+      document_convert: '文档转 Markdown',
+      solver: '本地求解器',
+      writing_voice_stats: '文风体检',
+      http_fetch: '受控网络抓取',
+      transcribe_audio: '本地语音转写',
+      daily_brief: '每日简报',
     }[name] || name
   );
 }
@@ -780,6 +876,9 @@ function toolIcon(name) {
   if (name === 'computer') return 'monitor';
   if (name === 'diagnose') return 'pulse';
   if (name === 'polyglot') return 'layers';
+  if (name === 'skill') return 'sparkles';
+  if (String(name || '').startsWith('skill_') || name === 'web_guidance_search') return 'bookOpen';
+  if (String(name || '').startsWith('ui_')) return 'flask';
   if (String(name || '').startsWith('mcp.')) return 'layers';
   return 'bolt';
 }
@@ -790,6 +889,26 @@ function toolArgsLine(ev) {
   if (ev.name === 'github_get_repo') return `${a.repo || '未指定仓库'}${a.include_readme === false ? ' · 不读 README' : ''}`;
   if (ev.name === 'github_search_issues') return `“${clip(a.query || '', 40)}”${a.repo ? ` · ${a.repo}` : ''}${a.state ? ` · ${a.state}` : ''}`;
   if (ev.name === 'spawn_subagent') return `${a.role || '子智能体'}：${clip(a.task || '', 60)}`;
+  if (ev.name === 'skill') {
+    const action = String(a.action || 'auto').toLowerCase();
+    if (action === 'auto') return `自动路由 · ${clip(a.skill || a.task || a.query || '通用任务', 50)}`;
+    if (action === 'search' || action === 'hig' || action === 'web') return `${action} · “${clip(a.query || '', 42)}”`;
+    if (action === 'read' || action === 'tokens' || action === 'a11y') return `${action} · ${clip(a.path || a.name || (a.content ? '直接传入内容' : '未指定目标'), 44)}`;
+    if (action === 'contrast') {
+      if (Array.isArray(a.pairs) && a.pairs.length) return `contrast · ${a.pairs.length} 组配色对比`;
+      return `contrast · ${a.foreground || '?'} on ${a.background || '?'}${a.level ? ` · ${a.level}` : ''}`;
+    }
+    if (action === 'list') return '技能索引';
+    if (action === 'doctor') return '体检与错误码';
+    return action;
+  }
+  if (String(ev.name || '').startsWith('skill_')) return `${clip(a.path || a.name || a.query || '全部', 48)}${a.scope ? ` · ${a.scope}` : ''}`;
+  if (ev.name === 'ui_hig_search' || ev.name === 'web_guidance_search') return `“${clip(a.query || '', 46)}”`;
+  if (ev.name === 'ui_contrast_check') {
+    if (Array.isArray(a.pairs) && a.pairs.length) return `${a.pairs.length} 组配色对比`;
+    return `${a.foreground || '?'} on ${a.background || '?'}${a.level ? ` · ${a.level}` : ''}`;
+  }
+  if (ev.name === 'ui_color_tokens_lint' || ev.name === 'ui_a11y_lint') return clip(a.path || (a.content ? '直接传入内容' : '未指定目标'), 48);
   if (ev.name === 'spawn_subagents') return `${Array.isArray(a.tasks) ? a.tasks.length : 0} 个并行子任务：${(a.tasks || []).map((t) => t.role || '子智能体').join('、')}`;
   if (ev.name === 'fs_list' || ev.name === 'fs_read' || ev.name === 'fs_delete') return clip(a.path || '当前工作区', 64);
   if (ev.name === 'fs_search') return `“${clip(a.query || '', 36)}”${a.path ? ` · ${clip(a.path, 40)}` : ''}`;
@@ -936,12 +1055,28 @@ function renderSubagentRunBlock(run, { compact = false } = {}) {
 
 function renderToolCard(ev) {
   const status = ev.status || 'done';
-  const statusText = status === 'running' ? '执行中' : status === 'error' ? '失败' : '完成';
-  const dur = ev.finishedAt && ev.startedAt ? fmtDuration(ev.finishedAt - ev.startedAt) : '';
   const kind = ev.result?.kind || '';
+  const errText = String(ev.error || ev.result?.message || '');
+  const needsSetup =
+    kind === 'workspace-required' ||
+    (status === 'error' && /未指定(搜索)?目录，且当前工作区没有(设置|绑定)本地文件夹|当前工作区尚未绑定本地文件夹/.test(errText));
+  const visualStatus = needsSetup ? 'setup' : status;
+  const statusText = needsSetup ? '需要设置' : status === 'running' ? '执行中' : status === 'error' ? '失败' : '完成';
+  const dur = ev.finishedAt && ev.startedAt ? fmtDuration(ev.finishedAt - ev.startedAt) : '';
   let body = '';
   if (status === 'running') {
     body = `<div class="tool-running"><span class="spinner-dot"></span><span>正在执行 ${esc(toolLabel(ev.name))}…</span></div>`;
+  } else if (needsSetup) {
+    const ws = getActiveWorkspace();
+    const wsName = ws?.name || '当前工作区';
+    body = `<div class="tool-setup-hint">
+      <span class="tool-setup-ic">${icon('folder', 16)}</span>
+      <div class="tool-setup-text">
+        <strong>当前工作区「${esc(wsName)}」还没有绑定本地文件夹</strong>
+        <span>前往工作区选择一个文件夹后，就能直接列出、搜索和读取其中的文件；也可以提供绝对路径继续。</span>
+      </div>
+      <button type="button" class="btn btn-sm tool-setup-btn" data-action="open-workspace-folder" data-id="${attr(ws?.id || '')}">${icon('folder', 13)} 去设置</button>
+    </div>`;
   } else if (status === 'error') {
     const msg = ev.error || ev.result?.message || '执行失败';
     body = `<div class="error-inline">${icon('alert', 15)}<span>${esc(msg)}</span></div>`;
@@ -1009,17 +1144,39 @@ function renderToolCard(ev) {
       .filter(Boolean)
       .join(' · ');
     body = `<div class="tool-result-meta">${icon('layers', 13)} ${esc(clip(head || '多语言运行时与排障', 160))}</div><pre class="tool-raw">${esc(clip(d.text || ev.resultText || '', 6000))}</pre>`;
+  } else if (kind === 'design') {
+    const d = ev.result || {};
+    const meta = [d.source || (d.path ? clip(d.path, 70) : ''), d.allPass === false ? '存在未通过项' : d.pass === true ? '通过' : '', d.ratio !== undefined ? `对比度 ${d.ratio}:1` : '', Array.isArray(d.issues) && d.issues.length ? `${d.issues.length} 个问题` : ''].filter(Boolean).join(' · ');
+    body = `<div class="tool-result-meta">${icon('flask', 13)} ${esc(clip(meta || '确定性设计检查', 160))}</div><pre class="tool-raw">${esc(clip(d.text || ev.resultText || '', 6000))}</pre>`;
+  } else if (kind === 'skill') {
+    const d = ev.result || {};
+    const action = String(d.action || ev.arguments?.action || '').toLowerCase();
+    let meta = '';
+    if (action === 'auto') {
+      if (d.matched === false) meta = '未命中专用技能 · 直接通用作答（未加载任何技能正文）';
+      else {
+        const s = d.skill || {};
+        meta = [`自动路由 → /${s.command || ''}`, s.name || '', s.score ? `匹配度 ${s.score}` : '', d.truncated ? '已截断（可调大 max_chars 或 action=read 续读）' : ''].filter(Boolean).join(' · ');
+      }
+    } else {
+      meta = [d.path || d.query || '', d.source || '', d.count !== undefined ? `${d.count} 条` : '', d.truncated ? '已截断（可调大 max_chars 或 action=read 读取全文）' : ''].filter(Boolean).join(' · ');
+    }
+    const fallback = action === 'auto' ? '技能中枢 · 自动路由' : '内置技能与知识包';
+    body = `<div class="tool-result-meta">${icon('bookOpen', 13)} ${esc(clip(meta || fallback, 180))}</div><pre class="tool-raw">${esc(clip(d.text || ev.resultText || '', 8000))}</pre>`;
+  } else if (kind === 'evidence') {
+    body = `<div class="error-inline">${icon('alert', 15)}<span>${esc(ev.error || ev.result?.error || '需要先取得真实工具证据')}</span></div>`;
   } else if (ev.error) {
     body = `<div class="error-inline">${icon('alert', 15)}<span>${esc(ev.error)}</span></div>`;
   } else {
     body = `<pre class="tool-raw">${esc(clip(ev.resultText || '', 2000))}</pre>`;
   }
-  return `<details class="tool-card status-${status} kind-${kind || 'plain'}" open data-tool-id="${attr(ev.id)}">
+  const expanded = visualStatus === 'running' || visualStatus === 'error' || visualStatus === 'setup';
+  return `<details class="tool-card status-${visualStatus} kind-${kind || 'plain'}"${expanded ? ' open' : ''} data-tool-id="${attr(ev.id)}" data-tool-status="${attr(visualStatus)}">
     <summary class="tool-head">
       <span class="tool-ic">${icon(toolIcon(ev.name), 15)}</span>
       <span class="tool-name">${esc(toolLabel(ev.name))}</span>
       <span class="tool-args">${esc(toolArgsLine(ev))}</span>
-      <span class="tool-status s-${status}">${status === 'running' ? '<span class="spinner-dot sm"></span>' : status === 'error' ? icon('alert', 12) : icon('check', 12)} ${statusText}</span>
+      <span class="tool-status s-${visualStatus}">${visualStatus === 'running' ? '<span class="spinner-dot sm"></span>' : visualStatus === 'error' ? icon('alert', 12) : visualStatus === 'setup' ? icon('folder', 12) : icon('check', 12)} ${statusText}</span>
       ${dur ? `<span class="tool-dur">${dur}</span>` : ''}
       <span class="tool-chev">${icon('chevronDown', 14)}</span>
     </summary>
@@ -1064,59 +1221,154 @@ function messageQuoteText(msg) {
   return '';
 }
 
+function assistantErrorHint(text) {
+  const s = String(text || '').toLowerCase();
+  if (/api[_\s-]?key|401|403|unauthorized|invalid.*key|密钥|鉴权|authentication/.test(s)) return '请到设置检查 API Key、接口地址与模型名称是否匹配。';
+  if (/429|rate.?limit|quota|额度|限流|too many/.test(s)) return '请求过于频繁或额度不足，可以稍后重试，或切换模型/服务商。';
+  if (/timeout|timed out|network|fetch failed|econn|enotfound|连接|网络|代理/.test(s)) return '请检查网络连接或代理设置后重试。';
+  if (/context|token|length|too long|上下文|长度/.test(s)) return '上下文可能过长，可以压缩上下文或减少一次发送的内容。';
+  return '';
+}
+
+function renderAssistantHeader(msg, streaming, phase = '') {
+  return `<div class="msg-head">
+    <span class="avatar-bot">${brandMark(24)}</span>
+    <span class="msg-author">${APP_NAME}</span>
+    ${msg.model ? `<span class="msg-model" title="${attr(msg.model)}">${esc(msg.model)}</span>` : ''}
+    ${streaming ? `<span class="msg-stream-tag"><span class="spinner-dot sm"></span>${esc(phase || '生成中')}</span>` : `<span class="msg-meta">${esc(fmtTime(msg.createdAt))}</span>`}
+  </div>`;
+}
+
+function renderUpgradeNotice(msg) {
+  const content = msg.content || '';
+  return `<div class="msg msg-assistant msg-notice" data-msg-id="${attr(msg.id)}">
+    <div class="upgrade-notice">
+      <div class="upgrade-notice-head">
+        <span class="upgrade-notice-ic">${icon('sparkles', 15)}</span>
+        <strong>插件自动升级</strong>
+        <span class="msg-meta">${esc(fmtTime(msg.createdAt))}</span>
+      </div>
+      ${content ? `<div class="msg-content md">${mdCached(`msg:${msg.id}`, content)}</div>` : ''}
+    </div>
+  </div>`;
+}
+
+function renderReasoningBlock(text) {
+  if (!text) return '';
+  return `<div class="reasoning">
+    <div class="reasoning-head">${icon('sparkles', 14)}<span>思考过程</span><span class="reasoning-meta">${fmtCompact(estimateReasoning(text))} tokens</span></div>
+    <div class="reasoning-body">${esc(text).replace(/\n/g, '<br>')}</div>
+  </div>`;
+}
+
+function renderProcessBlock(msg, streaming) {
+  const hasReasoning = !!String(msg.reasoning || '').trim();
+  const events = msg.toolEvents || [];
+  if (!hasReasoning && !events.length) return '';
+  const runningCount = events.filter((ev) => ev.status === 'running').length;
+  const hasRunning = runningCount > 0;
+  const open = hasRunning || (streaming && !msg.content);
+  const metaParts = [];
+  if (hasReasoning) {
+    if (streaming && !msg.content && !hasRunning) metaParts.push('思考中');
+    else {
+      const elapsed = msg.finishedAt && msg.createdAt ? Math.max(0, msg.finishedAt - msg.createdAt) : 0;
+      metaParts.push(elapsed >= 1000 ? `已思考 ${Math.max(1, Math.round(elapsed / 1000))} 秒` : '已思考');
+    }
+  }
+  if (events.length) metaParts.push(runningCount ? `正在调用 ${runningCount} 个工具` : `调用 ${events.length} 个工具`);
+  return `<details class="process-block"${open ? ' open' : ''}>
+    <summary class="process-summary">
+      ${icon('layers', 14)}
+      <span class="process-title">执行过程</span>
+      <span class="process-meta">${esc(metaParts.join(' · '))}</span>
+      ${hasRunning ? '<span class="spinner-dot sm"></span>' : ''}
+      <span class="process-chev">${icon('chevronDown', 14)}</span>
+    </summary>
+    <div class="process-body">
+      ${renderReasoningBlock(msg.reasoning)}
+      ${renderToolEvents(events)}
+    </div>
+  </details>`;
+}
+
+function renderMessageError(msg, isLastAssistant) {
+  if (!msg.error) return '';
+  const hint = assistantErrorHint(msg.error);
+  const copyKey = `copy-error:${msg.id}`;
+  const copied = state.ui.flashAction?.key === copyKey;
+  return `<div class="msg-error" role="alert">
+    <span class="msg-error-ic">${icon('alert', 15)}</span>
+    <div class="msg-error-body">
+      <strong>请求失败</strong>
+      <span class="msg-error-text">${esc(msg.error)}</span>
+      ${hint ? `<span class="msg-error-hint">${esc(hint)}</span>` : ''}
+      <div class="msg-error-actions">
+        ${isLastAssistant ? `<button type="button" class="msg-action-btn" data-action="retry-last">${icon('refresh', 13)}<span>重试</span></button>` : ''}
+        <button type="button" class="msg-action-btn" data-action="open-settings" data-tab="model">${icon('settings', 13)}<span>打开设置</span></button>
+        <button type="button" class="msg-action-btn${copied ? ' is-copied' : ''}" data-action="copy-error" data-id="${attr(msg.id)}">${icon('copy', 13)}<span>${copied ? '已复制' : '复制错误'}</span></button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderMessageActions(msg, { streaming, isLastAssistant, generating = false }) {
+  if (streaming) return '';
+  const usage = msg.usage;
+  const usageText = usage ? `↑ ${fmtTokens(usage.prompt || 0)} ↓ ${fmtTokens(usage.completion || (usage.total || 0) - (usage.prompt || 0))}` : '';
+  const quoteAvailable = !!messageQuoteText(msg);
+  const canContinue = isLastAssistant && msg.stopped && !msg.error && !generating;
+  const canRegenerate = isLastAssistant && !msg.error && !generating;
+  const buttons = [];
+  if (msg.content) {
+    const copyKey = `copy-msg:${msg.id}`;
+    const copied = state.ui.flashAction?.key === copyKey;
+    buttons.push(`<button type="button" class="msg-action-btn${copied ? ' is-copied' : ''}" data-action="copy-msg" data-id="${attr(msg.id)}" title="复制 Markdown 原文">${icon('copy', 13)}<span>${copied ? '已复制' : '复制'}</span></button>`);
+  }
+  if (quoteAvailable) buttons.push(`<button type="button" class="msg-action-btn" data-action="quote-msg" data-id="${attr(msg.id)}" title="引用到输入框">${icon('quote', 13)}<span>引用</span></button>`);
+  if (canRegenerate) buttons.push(`<button type="button" class="msg-action-btn" data-action="regenerate-last" title="重新生成上一条回复">${icon('refresh', 13)}<span>重新生成</span></button>`);
+  if (canContinue) buttons.push(`<button type="button" class="msg-action-btn accent" data-action="continue-last" data-id="${attr(msg.id)}" title="从停止处继续生成">${icon('play', 13)}<span>继续生成</span></button>`);
+  if (!buttons.length && !usageText) return '';
+  return `<div class="msg-actions">
+    ${buttons.join('')}
+    ${usageText ? `<span class="msg-usage">${usageText}</span>` : ''}
+  </div>`;
+}
+
 function renderMessage(msg, session) {
   if (msg.type === 'compression') return renderCompressionEvent(msg);
   if (msg.type === 'user') {
     const quote = msg.quote && String(msg.quote.text || '').trim() ? msg.quote : null;
+    const modeMeta = composerModeMeta(msg.runtimeMode);
     const contentHtml = esc(msg.content || '').replace(/\n/g, '<br>');
     const quoteHtml = quote ? `<div class="user-quote" title="引用的消息">${esc(quotePreviewText(quote.text))}</div>` : '';
+    const modeTag = modeMeta ? `<span class="msg-runtime-tag">${icon(modeMeta.icon, 11)} ${modeMeta.label}</span>` : '';
     return `<div class="msg msg-user" data-msg-id="${attr(msg.id)}">
-      <div class="msg-head"><span class="msg-author">你</span><span class="msg-meta">${esc(fmtTime(msg.createdAt))}</span></div>
+      <div class="msg-head"><span class="msg-author">你</span>${modeTag}<span class="msg-meta">${esc(fmtTime(msg.createdAt))}</span></div>
       <div class="user-bubble">${contentHtml}${quoteHtml}</div>
       <div class="msg-actions msg-user-actions">
-        <button type="button" class="link-btn" data-action="quote-msg" data-id="${attr(msg.id)}">${icon('quote', 13)} 引用</button>
+        <button type="button" class="msg-action-btn" data-action="copy-msg" data-id="${attr(msg.id)}" title="复制消息">${icon('copy', 13)}<span>复制</span></button>
+        <button type="button" class="msg-action-btn" data-action="quote-msg" data-id="${attr(msg.id)}" title="引用到输入框">${icon('quote', 13)}<span>引用</span></button>
       </div>
     </div>`;
   }
   if (msg.type !== 'assistant') return '';
-  const streaming = !!msg.streaming && state.generating.active && state.generating.sessionId === session.id;
+  if (msg.autoUpgradeNotice) return renderUpgradeNotice(msg);
+  const genRun = getGenerationForSession(session.id);
+  const streaming = !!msg.streaming && !!genRun;
   const isLastAssistant = (() => {
     const list = session.messages.filter((m) => m.type === 'assistant');
     return list.length > 0 && list[list.length - 1].id === msg.id;
   })();
-  const usage = msg.usage;
-  const usageText = usage ? `↑ ${fmtTokens(usage.prompt || 0)} ↓ ${fmtTokens(usage.completion || (usage.total || 0) - (usage.prompt || 0))}` : '';
-  const quoteAvailable = !!messageQuoteText(msg);
-  return `<div class="msg msg-assistant ${streaming ? 'is-streaming' : ''}" data-msg-id="${attr(msg.id)}">
-    <div class="msg-head">
-      <span class="avatar-bot">${brandMark(24)}</span>
-      <span class="msg-author">${APP_NAME}</span>
-      ${msg.model ? `<span class="msg-model">${esc(msg.model)}</span>` : ''}
-      ${streaming ? `<span class="msg-stream-tag"><span class="spinner-dot sm"></span>${esc(state.generating.phase || '生成中')}</span>` : `<span class="msg-meta">${esc(fmtTime(msg.createdAt))}</span>`}
-    </div>
-    ${
-      msg.reasoning
-        ? `<details class="reasoning" ${streaming && !msg.content ? 'open' : ''}>
-            <summary>${icon('sparkles', 14)} 思考过程 <span class="reasoning-meta">${fmtCompact(estimateReasoning(msg.reasoning))} tokens</span></summary>
-            <div class="reasoning-body">${esc(msg.reasoning).replace(/\n/g, '<br>')}</div>
-          </details>`
-        : ''
-    }
-    ${renderToolEvents(msg.toolEvents)}
+  const hasContent = !!String(msg.content || '').trim();
+  return `<div class="msg msg-assistant ${streaming ? 'is-streaming' : ''}${hasContent ? ' has-content' : ''}" data-msg-id="${attr(msg.id)}">
+    ${renderAssistantHeader(msg, streaming, genRun?.phase || '')}
+    ${renderProcessBlock(msg, streaming)}
     ${msg.content ? `<div class="msg-content md">${mdCached(`msg:${msg.id}`, msg.content)}${streaming ? '<span class="md-cursor"></span>' : ''}</div>` : streaming ? `<div class="typing"><span></span><span></span><span></span></div>` : ''}
-    ${msg.error ? `<div class="msg-error">${icon('alert', 15)}<div><strong>请求失败</strong><span>${esc(msg.error)}</span></div></div>` : ''}
+    ${renderPlanCard(msg)}
+    ${renderMessageError(msg, isLastAssistant)}
     ${msg.stopped ? `<div class="msg-stopped">${icon('info', 14)} 已停止生成${msg.content ? '，以上为已生成内容' : ''}</div>` : ''}
-    ${
-      !streaming && (msg.content || (msg.toolEvents && msg.toolEvents.length) || msg.error || msg.stopped)
-        ? `<div class="msg-actions">
-            ${quoteAvailable ? `<button type="button" class="link-btn" data-action="quote-msg" data-id="${attr(msg.id)}">${icon('quote', 13)} 引用</button>` : ''}
-            ${msg.content ? `<button type="button" class="link-btn" data-action="copy-msg" data-id="${attr(msg.id)}">${icon('copy', 13)} 复制</button>` : ''}
-            ${isLastAssistant && !state.generating.active && !msg.error ? `<button type="button" class="link-btn" data-action="regenerate-last">${icon('refresh', 13)} 重新生成</button>` : ''}
-            ${msg.error && isLastAssistant ? `<button type="button" class="link-btn" data-action="retry-last">${icon('refresh', 13)} 把问题放回输入框</button>` : ''}
-            ${usageText ? `<span class="msg-usage">${usageText}</span>` : ''}
-          </div>`
-        : ''
-    }
+    ${renderMessageActions(msg, { streaming, isLastAssistant, generating: !!genRun })}
   </div>`;
 }
 
@@ -1165,8 +1417,13 @@ function renderChatView(session) {
     </header>
     ${session.archived ? `<div class="archived-banner" id="archived-banner">${icon('archive', 16)}<div class="archived-banner-text"><strong>已归档对话</strong><span>归档于 ${esc(fmtDateTime(session.archivedAt || session.updatedAt))} · 仅可查看历史记录，恢复后可继续对话。</span></div><div class="archived-banner-actions"><button type="button" class="btn btn-sm" data-action="open-archive">${icon('archive', 13)} 返回归档</button><button type="button" class="btn btn-sm btn-primary-soft" data-action="unarchive-session" data-id="${attr(session.id)}">${icon('refresh', 13)} 恢复对话</button></div></div>` : ''}
     <div class="chat-layout">
-      <div class="chat-main" id="chat-scroll">
-        <div class="chat-thread" id="chat-thread">${messagesHtml}</div>
+      <div class="chat-stage">
+        <div class="chat-main" id="chat-scroll">
+          <div class="chat-thread" id="chat-thread">${messagesHtml}</div>
+        </div>
+        <button type="button" class="scroll-bottom-btn" id="scroll-bottom-btn" data-action="scroll-bottom" title="回到底部" aria-label="回到底部"${state.ui.scrollAway ? '' : ' hidden'}>
+          <span class="scroll-bottom-ic">${icon('arrowDown', 14)}</span><span>回到底部</span>
+        </button>
       </div>
       ${renderChatTimeline(session)}
       ${renderChatComposer(session)}
@@ -1243,6 +1500,18 @@ function renderInspectorOverview(session, ws, stats) {
     </div>`;
 }
 
+function workspaceFileIsImage(f) {
+  return !!f && (f.kind === 'image' || (typeof f.dataUrl === 'string' && f.dataUrl.startsWith('data:image/')));
+}
+
+function workspaceFileMeta(f) {
+  if (workspaceFileIsImage(f)) {
+    const dims = f.width && f.height ? `${f.width}×${f.height} · ` : '';
+    return `${fmtBytes(f.size)} · ${dims}图片`;
+  }
+  return `${fmtBytes(f.size)} · ${fmtCompact(f.chars || 0)} 字符`;
+}
+
 function renderInspectorArtifacts(session, ws) {
   const artifacts = collectArtifacts(session);
   const files = ws.files || [];
@@ -1305,10 +1574,10 @@ function renderInspectorArtifacts(session, ws) {
         files.length
           ? `<div class="artifact-list">${files
               .map(
-                (f) => `<div class="artifact-item"><div class="artifact-main"><div class="artifact-title">${esc(f.name)}</div><div class="artifact-sub">${fmtBytes(f.size)} · ${fmtCompact(f.chars || 0)} 字符</div></div><button type="button" class="icon-btn xs" data-action="remove-workspace-file" data-id="${attr(f.id)}" title="移除资料">${icon('x', 13)}</button></div>`,
+                (f) => `<div class="artifact-item"><div class="artifact-main"><div class="artifact-title">${esc(f.name)}</div><div class="artifact-sub">${esc(workspaceFileMeta(f))}</div></div><button type="button" class="icon-btn xs" data-action="remove-workspace-file" data-id="${attr(f.id)}" title="移除资料">${icon('x', 13)}</button></div>`,
               )
               .join('')}</div>`
-          : `<div class="insp-empty">还没有工作区资料。上传 txt / md / 代码文件，内容会注入本工作区所有对话的上下文。</div>`
+          : `<div class="insp-empty">还没有工作区资料。上传 txt / md / 代码文件或图片，内容会作为本工作区对话的参考上下文。</div>`
       }
       <button type="button" class="btn btn-sm insp-full-btn" data-action="open-workspace" data-id="${attr(ws.id)}">${icon('folder', 13)} 管理工作区资料</button>
     </div>
@@ -1321,7 +1590,7 @@ function renderInspectorContext(session) {
   const pct = Math.min(100, Math.round((ctx.used / Math.max(1, ctx.limit)) * 100));
   const thPct = Math.round(ctx.threshold * 100);
   const { last } = getCompressionState(session);
-  const generating = state.generating.active;
+  const generating = isGeneratingSession(session.id);
   const canCompress = !generating && ctx.compressibleCount > 0;
   return `<div class="insp-section">
     <div class="insp-card">
@@ -1339,7 +1608,7 @@ function renderInspectorContext(session) {
         <button type="button" class="btn btn-primary btn-sm" data-action="manual-compress" ${canCompress ? '' : 'disabled'}>${icon('compress', 14)} 立即压缩上下文</button>
         <button type="button" class="btn btn-sm" data-action="open-settings" data-tab="generation">${icon('sliders', 13)} 压缩设置</button>
       </div>
-      <div class="ctx-hint">${generating ? '正在生成中，压缩暂时不可用。' : canCompress ? (ctx.used >= ctx.limit * ctx.threshold ? '当前已超过阈值，下次发送前会自动压缩。' : '当前用量低于阈值；也可以手动压缩较早消息。') : '活跃消息较少，暂无需压缩。'}</div>
+      <div class="ctx-hint">${generating ? '该会话正在生成中，压缩暂时不可用；可切换其他会话继续操作。' : canCompress ? (ctx.used >= ctx.limit * ctx.threshold ? '当前已超过阈值，下次发送前会自动压缩。' : '当前用量低于阈值；也可以手动压缩较早消息。') : '活跃消息较少，暂无需压缩。'}</div>
     </div>
     <div class="insp-card">
       <div class="insp-card-title">${icon('compress', 15)} 最新累计摘要</div>
@@ -1366,7 +1635,7 @@ function renderPluginPanelPane(slot) {
 
 function renderInspector(session) {
   const ws = getWorkspaceForSession(session);
-  const tab = state.ui.inspectorTab || 'overview';
+  const tab = state.ui.inspectorTab === 'plan' ? 'overview' : state.ui.inspectorTab || 'overview';
   const baseTabs = [
     ['overview', '概览', 'list'],
     ['artifacts', '产物', 'repo'],
@@ -1410,15 +1679,21 @@ function pageHead(title, subtitle, actions = '') {
   </header>`;
 }
 
-function renderSkillsView() {
-  const builtin = state.skills.filter((s) => s.builtin);
-  const custom = state.skills.filter((s) => !s.builtin);
-  const enabledCount = state.skills.filter((s) => s.enabled).length;
-  const card = (s) => `<div class="entity-card ${s.enabled ? '' : 'is-off'}">
+function renderSkillEntityCard(s) {
+  const packNames = { hig: 'Apple HIG 原文', web: 'modern-web-guidance 指南', demolab: 'demolab', ecc: 'ECC 精选' };
+  const tagOf =
+    s.source === 'bundled'
+      ? `<span class="minor-tag accent" title="离线内置知识包：${attr(packNames[s.pack] || s.pack || '')}">${esc(packNames[s.pack] || '知识包')}</span>`
+      : s.source === 'installed'
+        ? '<span class="minor-tag">已安装 · 纯 SKILL.md</span>'
+        : s.builtin
+          ? '<span class="minor-tag">内置</span>'
+          : '<span class="minor-tag accent">自定义</span>';
+  return `<div class="entity-card ${s.enabled ? '' : 'is-off'}" data-skill-id="${attr(s.id)}">
     <div class="entity-head">
       <span class="entity-ic">${icon(s.icon || 'sparkles', 18)}</span>
       <div class="entity-title-wrap">
-        <div class="entity-title">${esc(s.name)} ${s.builtin ? '<span class="minor-tag">内置</span>' : '<span class="minor-tag accent">自定义</span>'}</div>
+        <div class="entity-title">${esc(s.name)} ${tagOf}</div>
         <code class="cmd">/${esc(s.command)}</code>
       </div>
       <label class="switch" title="${s.enabled ? '点击停用' : '点击启用'}">
@@ -1427,25 +1702,48 @@ function renderSkillsView() {
       </label>
     </div>
     <p class="entity-desc">${esc(s.description || '未填写说明')}</p>
+    ${s.prerequisite && s.prerequisite.ready === false ? `<div class="plugin-preflight-line warn">${icon('info', 13)}<span>需要配置 ${esc((s.prerequisite.env || []).join(' / ') || '外部服务')} 才能运行完整流程（${esc(s.prerequisite.code || 'NEED_SETUP')}）；可先读取技能说明。</span></div>` : ''}
+    ${s.path ? `<div class="plugin-conversion-note">${icon('bookOpen', 12)} 按需读取 <code>${esc(s.path)}</code>${s.offline ? ' · 离线可用' : ''}</div>` : ''}
     <details class="entity-prompt"><summary>查看指令模板</summary><pre>${esc(s.prompt)}</pre></details>
     <div class="entity-actions">
       <button type="button" class="btn btn-sm" data-action="skill-try" data-cmd="${attr(s.command)}">${icon('message', 13)} 在对话中使用</button>
       ${!s.builtin ? `<button type="button" class="link-btn" data-action="skill-edit" data-id="${attr(s.id)}">${icon('edit', 13)} 编辑</button><button type="button" class="link-btn danger" data-action="skill-delete-confirm" data-id="${attr(s.id)}">${icon('trash', 13)} 删除</button>` : ''}
     </div>
   </div>`;
-  return `<section class="view view-page">
-    ${pageHead('技能', '用 / 指令把常用工作流注入对话。内置技能可开关，也可以创建自己的技能。', `<button type="button" class="btn btn-primary" data-action="skill-new">${icon('plus', 16)} 新建技能</button>`)}
-    <div class="page-body">
-      <div class="section-row"><h2>内置技能</h2><span class="muted">${enabledCount} / ${state.skills.length} 已启用</span></div>
-      <div class="card-grid">${builtin.map(card).join('')}</div>
-      <div class="section-row"><h2>我的技能</h2><span class="muted">${custom.length} 个自定义技能</span></div>
-      ${
-        custom.length
-          ? `<div class="card-grid">${custom.map(card).join('')}</div>`
-          : `<div class="empty-dashed"><span class="entity-ic">${icon('sparkles', 20)}</span><div><strong>还没有自定义技能</strong><p>把反复使用的提示词固化为 / 指令，例如 /代码评审、/周报模板。</p></div><button type="button" class="btn btn-primary btn-sm" data-action="skill-new">${icon('plus', 14)} 新建技能</button></div>`
-      }
-    </div>
-  </section>`;
+}
+
+function renderSkillsHubPanel(inModal = false) {
+  const builtin = state.skills.filter((s) => s.builtin && s.source !== 'bundled');
+  const packed = state.skills.filter((s) => s.builtin && s.source === 'bundled');
+  const installed = state.skills.filter((s) => s.source === 'installed');
+  const custom = state.skills.filter((s) => !s.builtin && s.source !== 'installed');
+  const enabledCount = state.skills.filter((s) => s.enabled).length;
+  const packs = state.skillPacks && typeof state.skillPacks === 'object' ? state.skillPacks : null;
+  return `<div class="skills-hub-panel" data-skills-hub-panel aria-label="技能中枢技能管理">
+    ${inModal
+      ? `<div class="skills-hub-actions skills-hub-actions-modal"><span class="muted">${enabledCount} / ${state.skills.length} 已启用 · 内置与自定义技能统一由技能中枢自动路由、按需读取正文</span><button type="button" class="btn btn-primary btn-sm" data-action="skill-new">${icon('plus', 14)} 新建技能</button></div>`
+      : `<div class="skills-hub-head">
+      <div class="skills-hub-heading">
+        <h3>${icon('sparkles', 15)} 技能管理</h3>
+        <p>内置技能与知识包可单独开关，自定义技能可新建、编辑、删除或直接用 <code>/命令</code> 注入对话；AI 调用时统一由技能中枢自动路由、按需读取正文。</p>
+      </div>
+      <div class="skills-hub-actions">
+        <span class="muted">${enabledCount} / ${state.skills.length} 已启用</span>
+        <button type="button" class="btn btn-primary btn-sm" data-action="skill-new">${icon('plus', 14)} 新建技能</button>
+      </div>
+    </div>`}
+    ${packs ? `<div class="pack-banner"><span class="pack-banner-ic">${icon('bookOpen', 16)}</span><div><strong>离线知识包已内置</strong><span>${Number(packs.higPages || packs.appleHigPages || 0)} 篇完整 Apple HIG 原文 · ${Number(packs.modernWebGuides || 0)} 篇 modern-web 指南 · demolab 4 技能 · ECC 精选技能；共 ${Number(packs.fileCount || 0)} 个文件（${(Number(packs.bytes || 0) / 1048576).toFixed(1)} MB），不联网即可检索与读取。</span></div></div>` : ''}
+    <div class="section-row"><h2>内置技能</h2><span class="muted">${builtin.length} 个 · 可单独开关</span></div>
+    <div class="card-grid hub-skill-grid">${builtin.map(renderSkillEntityCard).join('')}</div>
+    ${packed.length ? `<div class="section-row"><h2>内置知识包技能</h2><span class="muted">${packed.length} 个 · 依赖 Apple HIG / modern-web-guidance / demolab / ECC（MIT / Apache-2.0）</span></div><div class="card-grid hub-skill-grid">${packed.map(renderSkillEntityCard).join('')}</div>` : ''}
+    ${installed.length ? `<div class="section-row"><h2>已安装技能</h2><span class="muted">${installed.length} 个 · 纯 SKILL.md，安装时不执行任何脚本</span></div><div class="card-grid hub-skill-grid">${installed.map(renderSkillEntityCard).join('')}</div>` : ''}
+    <div class="section-row"><h2>我的技能</h2><span class="muted">${custom.length} 个自定义技能</span></div>
+    ${
+      custom.length
+        ? `<div class="card-grid hub-skill-grid">${custom.map(renderSkillEntityCard).join('')}</div>`
+        : `<div class="empty-dashed"><span class="entity-ic">${icon('sparkles', 20)}</span><div><strong>还没有自定义技能</strong><p>把反复使用的提示词固化为 / 指令，例如 /代码评审、/周报模板；创建后会在这里管理，并由技能中枢统一按需调用。</p></div><button type="button" class="btn btn-primary btn-sm" data-action="skill-new">${icon('plus', 14)} 新建技能</button></div>`
+    }
+  </div>`;
 }
 
 function pluginStatusMeta(p) {
@@ -1489,6 +1787,7 @@ function renderPluginCard(p) {
   const backupCount = Math.max(Number(p.backupCount) || 0, backups.length);
   const preflightProblems = preflight && Array.isArray(preflight.problems) ? preflight.problems : [];
   const warnings = preflightProblems.filter((x) => x && x.severity !== 'error');
+  const incompatIssues = pluginIncompatibilityIssues(p);
   const canConfig = (Array.isArray(p.configFields) && p.configFields.length > 0) || !!p.hasConfig;
   const shimmed = Array.isArray(p.compat?.shimmed) ? p.compat.shimmed : [];
   const toggleTitle = blocked ? '该插件未通过兼容或预检，暂不能启用' : p.enabled ? '点击停用' : '点击启用';
@@ -1521,14 +1820,14 @@ function renderPluginCard(p) {
         ${tools.length ? `<div class="plugin-tool-chips">${tools.slice(0, 8).map((n) => `<code>${esc(n)}</code>`).join('')}${tools.length > 8 ? `<span class="muted">+${tools.length - 8}</span>` : ''}</div>` : ''}
         ${preflight && (!preflight.ok || warnings.length) && !p.error ? `<div class="plugin-preflight-line ${preflight.installable === false ? 'bad' : 'warn'}">${icon(preflight.installable === false ? 'alert' : 'info', 13)}<span>${esc(clip(pluginPreflightText(preflight), 260))}</span></div>` : ''}
         ${p.error ? `<div class="plugin-error">${icon('alert', 14)}<span>${esc(clip(p.error, 320))}</span></div>` : ''}
-        ${warnings.length && !blocked ? `<details class="plugin-preflight-details"><summary>${icon('info', 12)} 预检提示 ${warnings.length} 条</summary><ul>${warnings.slice(0, 6).map((w) => `<li><b>${esc(w.title || '提示')}</b>${w.missing ? ` · 缺什么：${esc(w.missing)}` : ''}${w.reason ? ` · 原因：${esc(w.reason)}` : ''}${w.fix ? ` · 建议：${esc(w.fix)}` : ''}</li>`).join('')}</ul></details>` : ''}
+        ${warnings.length && !blocked ? `<details class="plugin-preflight-details"><summary>${icon('info', 12)} 查看预检提示详情（${warnings.length} 条）</summary><ul>${warnings.slice(0, 6).map((w) => `<li><b>${esc(w.title || '提示')}</b>${w.missing ? ` · 缺什么：${esc(w.missing)}` : ''}${w.reason ? ` · 原因：${esc(w.reason)}` : ''}${w.fix ? ` · 建议：${esc(w.fix)}` : ''}</li>`).join('')}</ul></details>` : ''}
       </div>
     </div>
     <div class="plugin-card-foot">
       ${backups.length ? `<details class="plugin-history"><summary>历史版本 ${backups.length}</summary><ul>${backups.slice(0, 5).map((h) => `<li><code>${esc(h.version || '未知')}</code><span>${esc(h.time || h.timestamp || h.backupId || '')}</span></li>`).join('')}</ul></details>` : `<span class="plugin-foot-note">${icon('shieldCheck', 12)} 升级前自动备份 · 失败自动回滚</span>`}
       <div class="plugin-action-row">
         ${canConfig ? `<button type="button" class="btn btn-sm" data-action="plugin-config-open" data-id="${attr(p.id)}" ${blocked ? 'disabled' : ''}>${icon('sliders', 13)} 配置</button>` : ''}
-        <button type="button" class="btn btn-sm" data-action="plugin-upgrade-open" data-id="${attr(p.id)}" data-name="${attr(p.name || p.id)}" title="选择新版本文件夹升级，保留当前版本备份，失败自动回滚">${icon('upload', 13)} 升级</button>
+        ${incompatIssues.length ? `<button type="button" class="btn btn-sm plugin-ai-upgrade-btn" data-action="plugin-ai-upgrade" data-id="${attr(p.id)}" data-name="${attr(p.name || p.id)}" title="检测到不兼容：${attr(clip(incompatIssues.join('；'), 180))}。点击发送到工作区，交给当前连接的 AI 自动升级并生效（保留旧版备份，失败自动回滚）">${icon('sparkles', 13)} 发送到工作区升级</button>` : ''}
         ${backupCount ? `<button type="button" class="btn btn-sm" data-action="plugin-rollback" data-id="${attr(p.id)}" title="回滚到最近一次备份（共 ${backupCount} 个历史备份）">${icon('refresh', 13)} 回滚${backupCount > 1 ? ` (${backupCount})` : ''}</button>` : ''}
         <button type="button" class="btn btn-sm" data-action="plugin-reload" data-id="${attr(p.id)}" ${p.enabled && !blocked ? '' : 'disabled'} title="不重启程序重新加载插件">${icon('refresh', 13)} 重载</button>
         <button type="button" class="link-btn danger" data-action="plugin-remove-confirm" data-id="${attr(p.id)}">${icon('trash', 13)} 移除</button>
@@ -1609,6 +1908,44 @@ function renderBuiltinComputerCard() {
   </article>`;
 }
 
+function renderBuiltinSkillsCard() {
+  const enabled = state.settings?.enableSkills !== false;
+  const statusLabel = enabled ? '运行中' : '已停用';
+  const toggleTitle = enabled ? '点击停用技能中枢' : '点击启用技能中枢';
+  const skillCount = Array.isArray(state.skills) ? state.skills.length : 0;
+  const packStats = state.skillPacks || {};
+  return `<article class="native-plugin-card card${enabled ? '' : ' is-off'}" data-native-plugin="skills">
+    <div class="plugin-main">
+      <div class="plugin-emblem skills-hub-open" data-action="skills-hub-open" role="button" tabindex="0" title="打开技能管理">
+        ${icon('sparkles', 22)}
+        <span class="plugin-led ${enabled ? 'active' : 'off'}" title="内置${statusLabel}"></span>
+      </div>
+      <div class="plugin-info">
+        <div class="plugin-title-row">
+          <strong class="plugin-name skills-hub-open" data-action="skills-hub-open" role="button" tabindex="0" title="打开技能管理">技能中枢</strong>
+          <span class="plugin-kind native">Rust 原生 · 内置</span>
+          <span class="plugin-status ${enabled ? 'active' : 'off'}">${statusLabel}</span>
+          <label class="switch plugin-switch" title="${attr(toggleTitle)}">
+            <input type="checkbox" data-change="builtin-plugin-toggle" data-plugin="skills" ${enabled ? 'checked' : ''} aria-label="启用技能中枢">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <p class="plugin-desc">把内置知识包与已安装技能整合为单个 AI 自动路由插件：只向模型暴露一个 <code>skill</code> 工具，按任务自动选出最匹配的技能并仅加载该 SKILL.md，不再常驻 9 份工具定义与技能目录，未命中时直接通用作答；需要时再按需检索原文或执行对比度、CSS token、无障碍检查。${enabled ? '' : ' 开关已关闭：AI 工具列表与提示词中不再暴露 skill，/技能命令 也不展开。'}</p>
+        <div class="plugin-card-meta">
+          <div class="plugin-caps">
+            <span class="plugin-cap">${icon('terminal', 12)} 工具 ${enabled ? 1 : 0}</span>
+            <span class="plugin-cap">${icon('bolt', 12)} 自动路由</span>
+            <span class="plugin-cap">${icon('layers', 12)} 按需加载</span>
+            <span class="plugin-cap">${icon('book', 12)} ${skillCount || 14} 个技能${packStats.fileCount ? ` · ${packStats.fileCount} 篇离线资料` : ''}</span>
+          </div>
+          <div class="plugin-tool-chips"><code>skill</code></div>
+          <span class="native-plugin-badge">${icon('sparkles', 13)} ${enabled ? '开箱即用 · 省 Token' : '开关已关'}</span>
+        </div>
+      </div>
+    </div>
+  </article>`;
+}
+
 function renderBuiltinDiagnoseCard() {
   const enabled = state.settings?.enableDiagnoseFix !== false;
   const statusLabel = enabled ? '运行中' : '已停用';
@@ -1670,7 +2007,7 @@ function renderPluginConversionPlan(plan) {
 
 function renderPluginStarterRow() {
   const examples = [
-    { id: 'boundlss-text-kit', title: '文本工具', desc: '兼容 DSH 的文本工具，旧插件可直接沿用', icon: 'edit' },
+    { id: 'boundlss-text-kit', title: '文本工具', desc: '原生清单 v2：文本统计、时间戳换算与 Config 表单', icon: 'edit' },
     { id: 'boundlss-https-query', title: 'HTTPS 查询', desc: '声明 http.fetch，带右侧面板、设置卡与查询工具', icon: 'globe' },
     { id: 'boundlss-workspace-report', title: '工作区报告生成', desc: '提示词、钩子、命令、右栏、设置与结果渲染全套插槽', icon: 'repo' },
   ];
@@ -1712,7 +2049,7 @@ function renderPluginsView() {
   const error = state.ui.pluginsError || '';
   const plugins = state.plugins || [];
   const builtinCard = isLocal()
-    ? renderBuiltinBrowserCard() + renderBuiltinComputerCard() + renderBuiltinDiagnoseCard()
+    ? renderBuiltinBrowserCard() + renderBuiltinComputerCard() + renderBuiltinDiagnoseCard() + renderBuiltinSkillsCard()
     : '';
   const pageActions = `<button type="button" class="btn" data-action="plugin-scan-dsh" ${!isLocal() ? 'disabled' : ''}>${icon('search', 15)} 扫描 DSH 插件</button><button type="button" class="btn btn-primary" data-action="plugin-install-open" ${!isLocal() ? 'disabled' : ''}>${icon('plus', 15)} 植入插件</button>`;
   let listHtml = '';
@@ -2018,18 +2355,27 @@ function renderWorkspaceView() {
     .join('');
   const filesHtml = files.length
     ? files
-        .map(
-          (f) => `<div class="file-item">
+        .map((f) => {
+          const isImage = workspaceFileIsImage(f);
+          return `<div class="file-item${isImage ? ' is-image' : ''}">
             <div class="file-row">
-              <span class="entity-ic sm">${icon('file', 16)}</span>
-              <div class="file-meta"><div class="file-name">${esc(f.name)}</div><div class="muted small">${fmtBytes(f.size)} · ${fmtCompact(f.chars || 0)} 字符 · 添加于 ${esc(fmtRelative(f.addedAt))}</div></div>
+              ${
+                isImage && f.dataUrl
+                  ? `<img class="file-thumb" src="${attr(f.dataUrl)}" alt="${attr(f.name)}" loading="lazy" decoding="async">`
+                  : `<span class="entity-ic sm">${icon(isImage ? 'image' : 'file', 16)}</span>`
+              }
+              <div class="file-meta"><div class="file-name">${esc(f.name)}</div><div class="muted small">${esc(workspaceFileMeta(f))} · 添加于 ${esc(fmtRelative(f.addedAt))}</div></div>
               <button type="button" class="icon-btn xs" data-action="remove-workspace-file" data-id="${attr(f.id)}" title="移除资料">${icon('x', 14)}</button>
             </div>
-            <details class="file-preview"><summary>预览内容</summary><pre>${esc(clip(f.content, 3000))}</pre></details>
-          </div>`,
-        )
+            ${
+              isImage && f.dataUrl
+                ? `<details class="file-preview file-image-preview-wrap"><summary>预览图片</summary><div class="file-image-preview"><img src="${attr(f.dataUrl)}" alt="${attr(f.name)}" loading="lazy" decoding="async"></div></details>`
+                : `<details class="file-preview"><summary>预览内容</summary><pre>${esc(clip(f.content, 3000))}</pre></details>`
+            }
+          </div>`;
+        })
         .join('')
-    : `<div class="insp-empty">还没有资料文件。上传 txt / md / 代码等文本资料后，内容会注入该工作区所有会话的上下文。</div>`;
+    : `<div class="insp-empty">还没有资料文件。上传 txt / md / 代码等文本资料，或 png / jpg / webp 等图片；内容会作为该工作区所有会话的参考上下文。</div>`;
   return `<section class="view view-page">
     ${pageHead('工作区', '工作区把指令、资料文件与会话组织在一起；资料会随每次请求一并发送给模型，注意不要放入敏感信息。', `<button type="button" class="btn" data-action="workspace-new-open">${icon('plus', 15)} 新建工作区</button>`)}
     <div class="page-body workspace-layout">
@@ -2061,10 +2407,14 @@ function renderWorkspaceView() {
         </section>
         <section class="card">
           <div class="card-title-row"><h2>${icon('file', 16)} 工作区资料</h2><span class="muted">${files.length} 个文件 · ${fmtBytes(totalBytes)}</span></div>
-          <div class="upload-drop" id="workspace-dropzone" data-dropzone="workspace">
-            <span class="upload-ic">${icon('upload', 20)}</span>
-            <div><strong>拖拽文件到这里，或 <button type="button" class="link-btn accent" data-action="attach-workspace-file">选择文件</button></strong><p>支持 txt / md / json / csv / yml / 常见代码文件，单个 ≤ 200KB，最多 40 个；仅作上下文参考。</p></div>
-          </div>
+          <button type="button" class="upload-drop" id="workspace-dropzone" data-dropzone="workspace" data-action="attach-workspace-file" title="上传文件或图片">
+            <span class="upload-ic">${icon('upload', 21)}</span>
+            <span class="upload-copy">
+              <strong>上传文件或图片</strong>
+              <span class="upload-sub">点击选择，或将文件 / 图片拖到这里</span>
+              <span class="upload-chips"><span>文本 · TXT / MD / 代码</span><span>图片 · PNG / JPG / WebP</span><span>最多 40 个</span></span>
+            </span>
+          </button>
           <div class="file-list">${filesHtml}</div>
         </section>
         <section class="card">
@@ -2216,6 +2566,14 @@ function settingsGenerationPanel(d) {
       </select>
       <div class="field-hint">${esc(permHint)}</div>
     </label>
+    <h3>回复风格</h3>
+    <p class="section-note">控制内置助手回答的默认篇幅与展开程度。回答结构始终随任务自适应：先给结果，再给必要细节；用户明确要求格式时以用户要求为准。</p>
+    <label class="field"><span>回答框架</span>
+      <select data-input="settings" data-field="responseStyle">
+        ${RESPONSE_STYLES.map((x) => `<option value="${x.id}" ${normalizeResponseStyle(d.responseStyle) === x.id ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}
+      </select>
+      <div class="field-hint">${esc((RESPONSE_STYLES.find((x) => x.id === normalizeResponseStyle(d.responseStyle)) || RESPONSE_STYLES[0]).hint)}</div>
+    </label>
     <h3>生成参数</h3>
     <div class="form-grid two">
       <label class="field"><span>温度（temperature：<b id="temp-label">${Number(d.temperature).toFixed(1)}</b>）</span><input type="range" min="0" max="1.5" step="0.1" data-input="settings" data-field="temperature" value="${attr(d.temperature)}"><div class="range-ends"><span>更稳定 0</span><span>更发散 1.5</span></div></label>
@@ -2235,6 +2593,9 @@ function settingsGenerationPanel(d) {
       <label class="field"><span>保留最近消息条数（不进入摘要）</span><input type="number" min="2" max="12" step="1" data-input="settings" data-field="keepRecentMessages" value="${attr(d.keepRecentMessages)}"></label>
       <div class="field formula-box"><span>触发表述</span><div class="formula">阈值 token ≈ 上下文窗口 × 压缩阈值<br><b id="formula-tokens">${fmtTokens(Number(d.contextWindow) * Number(d.compressThreshold))}</b> tokens</div></div>
     </div>
+    <h3>证据式写入门禁</h3>
+    <p class="section-note">修改本地文件前，要求本轮先通过真实工具读取/检索目标文件或目录（不认可模型口头声称“已检查”）。连续拦截 3 次会自动放行以避免卡死；也可在请求中写 [skip-evidence-gate] 临时豁免。</p>
+    <label class="field inline-check"><input type="checkbox" data-change="settings-check" data-field="evidenceGate" ${d.evidenceGate !== false ? 'checked' : ''}><span>启用证据式写入门禁（fs_write / fs_edit / fs_delete）</span></label>
     <h3>自定义指令</h3>
     <label class="field"><span>追加到系统提示词（可选）</span><textarea rows="3" data-input="settings" data-field="customSystemPrompt" placeholder="例如：回答先给结论；代码示例使用 Python；不要使用夸张语气…">${esc(d.customSystemPrompt || '')}</textarea></label>
   </div>`;
@@ -2382,6 +2743,105 @@ function settingsDataPanel(d) {
   </div>`;
 }
 
+const PERF_STAGE_LABELS = {
+  entry: '进程入口',
+  single_instance: '单实例检查',
+  hot_mailbox: '热核信箱',
+  mcp_sync: 'MCP 预热',
+  'server:bound': '服务绑定',
+  server_ready: '服务就绪',
+  'window:created': '窗口创建',
+  'webview:started': 'WebView 启动',
+  'window:visible': '窗口可见',
+  'window:shown': '窗口显示',
+  'window:chrome': '窗口配色',
+  'window:hidden_prewarmed': '后台预热',
+  'webview:env': 'WebView 环境',
+  'webview:controller': 'WebView 控制器',
+  'webview:navigated': '页面加载',
+  'ui:ready': '界面就绪',
+  message_loop: '消息循环',
+};
+
+function perfStageLabel(name) {
+  return PERF_STAGE_LABELS[name] || name || '阶段';
+}
+
+function formatPerfNs(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  if (n < 1000) return `${n < 100 ? n.toFixed(1) : Math.round(n)} ns`;
+  if (n < 1e6) return `${(n / 1000).toFixed(n < 10000 ? 2 : 1)} µs`;
+  return `${(n / 1e6).toFixed(2)} ms`;
+}
+
+function renderPerfPanel() {
+  if (!isLocal()) return '';
+  const report = state.ui.perfReport;
+  const benchmark = state.ui.perfBench || report?.lastBenchmark;
+  const loading = state.ui.perfLoading;
+  const startup = report?.startup;
+  const core = report?.hotCore;
+  const stages = Array.isArray(startup?.stages) ? startup.stages : [];
+  const hot = benchmark?.hotDispatch;
+  const mailbox = benchmark?.mailboxRoundtrip;
+  const hotOk = hot && !hot.error;
+  const mailboxOk = mailbox && !mailbox.error;
+  const stageHtml = stages.length
+    ? `<div class="perf-stages">${stages
+        .map(
+          (s) =>
+            `<span class="perf-stage" title="自进程入口累计 ${Number(s.atMs || 0).toFixed(2)} ms"><span>${esc(perfStageLabel(s.name))}</span><b>${Number(s.deltaMs || 0).toFixed(1)} ms</b></span>`
+        )
+        .join('')}</div>`
+    : `<div class="perf-empty">${loading === 'report' ? '正在读取启动时间线…' : '点击「刷新」读取启动阶段时间线与热核状态。'}</div>`;
+  const mailboxSummary = core?.sharedMailboxReady
+    ? `已就绪 · ${core.wakeCount ? `已唤醒 ${core.wakeCount} 次` : '常驻待命'}`
+    : '未挂载（本地服务模式）';
+  const benchmarkNote = benchmark
+    ? `<div class="perf-note">${icon('info', 13)} ${Number(benchmark.iterations || 0).toLocaleString()} 次采样 · 计时开销 ${formatPerfNs(benchmark.timerOverheadNs)} · 热核 ${benchmark.hotDispatchWithinTarget ? '达标' : '偏慢'} / 信箱 ${benchmark.mailboxWithinTarget ? '达标' : '偏慢'}${loading === 'bench' ? ' · 正在重测…' : ''}</div>`
+    : '';
+  return `<div class="settings-section perf-panel">
+    <div class="perf-head">
+      <div>
+        <h3>${icon('bolt', 15)} 热核与启动性能</h3>
+        <p>常驻热核、64 字节共享内存信箱与进程内启动时间线。再次启动 boundlss 会直接唤醒已预热窗口，不再新建 WebView2。</p>
+      </div>
+      <div class="perf-actions">
+        <button type="button" class="btn btn-sm" data-action="perf-refresh" ${loading ? 'disabled' : ''}>${icon('refresh', 13)} 刷新</button>
+        <button type="button" class="btn btn-primary btn-sm" data-action="perf-bench" ${loading ? 'disabled' : ''}>${icon('play', 13)} ${loading === 'bench' ? '测量中…' : '运行微基准'}</button>
+      </div>
+    </div>
+    <div class="perf-metrics">
+      <div class="perf-metric">
+        <span>进程内启动时间</span>
+        <strong>${startup ? `${Number(startup.totalMs || 0).toFixed(1)} ms` : '—'}</strong>
+        <small>${stages.length ? `${stages.length} 个阶段 · 不含 CreateProcess` : '等待采集'}</small>
+      </div>
+      <div class="perf-metric">
+        <span>热核分发 p50 / p99</span>
+        <strong>${hotOk ? `${formatPerfNs(hot.p50Ns)} / ${formatPerfNs(hot.p99Ns)}` : '—'}</strong>
+        <small>${hotOk ? `目标 ≤ 1 µs / 5 µs · ${benchmark.hotDispatchWithinTarget ? '达标' : '偏慢'}` : '点击运行微基准'}</small>
+      </div>
+      <div class="perf-metric">
+        <span>信箱往返 p50 / p99</span>
+        <strong>${mailboxOk ? `${formatPerfNs(mailbox.p50Ns)} / ${formatPerfNs(mailbox.p99Ns)}` : '—'}</strong>
+        <small>${mailboxOk ? `64B SPSC · 两线程乒乓 · ${benchmark.mailboxWithinTarget ? '达标' : '偏慢'}` : '点击运行微基准'}</small>
+      </div>
+      <div class="perf-metric">
+        <span>共享内存唤醒通道</span>
+        <strong>${esc(mailboxSummary)}</strong>
+        <small>${core ? `${core.hotCoreHandlers || 0} 个热核处理器 · ${core.slotBytes || 64}B 槽位` : '等待采集'}</small>
+      </div>
+    </div>
+    <div class="perf-stage-wrap">
+      <div class="perf-stage-title"><span>启动时间线</span>${startup ? `<span class="perf-total">自进程入口累计 ${Number(startup.totalMs || 0).toFixed(1)} ms</span>` : ''}</div>
+      ${stageHtml}
+    </div>
+    ${benchmarkNote}
+  </div>`;
+}
+
 function settingsAboutPanel() {
   return `<div class="settings-section about-panel">
     <div class="about-brand">${brandMark(48)}<div><h3>${APP_NAME}</h3><p>轻量、白色 UI、自带 Key 的本地智能工作台。</p></div></div>
@@ -2393,6 +2853,7 @@ function settingsAboutPanel() {
       <div class="about-item"><strong>${icon('compress', 15)} 上下文压缩</strong><p>按上下文估算 token 与阈值触发，较早消息合并为累计摘要，保留最近若干条原文；完整对话仅留在界面中。</p></div>
       <div class="about-item"><strong>${icon('shield', 15)} 安全边界</strong><p>无 eval / 外部脚本，Markdown 渲染先转义 HTML；工作台版受 CSP 白名单约束，只允许连接设置中列出的服务商域名与 api.github.com。</p></div>
     </div>
+    ${renderPerfPanel()}
     <div class="info-strip">${icon('info', 15)} 纯前端本地工具，不提供任何投资、医疗或法律建议；AI 生成内容可能出错，请核查重要信息。</div>
   </div>`;
 }
@@ -2422,6 +2883,7 @@ function settingsPluginsPanel() {
 }
 
 function renderSettingsModal(d) {
+  if (state.ui.settingsTab === 'knowledge') state.ui.settingsTab = 'model';
   const pluginSettings = pluginSettingsSlots();
   const tabs = [
     ['model', '模型接入', 'key'],
@@ -2537,6 +2999,14 @@ function renderPrimaryModal() {
           </div>
         </div>
         <div class="modal-foot"><span></span><div class="modal-foot-actions"><button type="button" class="btn" data-action="modal-close">取消</button><button type="button" class="btn btn-primary" data-action="workspace-create">${icon('plus', 14)} 创建工作区</button></div></div>
+      </div>
+    </div>`;
+  }
+  if (m.type === 'skills-hub') {
+    return `<div class="modal-overlay" data-overlay="skills-hub">
+      <div class="modal skills-hub-modal" role="dialog" aria-modal="true" aria-label="技能中枢技能管理">
+        <div class="modal-head"><h2>技能中枢 · 技能管理</h2><button type="button" class="icon-btn" data-action="modal-close" aria-label="关闭">${icon('x', 18)}</button></div>
+        <div class="modal-body skills-hub-modal-body">${renderSkillsHubPanel(true)}</div>
       </div>
     </div>`;
   }
@@ -2846,6 +3316,10 @@ function renderPrimaryModal() {
 export function renderApp() {
   const session = activeSessionOrNull();
   let view = state.view;
+  if (view === 'skills') {
+    state.view = 'plugins';
+    view = 'plugins';
+  }
   if (view === 'chat' && !session) view = 'home';
   const cls = [
     'app',
@@ -2860,7 +3334,6 @@ export function renderApp() {
   let main = '';
   if (view === 'home') main = renderHome();
   else if (view === 'chat') main = renderChatView(session);
-  else if (view === 'skills') main = renderSkillsView();
   else if (view === 'plugins') main = renderPluginsView();
   else if (view === 'runCenter') main = renderRunCenterView();
   else if (view === 'github') main = renderGithubView();
@@ -2878,7 +3351,7 @@ export function renderApp() {
     <main class="main" id="main">${main}</main>
     ${inspector}
     ${inspectorBackdrop}
-    <input type="file" id="file-input" class="visually-hidden" multiple accept=".txt,.md,.markdown,.json,.csv,.tsv,.yml,.yaml,.xml,.html,.css,.js,.ts,.tsx,.jsx,.py,.java,.go,.rs,.c,.h,.cpp,.cs,.sh,.bat,.ps1,.toml,.ini,.log,.sql,.vue,.svelte,text/*">
+    <input type="file" id="file-input" class="visually-hidden" multiple accept=".txt,.md,.markdown,.json,.jsonl,.csv,.tsv,.yml,.yaml,.xml,.html,.htm,.css,.scss,.less,.js,.mjs,.cjs,.ts,.tsx,.jsx,.py,.java,.kt,.go,.rs,.c,.h,.cpp,.cs,.rb,.php,.sh,.bat,.ps1,.toml,.ini,.log,.sql,.vue,.svelte,.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif,text/*,image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif">
     <input type="file" id="backup-file-input" class="visually-hidden" accept=".json,application/json,text/plain">
   </div>`;
 }

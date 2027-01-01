@@ -179,6 +179,9 @@ pub fn document() -> Json {
     ));
     paths.push(("/api/events/poll", get_path("事件轮询", "按 since 序号轮询 EventBus 事件。", "events")));
     paths.push(("/api/events", get_path("SSE 事件流", "text/event-stream，支持 Last-Event-ID 断线续传；20 秒轮换连接。无需本机标记。", "events")));
+    paths.push(("/api/doctor", get_path("环境自检", "检查本机运行时、权限、插件与依赖状态。", "system")));
+    paths.push(("/api/perf/report", get_path("热核与启动报告", "返回启动阶段时间线、64 字节信箱状态、热核处理器数量与最近一次微基准结果。", "system")));
+    paths.push(("/api/perf/bench", post_path("热核微基准", "使用 TSC/QPC 采样热核 opcode 分发与 64B SPSC 信箱往返延迟；可选 body {iterations,warmup}。", "system")));
     paths.push(("/api/proxy", post_path("HTTPS 模型代理", "仅允许转发 https:// 上游；沿用系统代理设置，不改证书校验。", "proxy")));
     paths.push(("/api/fs/{action}", post_path("兼容文件接口", "action=list/read/search/write/edit/delete；内部同样经过 ToolHost 管线与检查点。", "compat")));
     paths.push(("/api/exec", post_path("兼容命令接口", "与 run_command 等价，经过 ToolHost 权限与审计。", "compat")));

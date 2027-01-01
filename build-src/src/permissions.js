@@ -163,9 +163,52 @@ export function isPolyglotTool(name) {
   return String(name || '') === 'polyglot';
 }
 
-// Every tool executed by the native Rust ToolHost (filesystem, command, browser, computer, diagnose, polyglot).
+export function isSkillKnowledgeTool(name) {
+  return [
+    'skill',
+    'skill_list',
+    'skill_read',
+    'skill_search',
+    'skill_doctor',
+    'ui_hig_search',
+    'web_guidance_search',
+    'ui_contrast_check',
+    'ui_color_tokens_lint',
+    'ui_a11y_lint',
+  ].includes(String(name || ''));
+}
+
+export function isKnowledgeAutomationTool(name) {
+  return ['memory', 'session_search', 'plan_canvas', 'cron', 'document_convert', 'solver', 'writing_voice_stats', 'http_fetch', 'transcribe_audio', 'daily_brief'].includes(String(name || ''));
+}
+
+export function isKnowledgeReadOnlyAction(name, action) {
+  const a = String(action || '').trim().toLowerCase();
+  switch (String(name || '')) {
+    case 'memory':
+      return !a || a === 'list' || a === 'snapshot';
+    case 'plan_canvas':
+      return !a || a === 'list' || a === 'get' || a === 'pending';
+    case 'cron':
+      return !a || a === 'list' || a === 'preflight';
+    case 'document_convert':
+      return !a || a === 'status';
+    case 'session_search':
+    case 'solver':
+    case 'writing_voice_stats':
+    case 'http_fetch':
+      return true;
+    case 'transcribe_audio':
+    case 'daily_brief':
+      return !a || a === 'status';
+    default:
+      return true;
+  }
+}
+
+// Every tool executed by the native Rust ToolHost (filesystem, command, browser, computer, diagnose, polyglot, skills, design checks).
 export function isNativeLocalTool(name) {
-  return isLocalFsTool(name) || String(name || '') === 'run_command' || isBrowserTool(name) || isComputerTool(name) || isDiagnoseTool(name) || isPolyglotTool(name);
+  return isLocalFsTool(name) || String(name || '') === 'run_command' || isBrowserTool(name) || isComputerTool(name) || isDiagnoseTool(name) || isPolyglotTool(name) || isSkillKnowledgeTool(name) || isKnowledgeAutomationTool(name);
 }
 
 export function isAbsoluteLocalPath(p) {
@@ -301,6 +344,33 @@ export function checkToolPermission(mode, toolName, args = {}, workspaceFolder =
     const needsCommand = action === 'run' || (action === 'troubleshoot' && (command || task));
     if (needsCommand && !caps.command) {
       return deny(`当前权限「${info.label}」不允许运行项目命令；polyglot 仅可做运行时检测、项目分析与静态排障，运行/执行类动作请切换到「完全权限」或「自动审查」。`);
+    }
+    return { allowed: true, mode: cur };
+  }
+  if (isKnowledgeAutomationTool(name)) {
+    if (!caps.fsRead) {
+      return deny(`当前权限「${info.label}」不允许使用记忆、计划画布或本地能力包；请切换到「仅可查看」或更高权限。`);
+    }
+    const action = String(args && typeof args === 'object' ? args.action || '' : '').trim().toLowerCase();
+    if (isKnowledgeReadOnlyAction(name, action)) return { allowed: true, mode: cur };
+    if (!caps.fsWrite) {
+      return deny(`当前权限「${info.label}」只能读取记忆/计划/定时任务或查看能力状态；写入、修改、审批、运行定时任务等动作需要「工作区内修改」或更高权限。`);
+    }
+    if (caps.fsWriteScope === 'workspace' && !String(workspaceFolder || '').trim() && !['memory', 'plan_canvas', 'cron', 'transcribe_audio', 'daily_brief'].includes(name)) {
+      return deny('当前权限「工作区内修改」需要先在当前工作区设置本地文件夹；也可以切换到「完全权限」。', 'WORKSPACE_REQUIRED');
+    }
+    return { allowed: true, mode: cur };
+  }
+  if (isSkillKnowledgeTool(name)) {
+    if (!caps.fsRead) {
+      return deny(`当前权限「${info.label}」不允许读取内置技能/知识库或运行设计检查；请切换到「仅可查看」或更高权限。`);
+    }
+    const action = String(args && typeof args === 'object' ? args.action || '' : '').trim().toLowerCase();
+    if (name === 'ui_a11y_lint' || name === 'ui_color_tokens_lint' || (name === 'skill' && (action === 'a11y' || action === 'tokens'))) {
+      const target = String(args && typeof args === 'object' ? args.path || '' : '').trim();
+      if (caps.fsWriteScope === 'workspace' && target && isAbsoluteLocalPath(target) && !isPathInsideWorkspace(workspaceFolder || '', target)) {
+        return deny(`当前权限「${info.label}」只能读取工作区「${workspaceFolder}」内的文件；请改传工作区内的相对路径或复制文本到 content 参数。`, 'WORKSPACE_SCOPE_DENIED');
+      }
     }
     return { allowed: true, mode: cur };
   }

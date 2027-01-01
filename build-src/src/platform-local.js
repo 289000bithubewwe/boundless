@@ -4,6 +4,8 @@ import {
   clone,
   nowMs,
   replaceStateFromBackup,
+  anyGenerating,
+  resetGeneratingState,
   APP_NAME,
   APP_VERSION,
 } from './state.js';
@@ -107,7 +109,7 @@ export function buildLocalSnapshot() {
 }
 
 function persistNow(reason = 'manual') {
-  if (state.generating.active) return false;
+  if (anyGenerating()) return false;
   const snapshot = buildLocalSnapshot();
   let text;
   try {
@@ -126,7 +128,7 @@ function persistNow(reason = 'manual') {
 }
 
 function schedulePersist() {
-  if (state.generating.active) return;
+  if (anyGenerating()) return;
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -191,7 +193,7 @@ function hydrate() {
     state.drafts.settings = null;
     state.drafts.skill = null;
     state.drafts.quickTask = null;
-    state.generating = { active: false, sessionId: null, messageId: null, abort: null, phase: '' };
+    resetGeneratingState();
     return true;
   } catch (err) {
     lastError = err?.message || '本地快照读取失败';
@@ -297,13 +299,13 @@ function bindLifecycle() {
   listenersBound = true;
   const flush = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      if (!state.generating.active) persistNow('visibility');
+      if (!anyGenerating()) persistNow('visibility');
     }
   };
   try {
     document.addEventListener('visibilitychange', flush);
     window.addEventListener('pagehide', () => {
-      if (!state.generating.active) persistNow('pagehide');
+      if (!anyGenerating()) persistNow('pagehide');
     });
   } catch {
     /* ignore */

@@ -4,7 +4,7 @@ import { state, nowMs, getActiveWorkspace, getActiveSession, getSessionPermissio
 import { runtime, isLocal } from './bridge.js';
 import { setPluginToolPredicate } from './permissions.js';
 
-export const PLUGIN_RUNTIME_VERSION = '1.2.1';
+export const PLUGIN_RUNTIME_VERSION = '1.5.0';
 const LEGACY_CAPABILITIES = ['compat', 'tools', 'prompts', 'hooks', 'storage', 'fs.read', 'fs.write', 'http.fetch'];
 const SUPPORTED_HOOKS = ['tools/post-execute', 'agent/pre-step'];
 const KNOWN_CAPABILITIES = ['tools', 'prompts', 'hooks', 'commands', 'ui.slot', 'storage', 'fs.read', 'fs.write', 'http.fetch', 'shell'];
@@ -86,16 +86,17 @@ export function pluginRuntimeStats() {
     sections += Number(p.sectionCount) || 0;
     hooks += Number(p.hookCount) || 0;
   }
-  // Three Rust core framework capabilities ship with the desktop app: headless browser,
-// desktop computer operator, and diagnose/fix baseline. They stay installed even when
-// switched off, but only enabled tools/sections count as active.
-const builtinFlags = isLocal()
-  ? [
-      state.settings?.enableBrowser !== false,
-      state.settings?.enableComputer !== false,
-      state.settings?.enableDiagnoseFix !== false,
-    ]
-  : [];
+  // Four Rust core framework capabilities ship with the desktop app: headless browser,
+  // desktop computer operator, diagnose/fix baseline, and the unified skill hub.
+  // They stay installed even when switched off, but only enabled tools count as active.
+  const builtinFlags = isLocal()
+    ? [
+        state.settings?.enableBrowser !== false,
+        state.settings?.enableComputer !== false,
+        state.settings?.enableDiagnoseFix !== false,
+        state.settings?.enableSkills !== false,
+      ]
+    : [];
 const builtinOn = builtinFlags.filter(Boolean).length;
 const builtin = {
   installed: builtinFlags.length,
@@ -120,6 +121,7 @@ export function activePluginCount() {
         state.settings?.enableBrowser !== false,
         state.settings?.enableComputer !== false,
         state.settings?.enableDiagnoseFix !== false,
+        state.settings?.enableSkills !== false,
       ].filter(Boolean).length
     : 0;
   return external + builtin;
@@ -657,7 +659,10 @@ function makePluginHost() {
         const text = typeof f?.text === 'string' ? f.text : typeof f?.content === 'string' ? f.content : '';
         const chars = Number.isFinite(Number(f?.chars)) ? Number(f.chars) : text.length;
         const size = Number.isFinite(Number(f?.size)) && Number(f.size) > 0 ? Number(f.size) : text.length;
-        return { id: String(f?.id || ''), name: String(f?.name || f?.title || '未命名资料'), size, chars };
+        const name = String(f?.name || f?.title || '未命名资料');
+        const dataUrl = typeof f?.dataUrl === 'string' && /^data:image\//i.test(f.dataUrl) ? f.dataUrl : '';
+        const isImage = f?.kind === 'image' || !!dataUrl || /^image\//i.test(String(f?.mime || '')) || /\.(png|jpe?g|webp|gif|bmp)$/i.test(name);
+        return { id: String(f?.id || ''), name, size, chars, isImage, dataUrl };
       });
       return {
         id: String(ws.id || ''),
@@ -1230,6 +1235,89 @@ export function pluginBlockedReason(item) {
   return reasons.join('；');
 }
 
+// “版本不兼容或其他不兼容”才显示 AI 升级入口：运行时/引擎约束、兼容扫描失败、
+// 预检阻断（缺能力/缺入口/非法清单等）或插件加载报错；普通提醒（例如旧版清单兼容模式）不触发。
+export function pluginIncompatibilityIssues(item) {
+  const out = [];
+  const seen = new Set();
+  const add = (text) => {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    const key = t.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(t);
+  };
+  if (item?.error) add(item.error);
+  if (item?.compat && item.compat.ok === false) {
+    const unsupported = Array.isArray(item.compat.unsupported) ? item.compat.unsupported : [];
+    if (unsupported.length) {
+      for (const u of unsupported) add(`不兼容 ${u?.specifier || '依赖'}：${u?.reason || '当前运行时未提供'}`);
+    } else {
+      add('插件依赖与当前运行时不兼容');
+    }
+  }
+  const problems = Array.isArray(item?.preflight?.problems) ? item.preflight.problems : [];
+  for (const p of problems) {
+    if (!p || p.severity !== 'error') continue;
+    add(
+      `[${p.code || 'ERROR'}] ${p.title || '不兼容'}${p.missing ? `（缺 ${p.missing}）` : ''}${p.reason ? `：${p.reason}` : ''}${p.fix ? `；建议：${p.fix}` : ''}`,
+    );
+  }
+  if (item?.preflight?.installable === false && !out.length) add(item.preflight.summary || '插件预检未通过');
+  if (!out.length && item?.status === 'blocked') add('插件与当前运行时或预检不兼容');
+  return out;
+}
+
+export function pluginAiUpgradePrompt(plugin, prep = {}) {
+  const id = String(plugin?.id || prep.id || '');
+  const name = String(plugin?.name || prep.name || id || '插件');
+  const version = String(plugin?.version || prep.version || '未知');
+  const stage = String(prep.workspaceFolder || '');
+  const runtimeVersion = String(prep.runtimeVersion || '1.5.0');
+  const issues = [];
+  const seen = new Set();
+  const add = (text) => {
+    const t = String(text || '').trim();
+    if (!t || seen.has(t)) return;
+    seen.add(t);
+    issues.push(t);
+  };
+  for (const line of pluginIncompatibilityIssues(plugin)) add(`- ${line}`);
+  const pf = prep.preflight && typeof prep.preflight === 'object' ? prep.preflight : plugin?.preflight || {};
+  const problems = Array.isArray(pf.problems) ? pf.problems : [];
+  const warnings = [];
+  for (const p of problems) {
+    if (!p) continue;
+    const line = `- [${p.code || 'INFO'}] ${p.title || '提醒'}${p.missing ? `（缺 ${p.missing}）` : ''}${p.reason ? `：${p.reason}` : ''}${p.fix ? `；建议：${p.fix}` : ''}`;
+    if (p.severity === 'error') add(line);
+    else warnings.push(line);
+  }
+  if (!issues.length) add('- 当前插件与平台的兼容性/预检未通过，请检查清单和代码并修复所有阻断问题。');
+  const status = String(plugin?.status || '').trim();
+  const errorLine = plugin?.error ? `\n- 最近一次错误：${String(plugin.error).replace(/\s+/g, ' ').trim()}` : '';
+  const warningsBlock = warnings.length ? `\n\n【已有提醒（非阻断，尽量顺带处理）】\n${warnings.join('\n')}` : '';
+  return `你是 boundlss 的插件自动升级代理。请直接在当前工作区（插件升级暂存副本）里修改文件，完成插件升级；不要只给建议。
+
+【插件信息】
+- 插件 ID（必须保持不变）：${id}
+- 名称：${name}
+- 当前版本：${version}
+- 当前平台：boundlss ${runtimeVersion} / 插件平台 2.0 / 清单 v2
+- 当前工作区（直接在这里读写）：${stage}${status ? `\n- 当前状态：${status}` : ''}${errorLine}
+
+【要解决的不兼容问题】
+${issues.join('\n')}${warningsBlock}
+
+【升级要求】
+1. 先读取当前工作区内的 plugin.json / package.json、入口文件和相关源码，完整理解现有功能后再修改。
+2. 将插件升级为 boundlss 原生清单 v2：在根目录写入/更新 plugin.json，设置 manifestVersion 为 2，id 必须保持 "${id}" 不变，递增 version，并把 engines.boundlss 设置为当前版本可满足的约束（例如 ">=1.2.0"）。
+3. capabilities 只能从 tools、prompts、hooks、commands、ui.slot、storage、fs.read、fs.write、http.fetch、shell 中选择；contributes 里声明的 tools、prompts、hooks、commands、panels、settings、inputActions、renderers 必须与代码实际注册的名称一致。hooks 仅支持 tools/post-execute 与 agent/pre-step。
+4. 保留原有工具名、提示词、配置字段与核心行为；修复版本/运行时约束不兼容、未知能力、缺少能力声明、缺少入口文件、缺失运行时垫片、加载或语法错误等全部问题。依赖只可使用 boundlss 原生 API 或受支持的 8 个垫片（@deepseek-ai/dsh-tools、@deepseek-ai/schemastery、node:fs、node:path、node:os、node:crypto、node:url、node:perf_hooks），其他依赖必须改写为原生实现。
+5. 只在当前工作区内读写文件；不要触碰工作区外的已安装插件目录，不要删除与插件无关的文件。确认无引用的旧版 cordis.patch.yml 与旧版 DSH package.json 依赖可以清理。入口代码必须可正常加载为 ESM（如 export function apply(ctx, config)）。
+6. 完成后用中文简要列出修改的文件和修复的不兼容点。不要声称已经安装：boundlss 会在本轮结束后自动预检、备份并升级；如果预检或激活失败会保留旧版本，你可以在本会话继续修正。`;
+}
+
 export async function initPluginsOnBoot() {
   if (!isLocal()) return [];
   try {
@@ -1371,6 +1459,11 @@ export async function preflightPluginFromFolder(sourcePath) {
   const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   if (!nested) return base;
   return { ...base, ...nested, sourcePath: raw.sourcePath || nested.sourcePath || sourcePath, installed: raw.installed ?? nested.installed };
+}
+
+export async function preparePluginAiUpgrade(id) {
+  if (!id) throw new Error('缺少要升级的插件标识');
+  return pluginApi('upgrade-workspace', { id });
 }
 
 export async function analyzePluginForConvert(sourcePath) {

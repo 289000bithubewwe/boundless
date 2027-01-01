@@ -40,6 +40,9 @@ pub const E_NOINTERFACE: HRESULT = 0x80004002u32 as i32;
 pub const E_POINTER: HRESULT = 0x80004003u32 as i32;
 pub const E_FAIL: HRESULT = 0x80004005u32 as i32;
 pub const ERROR_ALREADY_EXISTS: u32 = 183;
+pub const ERROR_TIMEOUT: u32 = 1460;
+pub const PAGE_READWRITE: DWORD = 0x04;
+pub const FILE_MAP_ALL_ACCESS: DWORD = 0xF001F;
 
 pub const INVALID_HANDLE_VALUE: HANDLE = -1isize as HANDLE;
 pub const NULL_HANDLE: HANDLE = std::ptr::null_mut();
@@ -276,6 +279,33 @@ extern "system" {
     ) -> BOOL;
     pub fn AssignProcessToJobObject(hJob: HANDLE, hProcess: HANDLE) -> BOOL;
     pub fn TerminateJobObject(hJob: HANDLE, uExitCode: UINT) -> BOOL;
+    // Shared-memory mailbox and wait/wake primitives for the resident hot core.
+    pub fn CreateFileMappingW(
+        hFile: HANDLE,
+        lpFileMappingAttributes: *mut c_void,
+        flProtect: DWORD,
+        dwMaximumSizeHigh: DWORD,
+        dwMaximumSizeLow: DWORD,
+        lpName: LPCWSTR,
+    ) -> HANDLE;
+    pub fn OpenFileMappingW(dwDesiredAccess: DWORD, bInheritHandle: BOOL, lpName: LPCWSTR) -> HANDLE;
+    pub fn MapViewOfFile(
+        hFileMappingObject: HANDLE,
+        dwDesiredAccess: DWORD,
+        dwFileOffsetHigh: DWORD,
+        dwFileOffsetLow: DWORD,
+        dwNumberOfBytesToMap: usize,
+    ) -> *mut c_void;
+    pub fn UnmapViewOfFile(lpBaseAddress: *const c_void) -> BOOL;
+    pub fn WaitOnAddress(
+        lpAddress: *const c_void,
+        lpCompareAddress: *const c_void,
+        dwAddressSize: usize,
+        dwMilliseconds: DWORD,
+    ) -> BOOL;
+    pub fn WakeByAddressSingle(lpAddress: *const c_void);
+    pub fn QueryPerformanceCounter(lpPerformanceCount: *mut i64) -> BOOL;
+    pub fn QueryPerformanceFrequency(lpFrequency: *mut i64) -> BOOL;
 }
 
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: DWORD = 0x0000_2000;

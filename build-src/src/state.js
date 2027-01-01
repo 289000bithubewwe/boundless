@@ -9,7 +9,7 @@ import {
 import { DEFAULT_CHAT_MODE, normalizeChatMode } from './modes.js';
 
 export const APP_NAME = 'boundlss';
-export const APP_VERSION = '1.2.1';
+export const APP_VERSION = '1.5.0';
 export const MAX_STEPS = 8;
 export const MAX_SUBAGENT_STEPS = 6;
 
@@ -420,6 +420,54 @@ export const CONTEXT_OPTIONS = [
   { label: '256K', value: 262144 },
 ];
 
+export function mergeSkillCatalog(items) {
+  if (!Array.isArray(items)) return 0;
+  let added = 0;
+  const haveIds = new Set(state.skills.map((s) => s.id));
+  const haveCmds = new Set(state.skills.map((s) => s.command));
+  for (const x of items) {
+    if (!x || !x.command || !x.name) continue;
+    const rec = {
+      id: String(x.id || uid('skill')),
+      name: String(x.name).slice(0, 60),
+      command: normalizeCommand(x.command),
+      description: String(x.description || '').slice(0, 300),
+      prompt: String(x.prompt || '').slice(0, 4000),
+      enabled: x.enabled !== false,
+      builtin: true,
+      icon: String(x.icon || 'sparkles'),
+      pack: String(x.pack || ''),
+      source: String(x.source || 'bundled'),
+      path: String(x.path || ''),
+      offline: x.offline === true,
+      prerequisite: x.prerequisite && typeof x.prerequisite === 'object' ? x.prerequisite : null,
+    };
+    if (!rec.command) continue;
+    const existing = state.skills.find((s) => s.id === rec.id || s.command === rec.command);
+    if (existing) {
+      Object.assign(existing, {
+        description: rec.description || existing.description,
+        prompt: rec.prompt || existing.prompt,
+        pack: rec.pack || existing.pack,
+        source: rec.source || existing.source,
+        path: rec.path || existing.path,
+        offline: rec.offline,
+        prerequisite: rec.prerequisite || existing.prerequisite || null,
+      });
+      haveIds.add(existing.id);
+      haveCmds.add(existing.command);
+      continue;
+    }
+    if (!haveIds.has(rec.id) && !haveCmds.has(rec.command)) {
+      state.skills.push(rec);
+      haveIds.add(rec.id);
+      haveCmds.add(rec.command);
+      added += 1;
+    }
+  }
+  return added;
+}
+
 export const BUILTIN_SKILLS = [
   {
     id: 'skill_review',
@@ -768,10 +816,13 @@ function initialSettings() {
     enableBrowser: true,
     enableComputer: true,
     enableDiagnoseFix: true,
+    enableSkills: true,
+    evidenceGate: true,
     defaultPermissionMode: DEFAULT_PERMISSION_MODE,
     maxSubagents: 3,
     maxSubagentDepth: 1,
     subagentModel: '',
+    responseStyle: 'auto',
     customSystemPrompt: '',
     rememberKeys: false,
     reasoningEffort: 'auto',
@@ -828,8 +879,12 @@ export function createSession({ workspaceId, title = '新会话', mode = DEFAULT
     tools: tools || { github: s.enableGitHub, subagents: s.enableSubagents },
     messages: [],
     draft: '',
+    draftMode: '',
     quote: null,
     pinnedContext: [],
+    goal: null,
+    planCanvasId: '',
+    planCanvasTitle: '',
     usage: { prompt: 0, completion: 0, requests: 0 },
     titleEdited: title !== '新会话',
     archived: false,
@@ -1000,6 +1055,7 @@ export function createInitialState() {
     settings: initialSettings(),
     usageTotals: { prompt: 0, completion: 0, requests: 0, compressions: 0 },
     heroDraft: '',
+    heroComposerMode: '',
     heroTools: { github: true, subagents: true },
     heroPermissionMode: null,
     heroMode: DEFAULT_CHAT_MODE,
@@ -1009,6 +1065,8 @@ export function createInitialState() {
       inspectorOpen: false,
       heroWsOpen: false,
       modeMenuOpen: false,
+      composerPlusOpen: false,
+      composerPlusSurface: 'chat',
       permissionMenuOpen: false,
       modelMenu: { open: false, view: 'main', from: 'main' },
       modelCatalogLoading: false,
@@ -1019,6 +1077,8 @@ export function createInitialState() {
       slash: { open: false, index: 0 },
       sessionSearch: '',
       archiveQuery: '',
+      scrollAway: false,
+      flashAction: null,
       repoDetail: null,
       lastGithubFocus: null,
       workspaceEditId: null,
@@ -1066,12 +1126,93 @@ export function createInitialState() {
       messageId: null,
       abort: null,
       phase: '',
+      bySession: {},
     },
     bootedAt: nowMs(),
   };
 }
 
 export const state = createInitialState();
+
+function syncGeneratingFields() {
+  if (!state.generating || typeof state.generating !== 'object') {
+    state.generating = { active: false, sessionId: null, messageId: null, abort: null, phase: '', bySession: {} };
+  }
+  if (!state.generating.bySession || typeof state.generating.bySession !== 'object') state.generating.bySession = {};
+  const runs = Object.values(state.generating.bySession).filter(Boolean);
+  const latest = runs[runs.length - 1] || null;
+  state.generating.active = runs.length > 0;
+  state.generating.sessionId = latest?.sessionId || null;
+  state.generating.messageId = latest?.messageId || null;
+  state.generating.abort = latest?.abort || null;
+  state.generating.phase = latest?.phase || '';
+}
+
+export function resetGeneratingState() {
+  state.generating = { active: false, sessionId: null, messageId: null, abort: null, phase: '', bySession: {} };
+}
+
+export function getGenerationForSession(sessionId) {
+  if (!sessionId) return null;
+  const runs = state.generating?.bySession || {};
+  return runs[sessionId] || null;
+}
+
+export function isGeneratingSession(sessionId) {
+  return !!getGenerationForSession(sessionId);
+}
+
+export function anyGenerating() {
+  const runs = state.generating?.bySession || {};
+  return Object.keys(runs).length > 0;
+}
+
+export function activeGenerationSessionIds() {
+  return Object.keys(state.generating?.bySession || {});
+}
+
+export function beginGeneration(sessionId, controller) {
+  if (!state.generating || typeof state.generating !== 'object') resetGeneratingState();
+  if (!state.generating.bySession || typeof state.generating.bySession !== 'object') state.generating.bySession = {};
+  const run = {
+    active: true,
+    sessionId,
+    messageId: null,
+    abort: controller,
+    phase: '正在连接模型…',
+    startedAt: nowMs(),
+  };
+  state.generating.bySession[sessionId] = run;
+  syncGeneratingFields();
+  return run;
+}
+
+export function updateGeneration(sessionId, patch = {}) {
+  const run = getGenerationForSession(sessionId);
+  if (!run) return null;
+  Object.assign(run, patch);
+  syncGeneratingFields();
+  return run;
+}
+
+export function finishGeneration(sessionId, controller = null) {
+  const runs = state.generating?.bySession || {};
+  const run = runs[sessionId];
+  if (!run) {
+    syncGeneratingFields();
+    return false;
+  }
+  if (controller && run.abort && run.abort !== controller) return false;
+  delete runs[sessionId];
+  syncGeneratingFields();
+  return true;
+}
+
+export function firstActiveGeneration() {
+  const runs = state.generating?.bySession || {};
+  const id = Object.keys(runs)[0];
+  return id ? runs[id] : null;
+}
 
 export function getSettingsDraft() {
   return state.drafts.settings;
@@ -1125,6 +1266,7 @@ export function replaceStateFromBackup(data, { keepSecrets = false, restoreActiv
         ? s.messages.filter((m) => m && typeof m === 'object').map((m) => normalizeImportedMessage(m))
         : [],
       draft: '',
+      draftMode: '',
       quote: null,
       pinnedContext: Array.isArray(s.pinnedContext)
         ? s.pinnedContext.slice(0, 30).map((p) => ({
@@ -1135,6 +1277,16 @@ export function replaceStateFromBackup(data, { keepSecrets = false, restoreActiv
             createdAt: Number(p.createdAt) || nowMs(),
           }))
         : [],
+      goal:
+        s.goal && typeof s.goal === 'object' && String(s.goal.text || '').trim()
+          ? {
+              text: String(s.goal.text).slice(0, 4000),
+              createdAt: Number(s.goal.createdAt) || Number(s.goal.updatedAt) || nowMs(),
+              updatedAt: Number(s.goal.updatedAt) || Number(s.goal.createdAt) || nowMs(),
+            }
+          : null,
+      planCanvasId: String(s.planCanvasId || '').slice(0, 80),
+      planCanvasTitle: String(s.planCanvasTitle || '').slice(0, 160),
       usage: {
         prompt: Number(s.usage?.prompt) || 0,
         completion: Number(s.usage?.completion) || 0,
@@ -1159,11 +1311,15 @@ export function replaceStateFromBackup(data, { keepSecrets = false, restoreActiv
         id: String(x.id || uid('skill')),
         name: String(x.name).slice(0, 40),
         command: normalizeCommand(x.command),
-        description: String(x.description || '').slice(0, 120),
+        description: String(x.description || '').slice(0, 200),
         prompt: String(x.prompt || '').slice(0, 4000),
         enabled: x.enabled !== false,
         builtin: !!x.builtin,
-        icon: String(x.icon || 'spark'),
+        icon: String(x.icon || 'sparkles'),
+        pack: String(x.pack || ''),
+        source: String(x.source || ''),
+        path: String(x.path || ''),
+        offline: x.offline === true,
       }));
     // Framework built-in skills are compiled into newer releases; keep them visible for
     // existing profiles whose saved skill list predates them.
@@ -1192,8 +1348,8 @@ export function replaceStateFromBackup(data, { keepSecrets = false, restoreActiv
     const s = { ...derived.settings };
     for (const key of [
       'provider', 'model', 'baseUrl', 'temperature', 'maxTokens', 'contextWindow', 'autoCompress',
-      'compressThreshold', 'keepRecentMessages', 'enableGitHub', 'enableSubagents', 'enableBrowser', 'enableComputer', 'enableDiagnoseFix', 'maxSubagents',
-      'maxSubagentDepth', 'subagentModel', 'customSystemPrompt', 'rememberKeys', 'defaultPermissionMode',
+      'compressThreshold', 'keepRecentMessages', 'enableGitHub', 'enableSubagents', 'enableBrowser', 'enableComputer', 'enableDiagnoseFix', 'enableSkills', 'evidenceGate', 'maxSubagents',
+      'maxSubagentDepth', 'subagentModel', 'responseStyle', 'customSystemPrompt', 'rememberKeys', 'defaultPermissionMode',
       'bgColor', 'bgIntensity', 'bgDialogTint', 'bgBubbleTint',
     ]) {
       if (incoming[key] !== undefined) s[key] = incoming[key];
@@ -1303,7 +1459,15 @@ function normalizeImportedMessage(m) {
   }
   if (m.type === 'user') {
     const quote = normalizeMessageQuote(m.quote);
-    return { id: String(m.id || uid('m')), type: 'user', content: String(m.content || ''), createdAt: Number(m.createdAt) || nowMs(), ...(quote ? { quote } : {}) };
+    const runtimeMode = m.runtimeMode === 'plan' || m.runtimeMode === 'goal' ? m.runtimeMode : '';
+    return {
+      id: String(m.id || uid('m')),
+      type: 'user',
+      content: String(m.content || ''),
+      createdAt: Number(m.createdAt) || nowMs(),
+      ...(quote ? { quote } : {}),
+      ...(runtimeMode ? { runtimeMode } : {}),
+    };
   }
   return {
     id: String(m.id || uid('m')),
@@ -1328,10 +1492,31 @@ function normalizeImportedMessage(m) {
     usage: m.usage || null,
     model: String(m.model || ''),
     error: String(m.error || ''),
+    autoUpgradeNotice: !!m.autoUpgradeNotice,
+    planCard:
+      m.planCard && typeof m.planCard === 'object' && String(m.planCard.id || '').trim()
+        ? {
+            id: String(m.planCard.id).trim(),
+            title: String(m.planCard.title || '').slice(0, 160),
+            version: Math.max(1, Number(m.planCard.version) || 1),
+          }
+        : null,
     stopped: !!m.stopped,
     streaming: false,
     createdAt: Number(m.createdAt) || nowMs(),
   };
+}
+
+export const RESPONSE_STYLES = [
+  { id: 'auto', label: '自动（推荐）', hint: '按问题复杂度自适应：简单问题简短回答，复杂任务给出清晰结构与必要细节。' },
+  { id: 'concise', label: '精简', hint: '优先给结论和最短可行步骤，少用标题与表格，适合快速问答。' },
+  { id: 'standard', label: '标准', hint: '结论先行，附必要依据、步骤与验证方式，长度适中。' },
+  { id: 'detailed', label: '详细', hint: '补充关键依据、边界条件、风险与替代方案，仍避免重复和空话。' },
+];
+
+export function normalizeResponseStyle(value) {
+  const s = String(value || '').trim().toLowerCase();
+  return RESPONSE_STYLES.some((x) => x.id === s) ? s : 'auto';
 }
 
 export function sanitizeSettings(raw) {
@@ -1359,10 +1544,12 @@ export function sanitizeSettings(raw) {
   s.enableBrowser = s.enableBrowser !== false;
   s.enableComputer = s.enableComputer !== false;
   s.enableDiagnoseFix = s.enableDiagnoseFix !== false;
+  s.enableSkills = s.enableSkills !== false;
   s.defaultPermissionMode = normalizePermissionMode(s.defaultPermissionMode, DEFAULT_PERMISSION_MODE);
   if (!isDefaultablePermissionMode(s.defaultPermissionMode)) s.defaultPermissionMode = DEFAULT_PERMISSION_MODE;
   s.rememberKeys = s.rememberKeys === true;
   s.subagentModel = String(s.subagentModel || '').trim();
+  s.responseStyle = normalizeResponseStyle(s.responseStyle);
   s.customSystemPrompt = String(s.customSystemPrompt || '').slice(0, 4000);
   s.reasoningEffort = normalizeReasoningEffort(s.reasoningEffort);
   s.bgColor = normalizeBgColor(s.bgColor);

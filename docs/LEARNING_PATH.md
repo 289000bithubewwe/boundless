@@ -1,7 +1,7 @@
 # 无界 boundlss · 学习与开发路线
 
 > 旧版本不是“过期的安装包”，而是这个项目从 0 到 1 的**四级台阶**。
-> 这篇文档把 **v1.0.0 → v1.1.0 → v1.2.0 → v1.2.1** 的真实演进过程拆成可照着读、照着改、照着做一遍的学习路线；GitHub Releases 上的旧版本会长期作为**学习版**保留，并与本文档互相链接。
+> 这篇文档把 **v1.0.0 → v1.1.0 → v1.2.0 → v1.2.1 → v1.3.0 → v1.4.0 → v1.5.0** 的真实演进过程拆成可照着读、照着改、照着做一遍的学习路线；GitHub Releases 上的旧版本会长期作为**学习版**保留，并与本文档互相链接。
 
 ---
 
@@ -14,12 +14,15 @@
 | **v1.0.0 最老学习版** | Rust x64 原生桌面智能工作台基础版 | 怎样不依赖 Electron / .NET，把「Win32 桌面壳 + WebView2 + 内嵌前端 + 本地 HTTP + HTTPS-only 代理 + 单文件自解压安装器」做成一个真能跑的本地 AI 工作台 | 先跑起来，再顺着启动入口读桌面壳与本地服务，理解“一个单 exe 是怎么装下整个应用的” |
 | **v1.1.0 学习版** | 平台工具内核 · 运行中心 · 自动审查与审计 | 为什么工具不能散落在各处直接执行：统一 **ToolDescriptor → ToolHost → 六段执行链路**，五档权限矩阵（`PermissionBroker`），任务生命周期（`JobCenter`），事件流（`EventBus` / SSE），JSONL 审计（`audit.rs`），以及前端「运行中心」 | 重点读“一个工具调用如何从模型/ToolHost/权限/审批/任务/事件/审计走完整条链路”，这是整个平台的地基 |
 | **v1.2.0 学习版** | 插件平台 2.0 · MCP 双向桥 · 检查点回滚 · OpenAPI | 怎样把“能用”的插件系统升级为**有边界的扩展平台**：清单 v2 的 `capabilities` / `contributes`、UI 插槽、安装/升级/回滚/禁用隔离、MCP 客户端与服务端、文件修改前自动检查点与一键回滚、OpenAPI 3.1 发现文档 | 重点读“扩展点设计 + 生命周期 + 状态安全”，并对照 v1.2.1 思考：哪些能力应该下沉为底层，而不是继续当插件？ |
-| **v1.2.1 当前版** | Rust 核心框架 3.1 · 多语言运行时 · 四大底层能力 · 设置中心统一管理 | 怎样把浏览器操作、电脑操作、代码诊断修复、多语言运行时**收进 Rust 底层框架**，把插件转换器变成核心服务，并让一个本地 AI 平台面对 Python / Java / C# / C++ / Go / Ruby / PHP / Node.js / Rust 等**老牌语言项目也能分析、运行、排查问题** | 重点读 `framework.rs` 与 `polyglot.rs`，再对比 v1.2.0 的插件页/插件转换器实现，理解“平台内核能力 vs 可插拔插件”的边界 |
+| **v1.5.0 当前版** | DSH 0.4 旧插件兼容桥 · 可选本地能力包 · 22 个原生工具 | 怎样在不破坏插件平台 2.0 的前提下，用一层 RPC 兼容桥接住上游旧插件的版本范围与豁免；怎样把文档转换、本地语音、求解器、中文文风体检、抓取与每日简报做成**默认离线、不自动下载模型、缺依赖明确 `NEED_SETUP`**的可选能力包，并全部纳入 ToolHost 权限链与审计 | 重点读 `dsh.rs`、`capabilities.rs`、`policy.rs` 的 `is_knowledge_tool` / 能力工具动作分层与 `test/v15.test.mjs`，理解“可选能力 = 清晰依赖探测 + 标准错误封套 + 可卸载” |
+| **v1.4.0 学习版（并入 v1.5）** | 本地知识层：长期记忆冻结快照 · 会话检索 · Plan Canvas · cron · 技能体检归档 · 评测审计 | 怎样把“记忆、计划、定时、技能治理、评测”做成零依赖本地文件层：快照冻结与变更注记、零 LLM 检索、计划版本冲突与批注阻塞、缺配置零 Token 预检、技能归档可恢复且写 ledger、append-only 评测与激活失败自动回滚 | 重点读 `knowledge.rs`、`eval.rs`、`src/knowledge.js`，理解“状态文件格式即契约、读写兼容与失败回滚同样重要” |
+| **v1.3.0 学习版** | 真 `SKILL.md` 技能通道 · 离线设计知识包 · 证据式写入门禁 | 怎样把“技能”从提示词片段做成有索引、预检、信任边界、按需读取、`/命令` 展开和上下文折叠的真正通道；怎样用离线归档内置 Apple HIG/modern-web/demolab/ECC 原文而保持上游许可；怎样用证据门禁迫使模型先读真实文件/证据再修改，同时用计数放行避免死锁 | 重点读 `skills.rs`、`packs.rs`、`design.rs`、`src/evidence-gate.js`，再对比 v1.2.1 的“技能只是提示词”模型，理解“可验证技能 + 确定性工具 + 上下文预算”的设计 |
+| **v1.2.1 学习版** | Rust 核心框架 3.1 · 多语言运行时 · 四大底层能力 · 设置中心统一管理 | 怎样把浏览器操作、电脑操作、代码诊断修复、多语言运行时**收进 Rust 底层框架**，把插件转换器变成核心服务，并让一个本地 AI 平台面对 Python / Java / C# / C++ / Go / Ruby / PHP / Node.js / Rust 等**老牌语言项目也能分析、运行、排查问题** | 重点读 `framework.rs` 与 `polyglot.rs`，再对比 v1.2.0 的插件页/插件转换器实现，理解“平台内核能力 vs 可插拔插件”的边界 |
 
 对应的 GitHub Release：
 
-- 当前最新版：[v1.2.1](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1)
-- 学习版：[v1.2.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · [v1.1.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · [v1.0.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0)
+- 当前最新版：[v1.5.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.5.0)
+- 学习版：[v1.2.1](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1) · [v1.2.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · [v1.1.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · [v1.0.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0)
 - 学习版源码分支：[learning-edition](https://github.com/289000bithubewwe/boundless/tree/learning-edition)
 
 ---
@@ -28,10 +31,10 @@
 
 ### 路线 A：第一次接触这个项目（从跑到读，约 1～2 天）
 
-1. 按第 3 节跑通当前版构建与测试，确认 74 项测试全部通过。
-2. 启动 `boundlss.exe`，亲手体验四件事：五档权限切换、设置里的「MCP 服务」与「归档对话」、运行中心的一次工具调用、多语言运行时对一个小项目的 `analyze → run → troubleshoot`。
+1. 按第 3 节跑通当前版构建与测试，确认 106 项测试全部通过。
+2. 启动 `boundlss.exe`，亲手体验五件事：插件页技能中枢卡片里的离线知识包与 `/apple-design`、尝试无证据直接写文件被门禁拦下、在首页/对话输入框左下角 `+` 选择「计划」或「目标」观察运行时绑定与内嵌计划卡片（再解绑 chip）、设置里的「MCP 服务」「归档对话」、运行中心的一次工具调用、以及调用一次可选能力状态（缺依赖返回 `NEED_SETUP` 而不是悄悄下载）。
 3. 读本文第 4 节源码地图，只追一条线：**前端发起工具调用 → Rust `/api/tools/execute` → ToolHost → PermissionBroker → JobCenter → audit**。
-4. 再按第 5 节的版本阶梯，从 v1.0.0 开始看“最早的壳”是怎么搭的，最后回到 v1.2.1 看“底层框架化”。
+4. 再按第 5 节的版本阶梯，从 v1.0.0 开始看“最早的壳”是怎么搭的，最后回到 v1.5.0 看“知识层沉淀 + 可选能力包 + 兼容桥”。
 
 ### 路线 B：按主题深挖（适合有经验的开发者）
 
@@ -47,6 +50,13 @@
 | OpenAPI 与健康巡检 | v1.2.0 | `openapi.rs`、`server.rs` 的 `/api/health` | `README.md` 本地接口表 |
 | 底层框架化 / 能力元数据 / 方法论提示词 | v1.2.1 | `framework.rs`、`server.rs` 的 `/api/framework` | `README.md` 核心框架章节 |
 | 多语言运行时与跨语言排障 | v1.2.1 | `polyglot.rs`、`tools.rs` 的 `polyglot` 描述符 | `README.md`、`docs/ARCHITECTURE.md` |
+| 真 `SKILL.md` 技能通道 / 预检 / 安全安装 | v1.3.0 | `skills.rs`、`converter.rs`、`build-src/src/agent.js` | `README.md` v1.3.0 更新要点、`docs/ARCHITECTURE.md` 8.9 |
+| 离线知识包与全文检索 | v1.3.0 | `packs.rs`、`build-src/build-packs.mjs`、`resources/packs/` | `docs/THIRD_PARTY_NOTICES.md` |
+| 证据式写入门禁 / 确定性 UI 检查 | v1.3.0 | `build-src/src/evidence-gate.js`、`design.rs`、`policy.rs` | `docs/ARCHITECTURE.md` 8.9、`test/v13.test.mjs` |
+| 长期记忆快照 / 会话检索 / 技能体检归档 | v1.4.0 | `knowledge.rs`、`src/knowledge.js` | `docs/ARCHITECTURE.md` 8.10、`test/v15.test.mjs` |
+| Plan Canvas / cron 预检 / 评测审计 | v1.4.0 | `knowledge.rs`、`eval.rs`、`src/knowledge.js` | `docs/ARCHITECTURE.md` 8.10 |
+| DSH 0.4 兼容 RPC / 版本豁免 | v1.5.0 | `dsh.rs`、`plugins.rs` | `README.md` 本地接口表、`test/v15.test.mjs` |
+| 可选本地能力包（MinerU / whisper.cpp / solver / 文风 / 简报） | v1.5.0 | `capabilities.rs`、`tools.rs`、`policy.rs` | `docs/ARCHITECTURE.md` 8.10、`test/v15.test.mjs` |
 | 插件转换器（格式识别 / CJS→ESM / 垫片 / 清单生成） | v1.2.0 → v1.2.1 | `converter.rs`、`plugins.rs` 预检 | `docs/PLUGIN_GUIDE.md` |
 | 构建、测试与发布 | 最新版 | `build-src/build-desktop.ps1`、`build-self-extract.ps1`、`test/*.mjs`、`.github/ci-release.ps1` | `docs/BUILD_AND_TEST.md` |
 
@@ -71,7 +81,7 @@ cd build-src
 npm ci
 npm run build:desktop   # 前端 bundle → 资源 → cargo release → 组装 boundlss-desktop
 npm run build:sfx       # 生成单文件自解压安装包
-npm test                # 8 个测试文件，当前基线 74 / 74 通过
+npm test                # 10 个测试文件，当前基线 106 / 106 通过
 ```
 
 ### 3.3 不进桌面也能观察内核
@@ -99,8 +109,8 @@ Invoke-RestMethod "http://127.0.0.1:$port/api/tools/catalog" -Headers @{ 'X-Boun
 
 | 测试文件 | 验证的核心契约 |
 | --- | --- |
-| `core.test.mjs` | 前端状态、归档、Markdown、SSE 解析、工具调用、GitHub、子智能体、上下文压缩、权限与备份兼容 |
-| `ui-local.test.mjs` | jsdom 加载真实桌面前端，走通设置（含 MCP 服务 / 归档对话）、对话、技能、工作区、备份、运行中心等 UI 流程 |
+| `core.test.mjs` | 前端状态、归档、Markdown、SSE 解析、工具调用、GitHub、子智能体、上下文压缩、权限与备份兼容、工作区图片多模态上下文与纯文本回退、多会话独立生成状态 |
+| `ui-local.test.mjs` | jsdom 加载真实桌面前端，走通设置（含 MCP 服务 / 归档对话）、对话、技能、工作区、备份、运行中心、图片上传/预览/持久化、后台生成中导航与并发第二会话、回到底部结构等 UI 流程 |
 | `ui-workbench.test.mjs` | 豆包工作台宿主 `postMessage` RPC 冒烟 |
 | `desktop.test.mjs` | Rust exe / SFX 二进制格式与体积、本地服务 HTTP 契约、真实 WebView2 冒烟、托盘/单实例/最小化、SFX 解压一致性 |
 | `static.test.mjs` | 静态安全不变量：CSP、无外链/内联脚本、HTTPS-only 代理、体积上限、右键菜单过滤、无旧 C# 残留 |
@@ -128,7 +138,7 @@ build-src/
 ├─ styles.css                   白色 UI 样式（主题变量 --accent* 与调色器联动）
 ├─ build.mjs                    esbuild 打包桌面版和工作台版前端
 ├─ rust/
-│  ├─ Cargo.toml / Cargo.lock   版本号（当前 1.2.1），零第三方 crate
+│  ├─ Cargo.toml / Cargo.lock   版本号（当前 1.5.0），零第三方 crate
 │  └─ src/
 │     ├─ lib.rs                 模块导出与 APP_VERSION
 │     ├─ bin/boundlss.rs        桌面主程序入口
@@ -155,7 +165,7 @@ build-src/
 │     ├─ checkpoints.rs         工作区检查点与回滚
 │     ├─ openapi.rs             OpenAPI 3.1 文档生成
 │     └─ json.rs                手写 JSON 解析 / 序列化
-├─ test/                        8 个测试文件（74 个测试点）
+├─ test/                        10 个测试文件（106 个测试点）
 └─ plugin-runtime/              8 个 DSH / Node 兼容垫片
 ```
 
@@ -163,7 +173,7 @@ build-src/
 
 ---
 
-## 5. 四段演进与开发思路
+## 5. 五段演进与开发思路
 
 ### 5.1 v1.0.0：最小可用桌面壳——先让“单 exe 工作台”站起来
 
@@ -203,7 +213,7 @@ build-src/
 
 **动手练习**：
 
-- 对照 `test/kernel.test.mjs` 的 55 格权限矩阵，自己列一张“5 档 × 11 个原生工具”的表并解释每格结论。
+- 对照 `test/kernel.test.mjs` 的 55 格权限矩阵，自己列一张“5 档 × v1.1 的 11 个原生工具”的表并解释每格结论，再补上 v1.3 的 9 个只读知识/设计工具在不同权限档下的预期。
 - 在 `tools.rs` 里追一次 `run_command` 的执行：从参数校验到 Job Object 托管、取消时杀进程树、结果封套字段。
 - 思考：为什么 `autoReview` 的复核标记必须由后端强制校验 `reviewed:true`，而不能只信前端？（答案：前端可被篡改；权限边界必须在受信任侧。）
 
@@ -245,7 +255,7 @@ build-src/
 
 ---
 
-### 5.4 v1.2.1 当前版：Rust 核心框架 3.1——把关键能力收进底层，并拥抱老牌语言
+### 5.4 v1.2.1 学习版：Rust 核心框架 3.1——把关键能力收进底层，并拥抱老牌语言
 
 **要解决的问题**：
 
@@ -286,6 +296,55 @@ build-src/
 - 打开 `framework.rs`，对照 `/api/framework` 的 JSON 输出，说明每项能力为什么同时需要 `actions` 与 `readOnlyActions`。
 - 对比 v1.2.0 的插件页截图/代码与 v1.2.1 的插件页：数一数少了哪些卡片、多了哪些元数据，并解释这一变化对权限与提示词一致性的意义。
 - 思考：如果明天要新增一项底层能力（例如“数据库操作”），按 `framework.rs` 的结构需要改哪几处？要避免哪些重复定义？
+
+### 5.5 v1.3.0：可验证的技能与设计质量——从“告诉模型”到“让模型拿出证据”
+
+**要解决的问题**：
+
+1. 旧技能的 prompt 塞在状态里，没有真实的 `SKILL.md` 文件通道、安装预检、信任边界和按需读取；大段参考资料反复进入上下文，浪费 Token。
+2. 设计类回答容易凭模型记忆讲规范，缺少可引用的 HIG / 现代 Web 规范原文和可重复执行的对比度、token、无障碍检查。
+3. 模型可能没有读取文件就凭空 `fs_write / fs_edit`，把“先看后改”停留在提示词里，无法约束。
+
+**开发思路**：
+
+1. **真技能通道（`skills.rs` + `packs.rs`）**：从内置归档或本地技能目录读取 `SKILL.md`；`preflight` 检查大小/文件数/frontmatter/必填章节/缺失引用/重名并区分 error/warning；缺失引用阻断安装；安装只复制文件到暂存目录再原子替换，明确 `trusted:false`、`executesScripts:false`，绝不执行技能脚本。`skill_list` 只给索引，`skill_read` 按需读原文（默认 40k、最大 120k），`skill_search` 全文检索。
+2. **离线知识包**：`build-packs.mjs` 把固定 commit 的 Apple HIG 原文（124 篇）、modern-web-guidance（217 篇）、demolab（4 技能）与 ECC（8 技能）原文与许可打包为 `packs.pack`，Rust `include_bytes!` 嵌入 exe；来源与许可见 `docs/THIRD_PARTY_NOTICES.md`。
+3. **确定性 UI 工具（`design.rs`）与错误封套**：`ui_contrast_check` 算 WCAG 对比度；`ui_color_tokens_lint` 扫描整个 CSS 的 token 声明与 raw color；`ui_a11y_lint` 做静态无障碍检查；`skill_doctor` 体检知识包与配置。ToolHost 失败统一带 `code/error/hint/retryable/nextAction`。
+4. **证据式写入门禁（`evidence-gate.js`）**：在 `agent.js` 执行写类工具前调用 `runEvidenceGate`；只认当前用户回合内真实成功的 `fs_read`（同路径）、`fs_list`（父目录）、`fs_search`（覆盖范围）、设计 lint（同路径）与 `diagnose/polyglot.analyze`（cwd 覆盖）证据；未命中返回 `EVIDENCE_REQUIRED` 证据卡；支持显式豁免，同一目标连续拦 3 次后带 `gateWarning` 放行，避免卡死。
+5. **上下文预算（`agent.js`）**：`expandSkillSlashCommand` 支持 `/command` 展开；`foldOlder` 在同一活跃历史后续已有 ≥2 条助手消息时，把较早的大段知识检索/读取结果折叠为短占位，需要时可重新读取。前端启动时合并内置/已安装技能目录，全部技能管理（来源分组、离线标识、启停、新建编辑删除）集中在插件页「技能中枢」的弹窗中（点击卡片图标或标题打开），卡片本身只显示摘要，不再有独立技能页。
+
+**关键文件**：`packs.rs`、`skills.rs`、`design.rs`、`evidence-gate.js`、`agent.js`、`local-fs.js`、`ui.js`、`build-src/build-packs.mjs`、`build-src/test/v13.test.mjs`。
+
+**动手练习**：
+
+- 用 `/api/skills/preflight` 检查一个包含缺失引用或脚本的 `SKILL.md` 包，解释为什么“预检通过”不等于“可信并自动执行”。
+- 不调用 `fs_read` 直接让模型写一个文件，观察证据卡；再用 `fs_list` 覆盖目录后重试，说明门禁的证据匹配规则。
+- 打开 `design.rs` 的 `color_tokens_lint`，构造一行两个 `--token` 定义的 CSS，验证它不会漏检。
+
+### 5.6 v1.4.0 / v1.5.0 当前版：本地知识层与可选能力包——从“一次性对话”到“可沉淀、可预检、可回滚”
+
+**要解决的问题**：
+
+1. 对话里的长期偏好、技能与计划散落在提示词或内存里，没有冻结快照、变更注记和零模型成本的本地检索；计划画布没有版本冲突与批注阻塞。
+2. 定时任务缺配置时仍会调用模型甚至盲目执行命令；技能越装越多却没有体检、归档与恢复账本；评测结果没有防篡改记录与激活失败回滚。
+3. 上游旧 DSH 插件版本范围不兼容时缺少兼容桥；文档转换、本地语音、求解器、中文文风与每日简报若强行绑定云服务或自动下载模型，会破坏本地与离线原则。
+
+**开发思路**：
+
+1. **零依赖知识层（`knowledge.rs` + `eval.rs`）**：`<数据根>/knowledge/` 下用 JSON 与 JSONL 保存记忆（`memory/rules/user` 三层，`WORKSPACE_WRITE` 默认 `unreviewed`，USER 级需 `explicitUserRequest`）、冻结快照 `memory/snapshots/<session>.json` 与 `changedText` 变更注记、会话同步/检索、计划画布、cron、`skill-ledger.jsonl` 与 `eval/`；写入用临时文件 + 重命名，服务端读取同时兼容 `{version,entries}` 与裸数组。
+2. **防篡改评测**：记录/决策/证据只追加不提供修改删除接口；按 SHA-256 内容寻址保存对象；配对比较按 variant×case×seed 取最新并要求样本阈值；`activate` 失败或 `forceRollback` 时自动恢复前一 `activeConfigId`。
+3. **DSH 0.4 兼容桥（`dsh.rs`）**：`/api/plugins/dsh/rpc`（及 `/api/plugins/dsh/list` 别名）提供 `listBundles / listVersionExemptions / setVersionExemption / listVersions / updateBundle`，统一 `{ ok, value }` 或 `{ ok:false, error:{ code, message } }` 封套，保留 `/api/plugins/*` 的本机头 + POST 守卫。
+4. **可选本地能力包（`capabilities.rs`）**：默认离线、可卸载、不自动下载模型；`/api/capabilities/status` 暴露 `document / speech / solver / writing_voice / daily_brief` 状态与中文安装提示；`http_fetch` 只允许公开 http/https 且通过本机 curl 参数数组受控拉取，无 shell/自定义头/密钥；`daily_brief` 同批与跨日去重、按分数排序并按配额截断；`transcribe_audio` 仅本机 whisper.cpp，读取结果后再清理临时目录，缺二进制或 `ggml-*.bin` 返回 `NEED_SETUP`；`document_convert` 仅 MinerU 4.x，禁用遥测与自动下载。
+5. **统一权限与审计**：新工具全部注册进 `tools.rs` 的 22 个原生描述符；`policy.rs` 把 `http_fetch` 归为只读知识工具，`transcribe_audio` / `daily_brief` 的 `status` 只读、写入动作要求 `workspaceWrite / fullAccess / autoReview`；前端不再把知识层做成设置页大面板，而是由输入框左下角 `+` 菜单的「计划 / 目标」在运行时发送（`runtimeModeInstruction` + `autoBindPlanFromTurn` 绑定会话，`agent.js` 注入目标与已绑定计划 ID），记忆每回合自动冻结；能力卡等管理渲染保留为内部辅助函数，不在主导航暴露；不把“未安装”包装成错误。
+
+**关键文件**：`knowledge.rs`、`eval.rs`、`dsh.rs`、`capabilities.rs`、`server.rs`、`tools.rs`、`policy.rs`、`src/knowledge.js`、`src/local-fs.js`、`src/permissions.js`、`test/v15.test.mjs`。
+
+**动手练习**：
+
+- 写入一条 `memory` 记忆并创建冻结快照，再修改同一记忆后重新读取快照，解释为什么 `text` 不变而 `changedText` 出现新增/更新/归档行；`refresh:true` 做了什么？
+- 创建一个缺模型或技能的 cron 任务，观察 `blocked_config` 与 `claim` 的 `llmCalls:0`；再补全配置并 `run-now`，说明为什么“缺配置只提醒一次”比反复失败更省 Token。
+- 调用 `activate` 时故意让其失败，检查 `state.json` 的 `activeConfigId` 是否保持原值，并对照 `decisions.jsonl` 解释回滚证据链。
+- 用 `capabilities/status` 查看本机五个模块的就绪状态，说明为什么 `NEED_SETUP` 属于正常能力探测而不是崩溃。
 
 ---
 
@@ -330,6 +389,13 @@ build-src/
 - [ ] v1.2.1：四项底层能力分别对应哪个 `.rs` 文件？`coreServices` 里有什么？为什么 `polyglot` 不占插件统计？
 - [ ] v1.2.1：`polyglot` 的 `analyze` 依靠哪些项目文件识别语言与命令？为什么不能只靠模型记忆？
 - [ ] v1.2.1：MCP 服务与归档对话为什么放在「设置」而不是插件页/侧栏底部？
+- [ ] v1.3.0：技能预检的哪些检查是阻断错误？为什么 `install_skill` 明确 `executesScripts:false`？
+- [ ] v1.3.0：证据式写入门禁认哪些真实工具记录？为什么 `fs_list` 可覆盖新文件、失败读取却不算证据？
+- [ ] v1.3.0：`foldOlder` 为什么只折叠较早的大段参考资料而不是最近一次读取？`skill_doctor` 的 `NEED_SETUP` 为什么不让整体体检失败？
+- [ ] v1.4.0：长期记忆冻结快照为什么在会话中继续修改时保持正文不变、只把变化写入 `changedText`？`USER` 级记忆为什么必须显式确认？
+- [ ] v1.4.0：`cron claim` 为什么能保证 `llmCalls:0`？Plan Canvas 的 `expectedVersion` 与 `verdict` 清空规则分别防什么问题？
+- [ ] v1.5.0：DSH 兼容 RPC 为什么保留 POST + 本机头而不做 GET 直读？`http_fetch` 为什么不允许自定义请求头与内嵌凭据 URL？`transcribe_audio` 为什么必须先读临时结果再清理目录？
+- [ ] v1.5.0：可选本地能力包为什么要求“默认离线、不自动下载模型、缺依赖返回 `NEED_SETUP`”？`daily_brief` 的同批去重与跨日去重分别解决什么？
 
 ---
 
@@ -354,7 +420,7 @@ build-src/
 
 ## 9. 常见误区
 
-- **“旧版只是功能少，没什么可学”**：错。v1.0.0 的桌面壳与 SFX、v1.1.0 的工具内核、v1.2.0 的插件生命周期与检查点，都是 v1.2.1 仍在使用的骨架；跳过旧版直接读最新版，容易只看到结果、看不懂为什么这样分层。
+- **“旧版只是功能少，没什么可学”**：错。v1.0.0 的桌面壳与 SFX、v1.1.0 的工具内核、v1.2.0 的插件生命周期与检查点，都是 v1.5.0 仍在使用的骨架；跳过旧版直接读最新版，容易只看到结果、看不懂为什么这样分层。
 - **“Rust 小众，所以平台只能服务 Rust”**：错。boundlss 自己的底层是 Rust，但 `polyglot.rs` 正是为 Python / Java / C# / C/C++ / Go / Ruby / PHP / Node.js 等老牌语言项目提供探测、分析、运行与排障的桥；AI 不需要“重写项目”，平台负责把真实工具链和命令组织起来。
 - **“插件越多越好，底层能力也做成插件更灵活”**：错。基础设施能力如果做成可禁用插件，权限、提示词、审计和生命周期会被拆散；平台自带能力进底层框架，第三方业务扩展才走插件。
 - **“只要前端禁用按钮就安全了”**：错。权限判定必须在 Rust 侧；前端只负责体验与确认，任何本地接口都要有本地头与同源校验。
@@ -369,6 +435,9 @@ boundlss 的每个学习版都保留了当时完整可运行的源码、可下�
 - **v1.0.0** 教你“怎么把一个本地 AI 工作台装进一个原生 exe”；
 - **v1.1.0** 教你“怎么让所有工具在同一套权限、任务与审计体系里运行”；
 - **v1.2.0** 教你“怎么设计可扩展、可回滚、可被外部发现的插件平台”；
-- **v1.2.1** 教你“怎么把关键能力收进底层框架，并让平台真正服务多语言项目”。
+- **v1.2.1** 教你“怎么把关键能力收进底层框架，并让平台真正服务多语言项目”；
+- **v1.3.0** 教你“怎么把技能做成有信任边界和预检的真实文件通道，并用证据门禁与确定性工具让模型的设计和修改可验证”；
+- **v1.4.0** 教你“怎么用零依赖本地文件层沉淀长期记忆、计划画布、定时预检、技能治理与可回滚的评测审计”；
+- **v1.5.0** 教你“怎么用兼容 RPC 接住上游旧插件，并把文档转换、本地语音、求解器、文风与每日简报做成默认离线、缺依赖透明、统一走权限链的可选能力包”。
 
 读完、跑完、改完，再回到最新版对照差异，你会得到的不是一份 API 记忆，而是一套能迁移到其他本地 AI / 桌面工具 / 自动化平台上的工程方法。

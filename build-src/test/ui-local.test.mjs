@@ -213,10 +213,11 @@ test('local UI: boot, navigate, settings custom provider test/save, chat SSE, lo
     assert.equal(app.snapshot().app, 'boundlss');
     assert.equal(app.snapshot().settings.rememberKeys, true);
 
-    // navigation through views
+    // navigation through views (技能功能已并入插件页「技能中枢」，侧栏不再有独立技能入口)
+    assert.equal(app.q('.side-nav [data-action="go-view"][data-view="skills"]'), null, 'standalone skills nav removed');
     for (const [view, actionSel, selector] of [
       ['github', '.side-nav [data-action="go-view"][data-view="github"]', '.gh-searchbar'],
-      ['skills', '.side-nav [data-action="go-view"][data-view="skills"]', '.entity-card'],
+      ['plugins', '.side-nav [data-action="go-view"][data-view="plugins"]', '.native-plugin-card[data-native-plugin="skills"]'],
       ['subagents', '.side-nav [data-action="go-view"][data-view="subagents"]', '.dispatch-card'],
       ['tasks', '.side-nav [data-action="go-view"][data-view="tasks"]', '.qt-card'],
       ['workspace', '.workspace-list [data-action="open-workspace"]', '.workspace-layout'],
@@ -225,6 +226,7 @@ test('local UI: boot, navigate, settings custom provider test/save, chat SSE, lo
       await app.wait(() => app.q('.app').classList.contains(`view-${view}`), `view ${view}`);
       assert.ok(app.q(selector), `${view} selector ${selector}`);
     }
+    assert.equal(app.q('.plugins-view .skills-hub-panel'), null, 'skill management panel hidden from inline plugin card');
     app.click('.brand[data-action="go-home"]');
     await app.wait(() => app.q('.app').classList.contains('view-home'), 'back home');
 
@@ -443,19 +445,22 @@ test('local UI: skill/quick-task CRUD, slash menu, workspace create/save, file u
   });
   const app = await bootLocal({ fetchHandler: router.fn });
   try {
-    // skill create
-    app.click('.side-nav [data-action="go-view"][data-view="skills"]');
-    await app.wait(() => app.q('.view-page'), 'skills view');
-    app.click('.page-head [data-action="skill-new"]');
+    // skill create (skill management is hidden in 技能中枢 modal; plugin card keeps only its summary)
+    app.click('.side-nav [data-action="go-view"][data-view="plugins"]');
+    await app.wait(() => app.q('.view-plugins .native-plugin-card[data-native-plugin="skills"]'), 'skill hub card in plugins view');
+    assert.equal(app.q('.view-plugins .skills-hub-panel'), null, 'skill management panel not inline on plugin page');
+    app.click('.native-plugin-card[data-native-plugin="skills"] [data-action="skills-hub-open"]');
+    await app.wait(() => app.q('.skills-hub-modal .skills-hub-panel'), 'skills hub modal opens');
+    app.click('.skills-hub-modal [data-action="skill-new"]');
     await app.wait(() => app.q('#skill-name'), 'skill modal');
     app.input('#skill-name', '发布说明');
     app.input('[data-input="skill"][data-field="command"]', 'release-notes');
     app.input('[data-input="skill"][data-field="description"]', '根据变更生成发布说明');
     app.input('[data-input="skill"][data-field="prompt"]', '请根据以下变更生成发布说明：\n');
     app.click('[data-action="skill-save"]');
-    await app.wait(() => !app.q('.modal-overlay') && app.qa('.entity-card').some((c) => c.textContent.includes('发布说明') && c.textContent.includes('/release-notes')), 'skill card created');
+    await app.wait(() => !app.q('#skill-name') && app.qa('.skills-hub-modal .entity-card').some((c) => c.textContent.includes('发布说明') && c.textContent.includes('/release-notes')), 'skill card created and hub modal restored');
     // skill invalid duplicate command rejected
-    app.click('.page-head [data-action="skill-new"]');
+    app.click('.skills-hub-modal [data-action="skill-new"]');
     await app.wait(() => app.q('#skill-name'), 'skill modal 2');
     app.input('#skill-name', '重复');
     app.input('[data-input="skill"][data-field="command"]', '/release-notes');
@@ -518,32 +523,65 @@ test('local UI: skill/quick-task CRUD, slash menu, workspace create/save, file u
     app.click('[data-action="workspace-save"]');
     await app.wait(() => app.text().includes('工作区已保存'), 'workspace saved toast');
 
+    // visual upload dropzone is a single clickable button with Doubao-style copy
+    const uploadZone = app.q('#workspace-dropzone');
+    assert.ok(uploadZone && uploadZone.tagName === 'BUTTON', 'workspace dropzone is a clickable button');
+    assert.equal(uploadZone.dataset.action, 'attach-workspace-file', 'dropzone triggers the native file picker');
+    assert.ok(uploadZone.textContent.includes('上传文件或图片'), 'dropzone has visual upload title');
+    assert.ok(uploadZone.querySelector('.upload-chips'), 'dropzone shows supported file/image chips');
+
     // upload text file through #file-input
     const file = new app.win.File(['# 调研笔记\nboundlss 文件注入测试'], 'notes.md', { type: 'text/markdown' });
     const fileInput = app.q('#file-input');
+    assert.ok(fileInput.getAttribute('accept').includes('.png'), 'file picker accepts png images');
+    assert.ok(fileInput.getAttribute('accept').includes('image/jpeg'), 'file picker accepts jpeg images');
     Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
     fileInput.dispatchEvent(new app.win.Event('change', { bubbles: true }));
     await app.wait(() => app.q('.file-item') && app.q('.file-item').textContent.includes('notes.md'), 'file uploaded');
-    assert.ok(app.text().includes('1 个文件'));
+    assert.ok(app.text().includes('1 个文件'), 'workspace counts text upload');
+    // upload image through #file-input
+    const pngBytes = Uint8Array.from(
+      atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='),
+      (c) => c.charCodeAt(0),
+    );
+    const img = new app.win.File([pngBytes], '参考图.png', { type: 'image/png' });
+    const fiImg = app.q('#file-input');
+    Object.defineProperty(fiImg, 'files', { value: [img], configurable: true });
+    fiImg.dispatchEvent(new app.win.Event('change', { bubbles: true }));
+    await app.wait(() => app.q('.file-item.is-image') && app.q('.file-item.is-image').textContent.includes('参考图.png'), 'image uploaded');
+    assert.ok(app.q('.file-item.is-image .file-thumb'), 'image file shows thumbnail');
+    assert.ok(app.q('.file-item.is-image .file-image-preview img'), 'image file has preview image');
+    assert.ok(app.text().includes('图片'), 'image metadata shown');
+    assert.ok(app.text().includes('2 个文件'), 'workspace counts text and image uploads');
     // unsupported binary file rejected
-    const bin = new app.win.File([new Uint8Array([1, 2, 3])], 'image.png', { type: 'image/png' });
+    const bin = new app.win.File([new Uint8Array([1, 2, 3])], 'archive.zip', { type: 'application/zip' });
     const fi2 = app.q('#file-input');
     Object.defineProperty(fi2, 'files', { value: [bin], configurable: true });
     fi2.dispatchEvent(new app.win.Event('change', { bubbles: true }));
     await app.wait(() => app.text().includes('不支持的文件类型'), 'unsupported file warning');
-    assert.equal(app.qa('.file-item').length, 1);
+    assert.equal(app.qa('.file-item').length, 2);
 
-    // snapshot holds file content & skill & quick task after debounce
+    // snapshot holds file content & image data & skill & quick task after debounce
     await app.wait(() => {
       const s = app.snapshot();
       if (!s) return false;
       const ws = s.workspaces.find((w) => w.name === '研究与资料');
-      return ws && ws.folderPath === 'D:\\Projects\\research' && ws.folderName === 'research' && (ws.files || []).some((f) => f.name === 'notes.md' && f.content.includes('boundlss 文件注入测试')) && ws.instructions.includes('引用工作区资料') && s.skills.some((k) => k.command === 'release-notes') && s.quickTasks.some((q) => q.title === '竞品分析');
-    }, 'workspace/file/skills persisted');
+      return (
+        ws &&
+        ws.folderPath === 'D:\\Projects\\research' &&
+        ws.folderName === 'research' &&
+        (ws.files || []).some((f) => f.name === 'notes.md' && f.content.includes('boundlss 文件注入测试')) &&
+        (ws.files || []).some((f) => f.name === '参考图.png' && f.kind === 'image' && String(f.dataUrl).startsWith('data:image/png;base64,')) &&
+        ws.instructions.includes('引用工作区资料') &&
+        s.skills.some((k) => k.command === 'release-notes') &&
+        s.quickTasks.some((q) => q.title === '竞品分析')
+      );
+    }, 'workspace/file/image/skills persisted');
 
-    // remove file
-    const removeBtn = app.q('.file-item [data-action="remove-workspace-file"]');
-    removeBtn.click();
+    // remove files
+    app.click('.file-item.is-image [data-action="remove-workspace-file"]');
+    await app.wait(() => !app.q('.file-item.is-image') && app.q('.file-item'), 'image removed');
+    app.q('.file-item [data-action="remove-workspace-file"]').click();
     await app.wait(() => !app.q('.file-item'), 'file removed');
     assert.ok(app.text().includes('还没有资料文件'));
 
@@ -558,14 +596,16 @@ test('local UI: skill/quick-task CRUD, slash menu, workspace create/save, file u
     await app.wait(() => !app.text().includes('研究与资料') && app.q('.app').classList.contains('view-home'), 'workspace deleted from sidebar');
     assert.equal(app.qa('.workspace-list .ws-group').length, 1, 'at least one workspace remains');
 
-    // delete custom skill via confirm
-    app.click('.side-nav [data-action="go-view"][data-view="skills"]');
-    await app.wait(() => app.qa('.entity-card').some((c) => c.textContent.includes('发布说明')), 'skills view again');
-    const skillCard = app.qa('.entity-card').find((c) => c.textContent.includes('发布说明'));
+    // delete custom skill via confirm (inside hidden 技能中枢管理弹窗)
+    app.click('.side-nav [data-action="go-view"][data-view="plugins"]');
+    await app.wait(() => app.q('.view-plugins .native-plugin-card[data-native-plugin="skills"]'), 'plugins view again');
+    app.click('.native-plugin-card[data-native-plugin="skills"] [data-action="skills-hub-open"]');
+    await app.wait(() => app.qa('.skills-hub-modal .entity-card').some((c) => c.textContent.includes('发布说明')), 'skills hub modal again');
+    const skillCard = app.qa('.skills-hub-modal .entity-card').find((c) => c.textContent.includes('发布说明'));
     skillCard.querySelector('[data-action="skill-delete-confirm"]').click();
     await app.wait(() => app.q('.modal-overlay[data-overlay="confirm"]'), 'skill delete confirm');
     app.click('[data-action="confirm-ok"]');
-    await app.wait(() => !app.qa('.entity-card').some((c) => c.textContent.includes('发布说明')), 'skill deleted');
+    await app.wait(() => app.q('.skills-hub-modal') && !app.qa('.skills-hub-modal .entity-card').some((c) => c.textContent.includes('发布说明')), 'skill deleted and hub modal restored');
     assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
   } finally {
     app.dom.window.close();
@@ -943,6 +983,96 @@ test('local UI: stop generation and regenerate last reply', async () => {
       const sess = s?.sessions?.[s.activeSessionId];
       return sess && sess.messages.length === 2 && sess.messages[1].content.includes('重新生成的完整回复');
     }, 'regenerated content persisted');
+    assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
+  } finally {
+    app.dom.window.close();
+  }
+});
+
+test('local UI: generation keeps running in background while navigating and starting another chat', async () => {
+  const router = makeRouter();
+  let firstAborted = false;
+  router.add(async (url, init) => {
+    if (url.startsWith('/api/proxy?target=')) {
+      const target = decodeURIComponent(url.split('target=')[1]);
+      if (target.endsWith('/models')) return json({ data: [{ id: 'mock-model' }] });
+      if (target.endsWith('/chat/completions')) {
+        const body = JSON.parse(init.body || '{}');
+        const lastUser = [...(body.messages || [])].reverse().find((m) => m.role === 'user');
+        const text = typeof lastUser?.content === 'string' ? lastUser.content : '';
+        if (text.includes('第一个任务')) {
+          return await new Promise((resolve, reject) => {
+            const abort = () => {
+              firstAborted = true;
+              const e = new Error('The operation was aborted');
+              e.name = 'AbortError';
+              reject(e);
+            };
+            if (init.signal?.aborted) abort();
+            else init.signal?.addEventListener('abort', abort, { once: true });
+          });
+        }
+        return sse([
+          { choices: [{ delta: { content: '第二个任务完成' } }] },
+          { choices: [], usage: { prompt_tokens: 8, completion_tokens: 5 } },
+        ]);
+      }
+    }
+    return null;
+  });
+  const app = await bootLocal({ fetchHandler: router.fn });
+  try {
+    app.click('.home-top [data-action="open-settings"]');
+    await app.wait(() => app.q('#settings-panel'), 'settings open');
+    const customRadio = app.q('input[data-change="settings-provider"][value="custom"]');
+    customRadio.checked = true;
+    customRadio.dispatchEvent(new app.win.Event('change', { bubbles: true }));
+    await app.wait(() => app.q('input[data-field="baseUrl"]') && !app.q('input[data-field="baseUrl"]').hasAttribute('readonly'), 'custom editable');
+    app.input('input[data-field="apiKey"]', 'sk-bg-test');
+    app.input('input[data-field="baseUrl"]', 'https://mock.example.com/v1');
+    app.input('input[data-field="model"]', 'mock-model');
+    app.click('[data-action="settings-save"]');
+    await app.wait(() => !app.q('#settings-panel'), 'settings saved');
+
+    app.input('#composer-input', '第一个任务');
+    app.click('[data-action="hero-send"]');
+    await app.wait(() => app.q('.app').classList.contains('view-chat') && app.q('[data-action="stop-generation"]') && app.q('.msg-assistant.is-streaming'), 'first chat generating');
+    assert.equal(app.qa('.session-row.is-running').length, 1, 'running indicator appears on session row');
+
+    // Settings can open while generation continues; no blocking toast.
+    app.click('.chat-top [data-action="open-settings"]');
+    await app.wait(() => app.q('#settings-panel'), 'settings open during generation');
+    assert.ok(app.q('.session-row.is-running'), 'background running marker remains under settings modal');
+    app.click('.settings-modal [data-action="modal-close"]');
+    await app.wait(() => !app.q('#settings-panel'), 'settings closed');
+
+    // Home navigation and new chat are not locked while background generation runs.
+    app.click('.brand[data-action="go-home"]');
+    await app.wait(() => app.q('.app').classList.contains('view-home'), 'return home while generating');
+    assert.ok(app.q('.session-row.is-running'), 'background running marker remains in sidebar');
+    app.click('.new-chat-btn[data-action="new-session"]');
+    await app.wait(() => app.q('.mode-select-modal'), 'mode select available while generating');
+    app.click('.new-session-mode[data-mode="office"]');
+    await app.wait(() => app.q('.app').classList.contains('view-chat') && app.q('.crumb-title')?.textContent.includes('新会话'), 'second chat opened');
+    assert.equal(app.q('.msg-assistant.is-streaming'), null, 'new chat does not inherit streaming UI');
+    assert.equal(app.q('[data-action="stop-generation"]'), null, 'other chat shows send instead of stop');
+    assert.ok(app.q('[data-action="chat-send"]'), 'send available in non-generating session');
+    assert.ok(app.q('.session-row.is-running'), 'first session still generating in background');
+
+    // Send a second prompt while the first session is still generating.
+    app.input('#composer-input', '第二个任务');
+    app.click('[data-action="chat-send"]');
+    await app.wait(() => app.text().includes('第二个任务完成') && !app.q('.msg-assistant.is-streaming'), 'second chat completes concurrently');
+    assert.equal(firstAborted, false, 'first run did not abort');
+    assert.ok(app.q('.session-row.is-running'), 'first session still marked running');
+
+    // Switch back to the background session, see live output and stop it.
+    app.click('.session-row.is-running');
+    await app.wait(() => app.q('.msg-user')?.textContent.includes('第一个任务') && app.q('[data-action="stop-generation"]') && app.q('.msg-assistant.is-streaming'), 'background session resumes streaming view');
+    app.click('[data-action="stop-generation"]');
+    await app.wait(() => app.q('.msg-stopped') && app.q('[data-action="chat-send"]'), 'background session stopped');
+    assert.equal(firstAborted, true, 'first run aborted on stop');
+    assert.ok(!app.qa('.toast').some((t) => t.textContent.includes('请先停止当前回复再切换')), 'no navigation blocking toast shown');
     assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
   } finally {
     app.dom.window.close();
@@ -2325,5 +2455,378 @@ test('local UI: archive conversations (settings archive tab, sidebar hide, read-
     assert.equal(app2.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app2.errors.join('\n'));
   } finally {
     app2.dom.window.close();
+  }
+});
+
+test('local UI: assistant process summary, copy feedback, continue generation and response style setting', async () => {
+  const router = makeRouter();
+  const chatBodies = [];
+  router.add(async (url, init) => {
+    if (url.startsWith('/api/proxy?target=')) {
+      const target = decodeURIComponent(url.split('target=')[1]);
+      if (target.endsWith('/models')) return json({ data: [{ id: 'msg-model' }] });
+      if (target.endsWith('/chat/completions')) {
+        chatBodies.push(JSON.parse(init.body));
+        return sse([
+          { choices: [{ delta: { content: '续写完成。' } }] },
+          { choices: [], usage: { prompt_tokens: 9, completion_tokens: 4 } },
+        ]);
+      }
+    }
+    return null;
+  });
+  const partial = '## 结论\n\n| 项目 | 状态 |\n| --- | --- |\n| A | 正常 |\n\n下一步：\n\n- 检查配置\n- [x] 已备份';
+  const saved = {
+    app: 'boundlss',
+    activeWorkspaceId: 'ws-msg',
+    workspaces: [{ id: 'ws-msg', name: '回复测试区', files: [], instructions: '', createdAt: 1, updatedAt: 1 }],
+    activeSessionId: 's-msg',
+    sessions: {
+      's-msg': {
+        id: 's-msg',
+        workspaceId: 'ws-msg',
+        title: '回复展示测试',
+        createdAt: 1,
+        updatedAt: 2,
+        messages: [
+          { id: 'u1', type: 'user', content: '帮我分析一下', createdAt: 1 },
+          {
+            id: 'a1', type: 'assistant', content: partial, reasoning: '先看约束，再给结论。',
+            toolEvents: [{ id: 't1', callId: 'c1', name: 'fs_read', args: { path: 'app.js' }, status: 'done', resultText: 'const ok = true;', startedAt: 10, finishedAt: 120 }],
+            usage: { prompt: 12, completion: 8, total: 20 }, model: 'msg-model', stopped: true, error: '', createdAt: 2,
+          },
+        ],
+      },
+    },
+    settings: {
+      provider: 'custom',
+      baseUrl: 'https://msg.example.com/v1',
+      apiKey: 'sk-msg-test',
+      model: 'msg-model',
+      rememberKeys: true,
+      responseStyle: 'auto',
+      modelCatalog: [],
+      modelCatalogAt: 0,
+      modelCatalogKey: '',
+      reasoningEffort: 'auto',
+    },
+  };
+  const app = await bootLocal({ storage: { 'boundlss.state.v1': JSON.stringify(saved) }, fetchHandler: router.fn });
+  try {
+    const copied = [];
+    Object.defineProperty(app.win.navigator, 'clipboard', {
+      value: { writeText: async (text) => { copied.push(String(text)); } },
+      configurable: true,
+    });
+    assert.ok(app.q('.msg-assistant .msg-content table.md-table'), 'table markdown rendered');
+    assert.ok(app.q('.msg-assistant .msg-content input.md-task-check'), 'task checkbox rendered');
+    assert.ok(app.q('.msg-assistant .process-block'), 'process block rendered');
+    assert.equal(app.q('.msg-assistant .process-block').hasAttribute('open'), false, 'finished process block collapses by default');
+    assert.ok(app.q('.msg-assistant .process-summary').textContent.includes('调用 1 个工具'));
+    assert.ok(app.q('.msg-assistant .reasoning-body').textContent.includes('先看约束'));
+    assert.ok(app.q('.msg-assistant .tool-card') && !app.q('.msg-assistant .tool-card').hasAttribute('open'), 'finished tool card starts collapsed');
+    assert.ok(app.q('.msg-assistant [data-action="continue-last"]'), 'stopped reply offers continue action');
+    assert.ok(app.q('.msg-user [data-action="copy-msg"]'), 'user message offers copy action');
+    assert.ok(app.q('.scroll-bottom-btn') && app.q('.scroll-bottom-btn').hidden, 'scroll-to-bottom button starts hidden');
+    assert.ok(app.q('.chat-stage > .chat-main#chat-scroll'), 'chat scroll area sits inside chat-stage');
+    assert.ok(app.q('.chat-stage > .scroll-bottom-btn'), 'scroll-to-bottom button is anchored inside chat-stage');
+    assert.ok(app.q('.scroll-bottom-btn .scroll-bottom-ic'), 'scroll-to-bottom button has integrated icon badge');
+
+    // Copy feedback updates the button in place.
+    const copyBtn = app.q('.msg-assistant [data-action="copy-msg"]');
+    app.click(copyBtn);
+    await app.wait(() => copied.length === 1, 'assistant markdown copied');
+    assert.equal(copied[0], partial);
+    await app.wait(() => app.q('.msg-assistant [data-action="copy-msg"]').classList.contains('is-copied'), 'copy feedback class');
+    assert.equal(app.q('.msg-assistant [data-action="copy-msg"] span').textContent, '已复制');
+    assert.ok(app.text().includes('已复制回复内容'));
+
+    // Continue generation resumes the same assistant message instead of creating a new turn.
+    app.click('[data-action="continue-last"]');
+    await app.wait(() => app.q('.msg-assistant .msg-content')?.textContent.includes('续写完成。') && !app.q('.msg-assistant.is-streaming'), 'continued reply done');
+    assert.equal(app.qa('.msg-user').length, 1, 'continuation adds no new user bubble');
+    assert.equal(app.qa('.msg-assistant').length, 1, 'continuation reuses the assistant bubble');
+    assert.equal(app.q('.msg-stopped'), null, 'stopped notice cleared after continuation');
+    assert.equal(app.q('[data-action="continue-last"]'), null, 'continue action disappears after completion');
+    assert.equal(chatBodies.length, 1);
+    const sent = chatBodies[0].messages;
+    assert.equal(sent[sent.length - 1].role, 'user');
+    assert.match(sent[sent.length - 1].content, /从已生成内容的断点处继续回答/);
+    await app.wait(() => {
+      const snap = app.snapshot();
+      const sess = snap?.sessions?.[snap.activeSessionId];
+      return sess?.messages?.length === 2 && sess.messages[1].content.includes('续写完成。') && sess.messages[1].stopped === false;
+    }, 'continued reply persisted on the same message');
+
+    // Response style setting is editable and persisted.
+    app.click('.conn-card[data-action="open-settings"]');
+    await app.wait(() => app.q('.settings-modal'), 'settings open');
+    app.click('.settings-nav-item[data-tab="generation"]');
+    await app.wait(() => app.q('select[data-field="responseStyle"]'), 'response style select visible');
+    const styleSel = app.q('select[data-field="responseStyle"]');
+    styleSel.value = 'detailed';
+    styleSel.dispatchEvent(new app.win.Event('change', { bubbles: true }));
+    app.click('[data-action="settings-save"]');
+    await app.wait(() => !app.q('.settings-modal'), 'settings saved');
+    await app.wait(() => app.snapshot()?.settings?.responseStyle === 'detailed', 'response style persisted');
+    assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
+  } finally {
+    app.dom.window.close();
+  }
+});
+
+test('local UI: unbound workspace tool card offers a direct folder setup action', async () => {
+  const router = makeRouter();
+  router.add(async (url) => {
+    if (url.startsWith('/api/proxy?target=')) {
+      const target = decodeURIComponent(url.split('target=')[1]);
+      if (target.endsWith('/models')) return json({ data: [{ id: 'setup-model' }] });
+    }
+    return null;
+  });
+  const saved = {
+    app: 'boundlss',
+    activeWorkspaceId: 'ws-empty',
+    workspaces: [{ id: 'ws-empty', name: '默认工作区', description: '', files: [], instructions: '', folderPath: '', folderName: '', createdAt: 1, updatedAt: 1 }],
+    activeSessionId: 's-setup',
+    sessions: {
+      's-setup': {
+        id: 's-setup', workspaceId: 'ws-empty', title: '列出目录', mode: 'code', permissionMode: 'readOnly', createdAt: 1, updatedAt: 2,
+        messages: [
+          { id: 'su1', type: 'user', content: '列出当前工作区目录', createdAt: 1 },
+          {
+            id: 'sa1', type: 'assistant', content: '当前工作区还没有绑定本地文件夹，请先在「工作区」中选择一个文件夹。', reasoning: '', createdAt: 2, model: 'setup-model',
+            toolEvents: [
+              {
+                id: 'te-setup', name: 'fs_list', args: {}, status: 'error', startedAt: 1, finishedAt: 2,
+                error: '当前工作区尚未绑定本地文件夹：请在「工作区 → 本地文件夹」选择一个文件夹，或传入绝对路径后再试。',
+                result: { kind: 'workspace-required', message: '当前工作区尚未绑定本地文件夹', action: 'open-workspace-folder' },
+              },
+              {
+                id: 'te-legacy', name: 'fs_list', args: {}, status: 'error', startedAt: 3, finishedAt: 4,
+                error: '未指定目录，且当前工作区没有设置本地文件夹。',
+                result: { kind: 'error', message: '未指定目录，且当前工作区没有设置本地文件夹。' },
+              },
+            ],
+          },
+        ],
+      },
+    },
+    settings: {
+      provider: 'custom', baseUrl: 'https://setup.example.com/v1', apiKey: 'sk-setup-test', model: 'setup-model',
+      rememberKeys: true, responseStyle: 'auto', modelCatalog: [], modelCatalogAt: 0, modelCatalogKey: '',
+    },
+  };
+  const app = await bootLocal({ storage: { 'boundlss.state.v1': JSON.stringify(saved) }, fetchHandler: router.fn });
+  try {
+    assert.equal(app.qa('.tool-card.status-setup').length, 2, 'both new and historical workspace-required failures render as setup cards');
+    const card = app.q('.tool-card.status-setup');
+    assert.ok(card, 'workspace-required tool event renders as setup card, not red failure');
+    assert.equal(card.getAttribute('data-tool-status'), 'setup');
+    assert.ok(card.hasAttribute('open'), 'setup card is expanded');
+    assert.ok(card.querySelector('.tool-status').textContent.includes('需要设置'));
+    assert.equal(card.querySelector('.error-inline'), null, 'raw failure box is replaced by guided setup hint');
+    assert.ok(card.textContent.includes('还没有绑定本地文件夹'));
+    const btn = card.querySelector('[data-action="open-workspace-folder"]');
+    assert.ok(btn && btn.textContent.includes('去设置'));
+    app.click(btn);
+    await app.wait(() => app.q('.ws-detail [data-input="workspace"][data-field="folderPath"]'), 'setup action opens workspace page');
+    await app.wait(() => app.dom.window.document.activeElement === app.q('.ws-detail [data-input="workspace"][data-field="folderPath"]'), 'folder input receives focus');
+    assert.equal(app.q('.ws-detail [data-input="workspace"][data-field="folderPath"]').value, '');
+    assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
+  } finally {
+    app.dom.window.close();
+  }
+});
+
+test('local UI: friendly error card and plugin auto-upgrade notice card', async () => {
+  const router = makeRouter();
+  router.add(async (url) => {
+    if (url.startsWith('/api/proxy?target=')) {
+      const target = decodeURIComponent(url.split('target=')[1]);
+      if (target.endsWith('/models')) return json({ data: [{ id: 'notice-model' }] });
+    }
+    return null;
+  });
+  const saved = {
+    app: 'boundlss',
+    activeWorkspaceId: 'ws-notice',
+    workspaces: [{ id: 'ws-notice', name: '通知测试区', files: [], instructions: '', createdAt: 1, updatedAt: 1 }],
+    activeSessionId: 's-error',
+    sessions: {
+      's-error': {
+        id: 's-error', workspaceId: 'ws-notice', title: '错误提示', createdAt: 1, updatedAt: 2,
+        messages: [
+          { id: 'eu1', type: 'user', content: '测试错误', createdAt: 1 },
+          { id: 'ea1', type: 'assistant', content: '', reasoning: '', toolEvents: [], error: '401 unauthorized: invalid api key', stopped: false, createdAt: 2, model: 'notice-model' },
+        ],
+      },
+      's-notice': {
+        id: 's-notice', workspaceId: 'ws-notice', title: '自动升级通知', createdAt: 3, updatedAt: 4,
+        messages: [
+          { id: 'nu1', type: 'user', content: '升级插件', createdAt: 3 },
+          { id: 'na1', type: 'assistant', content: '已完成插件 **HTTPS 查询** 的自动升级，预检通过并已重新加载。', autoUpgradeNotice: true, createdAt: 4, model: 'notice-model' },
+        ],
+      },
+    },
+    settings: {
+      provider: 'custom', baseUrl: 'https://notice.example.com/v1', apiKey: 'sk-notice-test', model: 'notice-model',
+      rememberKeys: true, responseStyle: 'auto', modelCatalog: [], modelCatalogAt: 0, modelCatalogKey: '', reasoningEffort: 'auto',
+    },
+  };
+  const app = await bootLocal({ storage: { 'boundlss.state.v1': JSON.stringify(saved) }, fetchHandler: router.fn });
+  try {
+    const copied = [];
+    Object.defineProperty(app.win.navigator, 'clipboard', {
+      value: { writeText: async (text) => { copied.push(String(text)); } },
+      configurable: true,
+    });
+    const err = app.q('.msg-error');
+    assert.ok(err && err.textContent.includes('请求失败'), 'error card shown');
+    assert.match(err.textContent, /API Key/, 'auth error gets friendly hint');
+    assert.ok(err.querySelector('[data-action="retry-last"]'), 'error card has retry action');
+    assert.ok(err.querySelector('[data-action="open-settings"]'), 'error card has settings action');
+    const copyErr = err.querySelector('[data-action="copy-error"]');
+    app.click(copyErr);
+    await app.wait(() => copied.length === 1, 'error copied');
+    assert.equal(copied[0], '401 unauthorized: invalid api key');
+    await app.wait(() => app.q('.msg-error [data-action="copy-error"]').classList.contains('is-copied'), 'copy error feedback');
+    app.click('.msg-error [data-action="open-settings"]');
+    await app.wait(() => app.q('.settings-modal'), 'error action opens settings');
+    app.click('.settings-modal .modal-head [data-action="modal-close"]');
+    await app.wait(() => !app.q('.settings-modal'), 'settings closed');
+
+    // Open the plugin auto-upgrade notice session from the sidebar.
+    app.click('.session-row[data-id="s-notice"]');
+    await app.wait(() => app.q('.msg-notice .upgrade-notice'), 'notice card rendered');
+    assert.ok(app.q('.upgrade-notice-head').textContent.includes('插件自动升级'));
+    assert.ok(app.q('.msg-notice .msg-content').textContent.includes('已完成插件'));
+    assert.ok(app.q('.msg-notice .msg-content strong').textContent.includes('HTTPS 查询'), 'notice markdown still renders');
+    assert.equal(app.q('.msg-notice .process-block'), null, 'notice card keeps a compact dedicated layout');
+    assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
+  } finally {
+    app.dom.window.close();
+  }
+});
+
+test('local UI: composer plus menu sends Plan and Goal bound to runtime, legacy panels hidden', async () => {
+  const router = makeRouter();
+  const chatBodies = [];
+  const planCreates = [];
+  let chatCount = 0;
+  router.add(async (url, init) => {
+    if (url.startsWith('/api/proxy?target=')) {
+      const target = decodeURIComponent(url.split('target=')[1]);
+      if (target.endsWith('/models')) return json({ data: [{ id: 'mode-test-model' }] });
+      if (target.endsWith('/chat/completions')) {
+        chatBodies.push(JSON.parse(init.body || '{}'));
+        chatCount++;
+        const text = chatCount === 1
+          ? '# 执行计划\n- 第一步：整理需求\n- 第二步：验证结果'
+          : '目标已记录，我会按 30 秒验收。';
+        return sse([{ choices: [{ delta: { content: text } }] }, { choices: [], usage: { prompt_tokens: 9, completion_tokens: 5 } }]);
+      }
+    }
+    if (url === '/api/memory/snapshot') return json({ ok: true, text: '', changedText: '', created: false });
+    if (url === '/api/memory/sync') return json({ ok: true });
+    if (url === '/api/plans/create') {
+      const body = JSON.parse(init.body || '{}');
+      planCreates.push(body);
+      return json({ ok: true, plan: { id: 'plan-ui-1', title: body.title, content: body.content, version: 1, sessionId: body.sessionId, annotations: [] } });
+    }
+    if (url === '/api/plans/pending') return json({ ok: true, shouldBlock: false });
+    if (url === '/api/cron/list') return json({ ok: true, jobs: [] });
+    return null;
+  });
+  const saved = {
+    app: 'boundlss',
+    activeWorkspaceId: 'ws-mode',
+    workspaces: [{ id: 'ws-mode', name: '模式测试区', files: [], instructions: '', createdAt: 1, updatedAt: 1 }],
+    sessions: {},
+    settings: {
+      provider: 'custom', baseUrl: 'https://mode.example.com/v1', apiKey: 'sk-mode-test', model: 'mode-test-model',
+      rememberKeys: true, responseStyle: 'auto', modelCatalog: [], modelCatalogAt: 0, modelCatalogKey: '', reasoningEffort: 'auto',
+    },
+  };
+  const app = await bootLocal({ storage: { 'boundlss.state.v1': JSON.stringify(saved) }, fetchHandler: router.fn });
+  try {
+    // Home composer: “+” opens Doubao-style Plan / Goal menu.
+    app.click('[data-action="toggle-composer-plus"][data-surface="hero"]');
+    await app.wait(() => app.q('.composer-plus-menu'), 'plus menu opens');
+    const items = app.qa('.composer-plus-item');
+    assert.equal(items.length, 2, 'plan and goal entries');
+    assert.ok(items[0].textContent.includes('计划') && items[0].textContent.includes('执行前会先输出计划'));
+    assert.ok(items[1].textContent.includes('目标') && items[1].textContent.includes('成果定义越清晰效果越好'));
+    items[0].click();
+    await app.wait(() => app.q('.runtime-mode-draft[data-mode="plan"]'), 'plan chip shows in composer');
+    assert.ok(app.q('#composer-input').getAttribute('placeholder').includes('描述你的任务，执行前会先输出计划'));
+    app.input('#composer-input', '帮我搭建发布流程');
+    assert.ok(app.q('.runtime-mode-draft[data-mode="plan"]'), 'mode chip persists while typing');
+    app.click('[data-action="hero-send"]');
+    await app.wait(() => app.text().includes('第二步：验证结果') && !app.q('.msg-assistant.is-streaming'), 'plan reply done', 5000);
+
+    // Model receives the Plan runtime instruction on the first turn only.
+    assert.equal(chatBodies.length, 1);
+    const sentUser = chatBodies[0].messages.filter((m) => m.role === 'user').pop();
+    assert.ok(sentUser.content.includes('【本轮运行时模式：计划】'));
+    assert.ok(sentUser.content.includes('帮我搭建发布流程'));
+    assert.ok(sentUser.content.includes('先不要直接执行任务'));
+    assert.equal(planCreates.length, 1, 'plan reply auto-saved as Plan Canvas');
+    assert.equal(planCreates[0].title, '执行计划');
+    assert.match(planCreates[0].content, /第二步：验证结果/);
+    assert.ok(planCreates[0].sessionId, 'plan create carries sessionId');
+
+    // Inline plan card + binding chip + message tag; plan remains bound in snapshot.
+    await app.wait(() => app.q('.runtime-plan-card') && app.q('.runtime-bind-chip'), 'plan card and binding chip render');
+    assert.ok(app.q('.runtime-plan-card').textContent.includes('计划已绑定当前会话'));
+    assert.ok(app.q('.runtime-plan-card').textContent.includes('执行计划'));
+    assert.ok(app.q('.runtime-bind-chip').textContent.includes('计划') && app.q('.runtime-bind-chip').textContent.includes('执行计划'));
+    assert.ok(app.q('.msg-user .msg-runtime-tag').textContent.includes('计划'));
+    await app.wait(() => app.snapshot()?.sessions?.[app.snapshot().activeSessionId]?.planCanvasId === 'plan-ui-1', 'plan binding persisted');
+    const snap1 = app.snapshot();
+    const sess1 = snap1.sessions[snap1.activeSessionId];
+    assert.equal(sess1.planCanvasTitle, '执行计划');
+    assert.equal(sess1.messages[0].runtimeMode, 'plan');
+
+    // Chat composer: select Goal, send, target is persisted and injected into system prompt.
+    app.click('[data-action="toggle-composer-plus"][data-surface="chat"]');
+    await app.wait(() => app.q('.composer-plus-menu [data-mode="goal"]'), 'chat plus menu opens');
+    app.click('.composer-plus-menu [data-mode="goal"]');
+    await app.wait(() => app.q('.runtime-mode-draft[data-mode="goal"]'), 'goal chip shows');
+    app.input('#composer-input', '把耗时降到 30 秒内');
+    app.click('[data-action="chat-send"]');
+    await app.wait(() => app.text().includes('目标已记录') && !app.q('.msg-assistant.is-streaming'), 'goal reply done', 5000);
+    assert.equal(chatBodies.length, 2);
+    const goalSystem = chatBodies[1].messages.find((m) => m.role === 'system').content;
+    assert.ok(goalSystem.includes('【当前会话目标（运行时绑定，持续生效）】'));
+    assert.ok(goalSystem.includes('把耗时降到 30 秒内'));
+    assert.ok(chatBodies[1].messages.some((m) => m.role === 'user' && String(m.content).includes('【本轮运行时模式：目标】')));
+    await app.wait(() => app.qa('.runtime-bind-chip').length === 2, 'goal chip appears next to plan chip');
+    assert.ok(app.text().includes('目标') && app.text().includes('把耗时降到 30 秒内'));
+    const tags = app.qa('.msg-user .msg-runtime-tag').map((el) => el.textContent.trim());
+    assert.ok(tags.some((t) => t.includes('计划')) && tags.some((t) => t.includes('目标')));
+    await app.wait(() => {
+      const s = app.snapshot();
+      return s?.sessions?.[s.activeSessionId]?.goal?.text === '把耗时降到 30 秒内';
+    }, 'goal binding persisted');
+
+    // Unbind plan from the compact chip (plan file itself remains untouched on disk).
+    app.click('.runtime-bind-chip [data-action="clear-session-plan"]');
+    await app.wait(() => app.qa('.runtime-bind-chip').length === 1, 'plan binding chip removed');
+    await app.wait(() => !app.snapshot().sessions[app.snapshot().activeSessionId].planCanvasId, 'plan unbind persisted');
+
+    // Settings modal no longer exposes the legacy huge 「记忆与计划」 panel, inspector has no plan tab.
+    app.click('[data-action="open-settings"]');
+    await app.wait(() => app.q('.settings-modal'), 'settings opens');
+    assert.equal(app.q('[data-action="settings-tab"][data-tab="knowledge"]'), null, 'knowledge settings tab removed');
+    assert.ok(!app.text().includes('记忆与计划'), 'legacy panel text hidden');
+    app.click('.settings-modal .modal-head [data-action="modal-close"]');
+    await app.wait(() => !app.q('.settings-modal'), 'settings closes');
+    app.click('[data-action="toggle-inspector"]');
+    await app.wait(() => app.q('#inspector') && app.q('.app').classList.contains('inspector-open'), 'inspector opens');
+    assert.equal(app.q('#inspector [data-action="set-inspector-tab"][data-tab="plan"]'), null, 'inspector plan tab removed');
+    assert.equal(app.errors.filter((e) => !/Not implemented/.test(e)).length, 0, app.errors.join('\n'));
+  } finally {
+    app.dom.window.close();
   }
 });

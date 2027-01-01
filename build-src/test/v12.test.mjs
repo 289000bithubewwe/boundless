@@ -151,7 +151,7 @@ test('v1.2 无界: OpenAPI/health, workspace checkpoints and MCP bridge', { skip
     assert.equal(h.data.ok, true);
     assert.equal(h.data.app, 'boundlss');
     assert.equal(h.data.edition, '无界');
-    assert.equal(h.data.version, '1.2.1');
+    assert.equal(h.data.version, '1.5.0');
     assert.equal(h.data.toolHost, 'v2');
     assert.equal(h.data.capabilities.toolKernel, true);
     assert.equal(h.data.capabilities.checkpoints, true);
@@ -202,7 +202,7 @@ test('v1.2 无界: OpenAPI/health, workspace checkpoints and MCP bridge', { skip
     const spec = await get('/api/openapi.json', { marker: false });
     assert.equal(spec.status, 200);
     assert.match(spec.data.openapi, /^3\.1\./);
-    assert.equal(spec.data.info.version, '1.2.1');
+    assert.equal(spec.data.info.version, '1.5.0');
     assert.match(spec.data.info.title, /无界/);
     for (const p of ['/api/health', '/api/openapi.json', '/api/framework', '/api/framework/convert/analyze', '/api/framework/convert/run', '/api/tools/execute', '/api/checkpoints/list', '/api/checkpoints/restore', '/api/mcp/rpc', '/api/mcp/add', '/api/mcp/list']) {
       assert.ok(spec.data.paths[p], `openapi path ${p}`);

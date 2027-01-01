@@ -95,6 +95,28 @@ pub fn is_polyglot_tool(tool: &str) -> bool {
     tool == "polyglot"
 }
 
+/// Offline skill/knowledge channel and deterministic design lint tools (all read-only).
+pub fn is_knowledge_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "skill"
+            | "skill_list"
+            | "skill_read"
+            | "skill_search"
+            | "skill_doctor"
+            | "doctor"
+            | "ui_hig_search"
+            | "web_guidance_search"
+            | "ui_contrast_check"
+            | "ui_color_tokens_lint"
+            | "ui_a11y_lint"
+            | "session_search"
+            | "solver"
+            | "writing_voice_stats"
+            | "http_fetch"
+    )
+}
+
 /// Browser actions that only observe pages (allowed under readOnly).
 pub fn is_browser_read_action(action: &str) -> bool {
     matches!(
@@ -224,6 +246,73 @@ pub fn check_native(mode: &str, tool: &str, args: &Json, workspace_root: &str) -
             );
         }
         return PolicyDecision::allow(mode);
+    }
+    if matches!(tool, "memory" | "plan_canvas" | "cron" | "document_convert") {
+        if let Err(msg) = server::check_read_mode(mode) {
+            return deny_from_error(mode, msg, "PERMISSION_DENIED");
+        }
+        let action = {
+            let a = args.str_field("action").trim().to_ascii_lowercase();
+            if a.is_empty() {
+                if tool == "document_convert" { "status".to_string() } else { "list".to_string() }
+            } else {
+                a
+            }
+        };
+        let read_only = match tool {
+            "memory" => matches!(action.as_str(), "list" | "snapshot"),
+            "plan_canvas" => matches!(action.as_str(), "list" | "get" | "pending"),
+            "cron" => matches!(action.as_str(), "list" | "preflight"),
+            "document_convert" => action == "status",
+            _ => false,
+        };
+        if read_only {
+            return PolicyDecision::allow(mode);
+        }
+        let (what, rel_target) = match tool {
+            "document_convert" => ("运行文档转换并写入工作区", "document-convert"),
+            "memory" => ("写入长期记忆库", "knowledge-write"),
+            "plan_canvas" => ("写入 Plan Canvas", "plan-canvas-write"),
+            "cron" => ("修改定时任务", "cron-write"),
+            _ => ("写入知识库", "knowledge-write"),
+        };
+        if mode == "chat" {
+            return PolicyDecision::deny(mode, "PERMISSION_DENIED", &format!("当前权限「{}」禁止{}。", permission_label(mode), what));
+        }
+        return match server::check_write_mode(mode, root, rel_target, what) {
+            Ok(()) => PolicyDecision::allow(mode),
+            Err(msg) => deny_from_error(mode, msg, "PERMISSION_DENIED"),
+        };
+    }
+    if matches!(tool, "transcribe_audio" | "daily_brief") {
+        if let Err(msg) = server::check_read_mode(mode) {
+            return deny_from_error(mode, msg, "PERMISSION_DENIED");
+        }
+        let action = args.str_field("action").trim().to_ascii_lowercase();
+        let read_only = action.is_empty() || action == "status";
+        if read_only {
+            return PolicyDecision::allow(mode);
+        }
+        if !matches!(mode, "workspaceWrite" | "fullAccess" | "autoReview") {
+            let what = if tool == "transcribe_audio" { "运行本地语音转写并写入数据目录" } else { "写入每日简报到数据目录" };
+            return PolicyDecision::deny(
+                mode,
+                "PERMISSION_DENIED",
+                &format!(
+                    "当前权限「{}」只允许{}查看状态；{}需要「工作区内修改」或更高权限。",
+                    permission_label(mode),
+                    if tool == "transcribe_audio" { "语音" } else { "简报" },
+                    what
+                ),
+            );
+        }
+        return PolicyDecision::allow(mode);
+    }
+    if is_knowledge_tool(tool) {
+        return match server::check_read_mode(mode) {
+            Ok(()) => PolicyDecision::allow(mode),
+            Err(msg) => deny_from_error(mode, msg, "PERMISSION_DENIED"),
+        };
     }
     if is_diagnose_tool(tool) {
         if let Err(msg) = server::check_read_mode(mode) {

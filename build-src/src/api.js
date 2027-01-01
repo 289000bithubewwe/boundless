@@ -15,7 +15,15 @@ export function estimateMessagesTokens(messages) {
   let total = 3;
   for (const m of messages || []) {
     total += 4;
-    total += estimateTokens(m.content || '');
+    if (Array.isArray(m.content)) {
+      for (const part of m.content) {
+        if (typeof part === 'string') total += estimateTokens(part);
+        else if (part?.type === 'text') total += estimateTokens(part.text || '');
+        else if (part?.type === 'image_url' || part?.type === 'image') total += 850;
+      }
+    } else {
+      total += estimateTokens(m.content || '');
+    }
     if (m.tool_calls) total += estimateTokens(JSON.stringify(m.tool_calls));
   }
   return total;
@@ -136,10 +144,32 @@ function postChat(settings, payload, signal) {
 function contentFromParts(value) {
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) {
-    return value.map((p) => (typeof p === 'string' ? p : p?.text || p?.content || '')).join('');
+    return value.map((p) => (typeof p === 'string' ? p : p?.type === 'image_url' || p?.type === 'image' ? '' : p?.text || p?.content || '')).join('');
   }
   if (value && typeof value === 'object' && typeof value.text === 'string') return value.text;
   return '';
+}
+
+function hasImageContentParts(messages) {
+  return (messages || []).some(
+    (m) => Array.isArray(m?.content) && m.content.some((p) => p && (p.type === 'image_url' || p.type === 'image')),
+  );
+}
+
+function stripImageContentParts(messages) {
+  return (messages || []).map((m) => {
+    if (!m || !Array.isArray(m.content)) return m;
+    const hasImage = m.content.some((p) => p && (p.type === 'image_url' || p.type === 'image'));
+    if (!hasImage) return m;
+    const text = m.content
+      .map((p) => (typeof p === 'string' ? p : p?.type === 'text' ? p.text || '' : ''))
+      .filter(Boolean)
+      .join('\n');
+    return {
+      ...m,
+      content: `${text ? `${text}\n\n` : ''}[系统提示：当前模型接口不支持图片输入，已跳过工作区图片内容，仅使用文字继续。]`,
+    };
+  });
 }
 
 function normalizeUsage(u, fallbackPrompt, fallbackCompletion) {
@@ -171,6 +201,7 @@ export async function streamChat({ settings, messages, tools, signal, onContent,
   let dropStreamOptions = false;
   let dropReasoningEffort = false;
   let dropTemperature = false;
+  let dropImages = false;
   for (;;) {
     const payload = { ...basePayload };
     if (dropStreamOptions) delete payload.stream_options;
@@ -212,6 +243,15 @@ export async function streamChat({ settings, messages, tools, signal, onContent,
           dropTemperature = true;
           patched = true;
         }
+        if (
+          !dropImages &&
+          hasImageContentParts(messages) &&
+          /image|vision|multimodal|expected.*string|valid string|content\s*type|content.*array|array.*content/.test(m)
+        ) {
+          dropImages = true;
+          basePayload.messages = stripImageContentParts(messages);
+          patched = true;
+        }
         if (patched) continue;
       }
       const ne = normalizeApiError(new Error(rawMsg || `HTTP ${res.status}`), res.status);
@@ -222,7 +262,7 @@ export async function streamChat({ settings, messages, tools, signal, onContent,
       }
       throw ne;
     }
-    return await consumeResponse(res, { messages, tools, onContent, onReasoning, onToolCalls, onUsage });
+    return { ...(await consumeResponse(res, { messages, tools, onContent, onReasoning, onToolCalls, onUsage })), imagesDropped: dropImages };
   }
 }
 

@@ -70,7 +70,7 @@ test('desktop sfx: single-file Rust x64 GUI self-extractor restores identical de
   assert.equal(exe.readUInt16LE(pe + 4), 0x8664, 'x64 PE machine');
   assert.equal(exe.readUInt16LE(pe + 24), 0x20b, 'PE32+ optional header');
   assert.equal(exe.readUInt16LE(pe + 24 + 68), 2, 'Windows GUI subsystem (no console window)');
-  assert.ok(exe.length < 4 * 1024 * 1024, `single-file sfx stays compact: ${exe.length}`);
+  assert.ok(exe.length < 30 * 1024 * 1024, `single-file sfx stays compact including offline packs: ${exe.length}`);
   assert.ok(exe.includes(Buffer.from('BLSF')), 'embedded BLSF payload');
   assert.ok(exe.includes(Buffer.from('boundlss.exe')), 'payload contains boundlss.exe');
   assert.ok(exe.includes(Buffer.from('WebView2Loader.dll')), 'payload contains WebView2Loader.dll');
@@ -143,7 +143,7 @@ test('desktop bundle: Rust x64 GUI subsystem exe, embedded assets, WebView2 load
   assert.equal(exe.readUInt16LE(pe + 4), 0x8664, 'x64 PE machine');
   assert.equal(exe.readUInt16LE(pe + 24), 0x20b, 'PE32+ optional header');
   assert.equal(exe.readUInt16LE(pe + 24 + 68), 2, 'Windows GUI subsystem (no console window)');
-  assert.ok(exe.length < 3 * 1024 * 1024, `Rust exe stays lightweight (v1.2 MCP + checkpoints + OpenAPI + plugins 2.0 + Rust core framework browser/computer/diagnose/polyglot + converter core): ${exe.length}`);
+  assert.ok(exe.length < 32 * 1024 * 1024, `Rust exe stays lightweight including offline skill packs (v1.3 skill channel + evidence gate + Apple HIG/modern-web/demolab/ECC): ${exe.length}`);
   assert.ok(exe.includes(Buffer.from('boundlss \u00b7 \u672c\u5730\u667a\u80fd\u5de5\u4f5c\u53f0')), 'embedded UI title present in exe');
   assert.ok(exe.includes(Buffer.from('window.__BOUNDLSS_DESKTOP__')), 'embedded WebView2 bootstrap script present');
   assert.ok(exe.includes(Buffer.from('BOUNDLSS_RUST_DEBUG')) || exe.includes(Buffer.from('desktop-webview2')), 'Rust desktop marker present');
@@ -154,7 +154,7 @@ test('desktop bundle: Rust x64 GUI subsystem exe, embedded assets, WebView2 load
     assert.ok(!fs.existsSync(path.join(DESKTOP_DIR, legacy)), `legacy .NET dependency removed: ${legacy}`);
   }
   const total = files.reduce((sum, name) => sum + fs.statSync(path.join(DESKTOP_DIR, name)).size, 0);
-  assert.ok(total < 4 * 1024 * 1024, `desktop folder stays lightweight: ${total} bytes`);
+  assert.ok(total < 34 * 1024 * 1024, `desktop folder stays lightweight including offline packs: ${total} bytes`);
 
   const src = fs.readFileSync(DESKTOP_RS, 'utf8');
   const binSrc = fs.readFileSync(path.join(RUST_SRC, 'bin', 'boundlss.rs'), 'utf8');
@@ -205,7 +205,7 @@ test('desktop server: embedded static assets, health, guards, 4MB cap, HTTPS pro
   const health = await healthRes.json();
   assert.equal(health.ok, true);
   assert.equal(health.app, 'boundlss');
-  assert.equal(health.version, '1.2.1');
+  assert.equal(health.version, '1.5.0');
   assert.equal(health.proxy, 'https-only');
   assert.ok(!Number.isNaN(Date.parse(health.time)));
 

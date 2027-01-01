@@ -121,14 +121,14 @@ test('v1.1 platform tool kernel: ToolHost, PermissionBroker, JobCenter, EventBus
     assert.equal(cat.status, 200);
     const c = cat.data;
     assert.equal(c.ok, true);
-    assert.equal(c.version, '1.2.1');
+    assert.equal(c.version, '1.5.0');
     assert.equal(c.toolHost, 'ToolHost');
     assert.deepEqual(c.pipeline, ['validate', 'policy', 'approval', 'execute', 'envelope', 'audit']);
-    assert.equal(c.counts.native, 11);
+    assert.equal(c.counts.native, 22);
     assert.equal(c.counts.total, c.tools.length);
     assert.deepEqual(
       c.tools.filter((x) => x.source === 'native').map((x) => x.id).sort(),
-      ['browser', 'computer', 'diagnose', 'fs_delete', 'fs_edit', 'fs_list', 'fs_read', 'fs_search', 'fs_write', 'polyglot', 'run_command'].sort(),
+      ['browser', 'computer', 'diagnose', 'fs_delete', 'fs_edit', 'fs_list', 'fs_read', 'fs_search', 'fs_write', 'polyglot', 'run_command', 'skill', 'memory', 'session_search', 'plan_canvas', 'cron', 'document_convert', 'solver', 'writing_voice_stats', 'http_fetch', 'transcribe_audio', 'daily_brief'].sort(),
     );
     const requiredFields = ['id', 'source', 'inputSchema', 'outputSchema', 'sideEffect', 'timeout', 'cancellable', 'parallelSafe', 'requiredPermission', 'renderer'];
     for (const tool of c.tools) {

@@ -27,18 +27,22 @@ if (-not (Test-Path -LiteralPath $loaderDll)) {
   throw "WebView2Loader.dll missing under $vendor. Download the Microsoft.Web.WebView2 NuGet package and copy runtimes/win-x64/native/WebView2Loader.dll to build-src/desktop/vendor/webview2/runtimes/win-x64/native/."
 }
 
-Write-Output '1/4 building embedded web UI...'
+Write-Output '1/5 building offline knowledge packs...'
+& node (Join-Path $here 'build-packs.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'packs build failed' }
+
+Write-Output '2/5 building embedded web UI...'
 & node (Join-Path $here 'build.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'web build failed' }
 
-Write-Output '2/4 compiling native resources (icon + manifest)...'
+Write-Output '3/5 compiling native resources (icon + manifest)...'
 if (-not (Test-Path -LiteralPath $tools.Rc)) { throw "rc.exe not found: $($tools.Rc)" }
 Push-Location -LiteralPath $rustDir
 try {
   & $tools.Rc /nologo /fo app.res app.rc
   if ($LASTEXITCODE -ne 0) { throw 'rc resource compile failed' }
 
-  Write-Output '3/4 cargo build --release --offline --bin boundlss (x64)...'
+  Write-Output '4/5 cargo build --release --offline --bin boundlss (x64)...'
   & $tools.Cargo build --release --offline --bin boundlss
   if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 } finally {
@@ -46,7 +50,7 @@ try {
 }
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
-Write-Output '4/4 assembling boundlss-desktop...'
+Write-Output '5/5 assembling boundlss-desktop...'
 $updatedExe = Copy-IfChanged (Join-Path $rustDir 'target\release\boundlss.exe') (Join-Path $out 'boundlss.exe')
 $updatedLoader = Copy-IfChanged $loaderDll (Join-Path $out 'WebView2Loader.dll')
 $readme = Join-Path $root 'README.md'

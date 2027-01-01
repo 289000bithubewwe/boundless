@@ -1,24 +1,49 @@
 # 无界 boundlss · 本地桌面智能工作台
 
-**无界 boundlss** 是一个轻量、白色 UI、完全本地部署的个人 AI 工作台：不内置模型，填写自己的 API Key 接入任意 OpenAI 兼容模型；支持上下文自动压缩、GitHub 查询、子智能体、技能、快捷任务、工作区资料、五档本地文件/命令权限、**Rust 原生核心框架 3.1（无头浏览器 / 桌面电脑操作 / 代码诊断修复基线 / 多语言运行时与排障）**、**Rust 核心插件转换服务**、背景色盘调色器、**插件平台 2.0（清单 v2 / UI 插槽 / 生命周期）**、**MCP 双向桥（设置 → MCP 服务，stdio 客户端 + 本地 JSON-RPC 服务端）**、**豆包 / DeepSeek Harness 同款归档对话（设置 → 归档对话，只读查看、搜索、恢复、删除）**、**工作区文件变更检查点与一键回滚**、**OpenAPI 3.1 与健康巡检**、DSH / Cordis 插件兼容、系统托盘后台运行与 JSON 备份导入导出。
+**无界 boundlss** 是一个轻量、白色 UI、完全本地部署的个人 AI 工作台：不内置模型，填写自己的 API Key 接入任意 OpenAI 兼容模型；支持上下文自动压缩、GitHub 查询、子智能体、技能、快捷任务、工作区资料、五档本地文件/命令权限、**真 `SKILL.md` 技能通道与离线知识包（Apple HIG 124 篇原文 / modern-web-guidance 217 篇 / demolab 4 技能 / ECC 精选 8 技能，含 boundlss 适配）**、**技能中枢（14 个内置技能与已安装技能整合为单个 AI 自动路由、按需加载、省 Token 插件）**、**证据式写入门禁**、**Rust 原生核心框架 3.1（无头浏览器 / 桌面电脑操作 / 代码诊断修复基线 / 多语言运行时与排障）**、**长期记忆冻结快照 / 本地会话检索 / Plan Canvas 计划画布 / 分层 cron 触发器 / 技能库体检归档 / 防篡改评测审计（v1.4.0）**、**DSH 0.4 旧插件兼容桥与可选本地能力包（MinerU 文档转换、whisper.cpp 本地语音、确定性求解器、中文文风体检、每日简报，v1.5.0）**、**Rust 核心插件转换服务**、背景色盘调色器、**插件平台 2.0（清单 v2 / UI 插槽 / 生命周期）**、**MCP 双向桥（设置 → MCP 服务，stdio 客户端 + 本地 JSON-RPC 服务端）**、**豆包 / DeepSeek Harness 同款归档对话（设置 → 归档对话，只读查看、搜索、恢复、删除）**、**工作区文件变更检查点与一键回滚**、**OpenAPI 3.1 与健康巡检**、DSH / Cordis 插件兼容、系统托盘后台运行与 JSON 备份导入导出。
 
-**v1.2.1 的主题是“底层框架化 + 多语言通吃”**：`browser` / `computer` / `diagnose` / `polyglot` 四项能力与插件转换核心服务直接编译进 `boundlss.exe`，不再占插件位；`polyglot` 让平台能探测、分析、运行并排查 Python / Java / Kotlin / C#/.NET / C/C++ / JavaScript / TypeScript / Go / Ruby / PHP / Rust 项目；MCP 与归档对话统一归位到「设置」；v1.2.0 的插件平台 2.0、检查点回滚、OpenAPI 3.1 与 v1.1 的工具内核全部保留。
+**v1.5.0（含 v1.4.0）的主题是“可沉淀的本地知识层 + 可选能力包”**：v1.4.0 新增长期记忆冻结快照（会话开始冻结、会话中修改只落盘并在下条消息附变更注记）、零 LLM 本地会话检索、Plan Canvas 计划画布（批注回推、版本冲突检测、verdict 审批与归档）、分层 cron（执行前零 Token 预检、缺配置 `blocked_config` 只提醒一次、不自动执行 shell）、技能库体检与可恢复归档 ledger、内容寻址的评测记录/对比/激活失败自动回滚；v1.5.0 新增 DSH 0.4 旧插件兼容桥（`/api/plugins/dsh/rpc` 的 `listBundles / listVersionExemptions / setVersionExemption / listVersions / updateBundle`，版本豁免与兼容更新），以及默认离线、不自动下载模型、可卸载的可选本地能力包：`document_convert`（MinerU 4.x，缺失返回 `NEED_SETUP`）、`transcribe_audio`（whisper.cpp 本地转写）、`solver`（匈牙利指派 / 确定性调度）、`writing_voice_stats`（中文文风统计）与 `daily_brief` + `http_fetch`（受控抓取、跨日 URL 去重、配额截断的每日简报）。原生工具由 19 个增至 22 个，全部经 ToolHost 权限链与审计执行。
+
+**v1.3.0 的主题是“可验证的技能与设计质量”**：新增真实 `SKILL.md` 技能通道（索引、按需读取、全文检索、体检、预检与安全安装、`/命令` 展开、旧参考资料自动折叠省 Token）、**技能中枢单插件**（模型只看到一个 `skill` 工具，按任务自动选出最匹配技能并仅加载该 `SKILL.md`，不再常驻 9 份工具定义与技能目录，未命中直接通用作答）、证据式写入门禁（没有真实读取/诊断证据时拒绝凭空改写，3 次后带警告放行防卡死）；HIG 检索、现代 Web 指南检索、对比度检查、设计 token 检查、无障碍检查等 9 项能力全部收进 `skill` 的 `action` 分发（旧工具名仅保留为兼容别名，不进入模型目录）；内置完整离线知识包，全部随 `boundlss.exe` 分发，不联网、不执行上游脚本。v1.2.1 的框架能力、v1.2.0 的插件平台 2.0、检查点回滚、OpenAPI 3.1 与 v1.1 的工具内核全部保留。
+
+**v1.2.1 的主题是“底层框架化 + 多语言通吃”**：`browser` / `computer` / `diagnose` / `polyglot` 四项能力与插件转换核心服务直接编译进 `boundlss.exe`，不再占插件位；`polyglot` 让平台能探测、分析、运行并排查 Python / Java / Kotlin / C#/.NET / C/C++ / JavaScript / TypeScript / Go / Ruby / PHP / Rust 项目；MCP 与归档对话统一归位到「设置」。
+
+### v1.5.0 更新要点（含 v1.4.0）
+
+- **DSH 0.4 旧插件兼容桥（v1.5.0）**：`POST /api/plugins/dsh/rpc` 支持 `pluginManager.listBundles / listVersionExemptions / setVersionExemption / listVersions / updateBundle`（另有 `/api/plugins/dsh/list` 兼容别名）；返回 `{ ok, value }` 或 `{ ok:false, error:{ code, message } }`，未知方法 `METHOD_NOT_FOUND`；版本豁免（仅绑定单个精确非预发布版本，`setVersionExemption` / `updateBundle` 需 `fullAccess` 或 `autoReview` 且显式 `confirm:true`，更新暂存校验失败自动回滚）；`listBundles` 返回 `runtimeVersion: "0.4.0"`（DSH 兼容宿主）与 `bundles`。
+- **长期记忆与本地知识层（v1.4.0；运行时入口）**：设置页原「记忆与计划」大面板与右侧计划检查器已移除，能力改为与 AI 运行时绑定：每回合自动注入冻结的长期记忆快照（会话内修改只附 `changedText` 变更注记）；对话输入框左下角「+」菜单提供豆包同款 **计划 / 目标** 两个入口——选「计划」发送后先输出可执行计划，运行时自动保存为 Plan Canvas 并绑定当前会话（回复内嵌「计划已绑定当前会话」卡片，输入框上方显示计划 chip，可一键解绑），选「目标」发送则写入当前会话目标并持续注入系统提示词（同样有目标 chip 可解绑）。底层 `knowledge.js` + `knowledge.rs` 仍提供长期记忆（`memory / rules / user` 三层，`WORKSPACE_WRITE` 默认 `unreviewed`，用户级需显式确认）、`/api/memory/snapshot` 会话冻结快照与变更注记、`/api/memory/sessions/sync` + `/api/memory/session_search` 零 LLM 本地会话检索、技能库健康检查/归档/恢复与 ledger、Plan Canvas 计划画布（`/api/plans/*` 含批注、待处理回推、verdict、版本冲突、归档）、分层 cron（`/api/cron/*` 预检、首次 `blocked_config` 提醒、run-now、claim/result）、评测与防篡改审计（`/api/eval/*` 的 SHA-256 指纹、append-only 记录、配对比较、激活回滚）。
+- **可选本地能力包（v1.5.0，默认离线、不自动下载模型、可卸载）**：`GET/POST /api/capabilities/status` 暴露 `document / speech / solver / writing_voice / daily_brief` 模块状态；新增原生工具 `http_fetch`（只允许公开 http/https，本机 curl 受控只读拉取，限制大小/重定向/超时，不携带密钥与自定义头）、`transcribe_audio`（仅本地 whisper.cpp，缺二进制或 `ggml-*.bin` 模型返回 `NEED_SETUP`，输出写入 `<数据根>/transcripts`）、`daily_brief`（批量打分 JSON、同批与跨日 URL 去重、按分数排序并按配额截断，写入 `<数据根>/daily-brief/YYYY-MM-DD.md`）；`document_convert`（仅 MinerU 4.x，禁用遥测与自动下载）、`solver`（匈牙利最优指派 / 确定性调度）、`writing_voice_stats`（中文文风统计）全部离线可用。每日简报通过 cron 提示词流程组合 `http_fetch → 打分 → daily_brief`，不是云端抓取服务。
+- **离线知识包与许可**：完整内置 Apple HIG 原文、modern-web-guidance、demolab、ECC 8 技能（末尾追加 boundlss 适配说明，`skill-comply` 工具名改为 boundlss 原生工具）；来源、固定提交、许可证与修改说明见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
+- **测试与发布物**：新增 `test/v15.test.mjs`（DSH RPC、记忆冻结/会话检索/技能归档恢复、cron 零模型调用预检、评测比较与回滚、`http_fetch` 本机 HTTP、`daily_brief` 去重配额、`transcribe_audio` fake whisper 成功路径、能力状态与对话框 `+` 计划/目标运行时绑定）；全套 10 个测试文件 **106 / 106 通过**，Rust 库单测 **12 / 12 通过**。版本元数据同步为 `1.5.0`（Cargo、health、前端状态与插件运行时）。
+
+### v1.3.0 更新要点
+
+- **真 `SKILL.md` 技能通道**：`/api/skills/list|catalog|doctor|read|search|route|preflight|install` 与统一的 `skill` 工具；支持 `/apple-design` 等命令展开，大段参考资料在同一会话出现 ≥2 条后续助手消息后折叠为短占位，需要时可重新读取。
+- **技能中枢（单个插件，自动路由省 Token）**：插件页新增「技能中枢」原生卡片与 `enableSkills` 开关（默认开启）。AI 工具表只暴露一个 `skill` 工具（`action` 支持 `auto / list / read / search / doctor / hig / web / contrast / tokens / a11y`）：`auto` 用确定性关键词 + 元数据匹配从 14 个内置技能和已安装技能中选出最匹配项，只加载该 `SKILL.md`（默认 8000 字符，可调），未命中不加载任何正文；系统提示词不再每轮注入最多 24 条技能目录。关闭开关后 `skill` 工具、提示词说明与 `/技能命令` 展开全部隐藏，旧工具名 `skill_list / skill_read / skill_search / skill_doctor / ui_* / web_guidance_search` 仍可作为后端兼容别名直接调用，但不在目录与模型工具表中出现（原生工具描述符由 20 个精简为 12 个）。
+- **信任边界与预检**：安装前检查文件数/体积/`SKILL.md` 大小、frontmatter、必填章节、缺失引用、重名与脚本提示；缺失引用为阻断错误；安装只复制文件并原子替换，**绝不执行技能脚本**（`trusted:false`、`executesScripts:false`）。
+- **统一错误封套与 doctor**：`BAD_INPUT / INVALID_ARGS / NEED_SETUP / NOT_FOUND / RATE_LIMITED / UPSTREAM_BROKEN / TIMEOUT / FORBIDDEN / CANCELLED` 等错误统一带 `code / error / hint / retryable / nextAction`，供模型和前端使用；`skill_doctor` 检查知识包完整性、技能目录、可选密钥配置并给出下一步。
+- **证据式写入门禁**：`fs_write / fs_edit / fs_delete` 执行前必须存在当前用户回合内真实成功的读取、目录列举、搜索、设计检查或诊断证据；口头“已检查”无效，同目标连续拦截 3 次后带警告放行；可用设置页开关或 `[skip-evidence-gate]` 显式豁免。
+- **离线设计知识包与确定性 UI 工具**：内置 Apple Design Skill（含 124 篇 HIG 原文，MIT + Apple 版权）、modern-web-guidance 217 篇（Apache-2.0 / CC-BY-4.0）、demolab 4 技能（Apache-2.0）、ECC 精选 8 技能（MIT）；新增 `ui_hig_search / web_guidance_search / ui_contrast_check / ui_color_tokens_lint / ui_a11y_lint`，设计审查引用真实规范而不是凭记忆。
+- **技能管理收进技能中枢弹窗**：原独立「技能」页与侧栏入口已删除，插件页「技能中枢」卡片默认只显示摘要（与内置插件卡一致），点击图标或标题打开「技能中枢 · 技能管理」弹窗：内置技能与离线知识包（Apple HIG 原文 / modern-web-guidance / demolab / ECC 精选）、已安装技能、自定义技能分组展示来源路径、离线标识与 `prerequisite` 配置提示，并支持启停、新建/编辑/删除与「在对话中使用」；旧 `skills` 视图自动重定向到插件页。
+- **常驻热核与启动性能（`perf.rs`）**：新增 64 字节缓存行 `MailboxSlot` + 64 槽 SPSC 环形队列、预注册 opcode 热核调度表、`Local\boundlss.mailbox.v1` 共享内存唤醒通道（`WaitOnAddress` / `WakeByAddressSingle`）与 TSC/QPC 微基准；`boundlss.exe --background` 以隐藏窗口预热 WebView2 常驻托盘，再次启动直接写 64B 信箱唤醒已有窗口；新增 `GET /api/perf/report`、`POST /api/perf/bench`，`/api/health` 增加 `perf` 摘要与能力标记；设置 → 关于新增「热核与启动性能」面板展示启动时间线、热核/信箱延迟与唤醒状态，启动阶段时间线写入 `%LOCALAPPDATA%\boundlss\logs\startup-trace.json`。
+- **许可声明**：第三方来源、固定提交、许可证与修改说明见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
 
 从 **v1.1** 起，boundlss 具备 Rust 原生「平台工具内核」：所有工具统一注册进 **ToolHost**，按固定链路执行并写入 JSONL 审计；**JobCenter** 管理任务全生命周期，**EventBus** 通过 `/api/events` SSE 推送进度；前端「运行中心」支持任务、日志、审批、取消、产物与审计导出；**browser / computer / diagnose / polyglot** 四项框架能力与**插件转换内核**直接编译进 `boundlss.exe`（无 Node/Playwright 运行时），并通过 `GET /api/framework` 暴露能力元数据、动作列表与内置方法论提示词。
 
 **v1.2「插件平台 2.0」** 把插件系统从“能用”升级为“可扩展的平台接口”：清单 v2 强制声明 `capabilities` 与 `contributes`，未声明即不可调用对应能力；新增右侧面板 Tab、设置页卡片、输入区动作、工具结果自定义渲染四类 UI 插槽（支持只读视图与交互视图）；补齐安装、升级、历史版本回滚、禁用彻底清理与升级失败自动回滚；提供插件模板与 3 个官方示例，预检明确写出“缺什么 / 为什么不能装 / 建议”。v1.2.1 在此基础上完成底层框架化与设置中心归位，**v1.2.0 / v1.1.0 / v1.0.0 全部作为学习版保留**，配套 [docs/LEARNING_PATH.md](docs/LEARNING_PATH.md)。
 
-> ### 🚀 v1.2.1 炸场发布：Rust 核心框架 3.1 · 把 AI 工作台的“发动机”焊进内核！
+> ### 🚀 v1.2.1 历史发布回顾：Rust 核心框架 3.1 · 把 AI 工作台的“发动机”焊进内核！
 >
 > **这不是一次小修小补，而是 boundlss 从「好用的本地 AI 工作台」进化为「Rust 原生全栈 AI 工作台底座」的里程碑。** 浏览器操作、电脑操作、代码诊断修复、多语言运行时，以及原本占着插件位的插件转换器——全部下沉为直接编译进 `boundlss.exe` 的底层架构（`boundlss-core-rust 3.1`）；不是可选插件，不是零散提示词，是平台发动机本身。
 >
 > - **⚡ 四大底层能力 + 一项核心服务，直接长进 exe**：`browser` 原生无头浏览器（复用系统 Edge/Chrome，紧凑页面快照 + 元素引用 + 截图产物）、`computer` 原生电脑操作（Win32 窗口枚举 / 控件树 / PNG 截图 / 键鼠输入）、`diagnose` 诊断修复基线（git 状态 + 复现命令 + 稳定指纹 + JSON 证据 + `verify` 复验）、`polyglot` 多语言运行时与排障；`converter.rs` 成为始终启用的核心服务（`plugin-converter`），安装/扫描插件时内部自动调用，插件页不再有转换器卡片。
 > - **🌍 不止 Rust！原生多语言运行时让平台通吃老牌语言项目**：`polyglot` 一次探测本机 **26 项工具链**，扫描并识别 **Python / Java / Kotlin / C#/.NET / C / C++ / JavaScript / TypeScript / Go / Ruby / PHP / Rust** 等 **10 种语言**项目的框架、入口与依赖清单，自动生成 `install / build / run / test / lint` 推荐命令，按 `task` 受控执行；报错时跨语言分类（模块缺失、JDK 版本、链接错误、.NET SDK、Go 模块、测试失败、超时等）并给出证据与修复建议。Rust 是 boundlss 的骨骼，老牌语言是它真正能干活的对象。
 > - **🎛️ 设置中心归位：MCP 服务 + 归档对话**：MCP 双向桥从插件页迁入 **设置 → MCP 服务**（连接配置归设置，不再混进插件工坊）；新增豆包 / DeepSeek Harness 同款**归档对话**，并按信息架构放入 **设置 → 归档对话** 独立标签页——侧栏会话悬停归档、只读查看完整历史、搜索、恢复、二次确认删除，侧栏底部不再塞归档入口。
-> - **🧱 v1.2.0 / v1.1.0 的硬实力全部继承**：插件平台 2.0（清单 v2 能力/贡献点门控、四类 UI 插槽、安装/升级/回滚/禁用清理）、MCP 双向桥（stdio 客户端 + 本地 JSON-RPC 2.0 服务端）、工作区检查点与一键回滚、OpenAPI 3.1 + 健康巡检、ToolHost 六段执行链路、五档权限 + 自动审查 + JSONL 审计、JobCenter + SSE + 运行中心、8 个 DSH / Cordis 兼容垫片、系统托盘后台运行。**74 / 74 自动化测试通过。**
+> - **✨ 体验精修：多会话后台并发 + 工作区图片资料 + 主题化回到底部**：生成中不再锁住界面，可随时打开设置、返回首页、新建或切换会话，并让多个会话在后台同时生成，侧栏实时标记运行中的会话；工作区「添加资料」现在支持 PNG / JPG / JPEG / WebP / GIF / BMP / AVIF 图片，自动压缩、生成缩略图与预览，并随最近一条用户消息以多模态输入发送，模型不支持图片时自动剥离图片并回退为纯文本继续；「回到底部」改为居中悬浮、跟随主题底色/描边/阴影与入场动画的胶囊按钮，不再像独立的白色贴块。
+> - **🧱 v1.2.0 / v1.1.0 的硬实力全部继承**：插件平台 2.0（清单 v2 能力/贡献点门控、四类 UI 插槽、安装/升级/回滚/禁用清理）、MCP 双向桥（stdio 客户端 + 本地 JSON-RPC 2.0 服务端）、工作区检查点与一键回滚、OpenAPI 3.1 + 健康巡检、ToolHost 六段执行链路、五档权限 + 自动审查 + JSONL 审计、JobCenter + SSE + 运行中心、8 个 DSH / Cordis 兼容垫片、系统托盘后台运行。**自动化测试全量通过。**
 > - **🎓 老版本全部保留为学习版，而且学得更明白**：v1.2.0、v1.1.0、v1.0.0 均作为**学习版**长期保留在 GitHub Releases，并统一补上更完整的「学习版说明」。新增 **[docs/LEARNING_PATH.md](docs/LEARNING_PATH.md) 学习与开发路线**：逐版本拆解 v1.0.0 桌面壳 → v1.1.0 工具内核 → v1.2.0 插件平台/检查点/MCP → v1.2.1 底层框架化与多语言运行时，附源码阅读顺序、关键模块地图、开发思路、动手练习、自检清单和从 0 复刻的 12 步路线。
 >
-> 👉 [v1.2.1 Release 更新说明](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1) · 🎓 [v1.2.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · 🎓 [v1.1.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · 🎓 [v1.0.0 最老学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0) · 📚 [学习与开发路线](docs/LEARNING_PATH.md) · [learning-edition 分支](https://github.com/289000bithubewwe/boundless/tree/learning-edition)
+> 👉 [v1.2.1 历史更新说明](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1) · 🎓 [v1.2.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · 🎓 [v1.1.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · 🎓 [v1.0.0 最老学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0) · 📚 [学习与开发路线](docs/LEARNING_PATH.md) · 🧾 [第三方许可声明](docs/THIRD_PARTY_NOTICES.md) · [learning-edition 分支](https://github.com/289000bithubewwe/boundless/tree/learning-edition)
 
 桌面壳、本地 HTTP 服务、工具内核、HTTPS 流式代理、WebView2 宿主与单文件自解压安装器全部使用 **Rust x64 原生程序**实现，不依赖 .NET / Electron / 运行时 Node.js。
 
@@ -26,7 +51,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-FB923C.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2B2118.svg)](#下载与安装)
 [![Rust](https://img.shields.io/badge/Rust-x64%20native-FB923C.svg)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/tests-74%20passing-2F855A.svg)](docs/BUILD_AND_TEST.md)
+[![Tests](https://img.shields.io/badge/tests-106%20passing-2F855A.svg)](docs/BUILD_AND_TEST.md)
 
 <p align="center">
   <img src="https://gcore.jsdelivr.net/gh/289000bithubewwe/boundless@main/docs/assets/logo.png" width="120" alt="boundlss 图标">
@@ -51,6 +76,8 @@
 - [下载与安装](#下载与安装)
 - [界面预览](#界面预览)
 - [核心功能](#核心功能)
+- [v1.5.0 更新要点（含 v1.4.0）](#v150-更新要点含-v140)
+- [v1.3.0 更新要点](#v130-更新要点)
 - [v1.1 平台工具内核与运行中心](#v11-平台工具内核与运行中心)
 - [v1.2.1 新能力：Rust 核心框架 3.1、多语言运行时与设置中心](#v121-新能力rust-核心框架-31多语言运行时与设置中心)
 - [v1.2.0 基础能力：MCP 双向桥、工作区检查点与 OpenAPI](#v120-基础能力mcp-双向桥工作区检查点与-openapi)
@@ -68,7 +95,7 @@
 
 ## 下载与安装
 
-> **版本选择**：当前最新版本为 **v1.2.1 无界**（Rust 核心框架 3.1 + 多语言运行时 + 插件平台 2.0 + MCP 服务/归档对话设置中心）；GitHub 上保留 **v1.2.0（插件平台 2.0 + MCP 双向桥 + 检查点回滚 + OpenAPI）**、**v1.1.0（平台工具内核 + 运行中心）** 与 **v1.0.0（最老版）** 作为**学习版**（[Release v1.2.1](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1) · [Release v1.2.0（学习版）](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · [Release v1.1.0（学习版）](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · [Release v1.0.0（学习版）](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0) · [learning-edition 源码分支](https://github.com/289000bithubewwe/boundless/tree/learning-edition) · [学习与开发路线](docs/LEARNING_PATH.md)）。当前仓库内附带的 `boundlss-self-extract.exe` 与 `boundlss-desktop` 已同步为 v1.2.1 构建。
+> **版本选择**：当前最新版本为 **v1.5.0 无界**（长期记忆冻结快照 / 本地会话检索 / Plan Canvas / cron / 技能体检归档 / 评测审计 + DSH 0.4 旧插件兼容桥 + 可选本地能力包 + 真 `SKILL.md` 技能通道 + 单个 `skill` 技能中枢插件 + 插件平台 2.0 + Rust 核心框架 3.1）；GitHub 上保留 **v1.3.0**、**v1.2.1**、**v1.2.0**、**v1.1.0** 与 **v1.0.0** 作为**学习版**（[Release v1.2.1](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.1) · [Release v1.2.0（学习版）](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · [Release v1.1.0（学习版）](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · [Release v1.0.0（学习版）](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0) · [learning-edition 源码分支](https://github.com/289000bithubewwe/boundless/tree/learning-edition) · [学习与开发路线](docs/LEARNING_PATH.md)）。当前仓库内附带的 `boundlss-self-extract.exe` 与 `boundlss-desktop` 已同步为 v1.5.0 构建，GitHub Release 同步发布。
 
 ### 方式一：单文件自解压安装包（推荐）
 
@@ -119,7 +146,7 @@ cd build-src
 npm ci
 npm run build:desktop    # 前端构建 → rc 资源 → cargo release → 组装 boundlss-desktop
 npm run build:sfx        # 先构建桌面版 → 打包 BLSF → 编译单文件安装器
-npm test                 # 74 项自动化测试
+npm test                 # 106 项自动化测试（10 个测试文件）
 ```
 
 构建脚本会自动查找 `BOUNDLSS_RUST_TC`、PATH 中的 `cargo.exe` 或默认 rustup 目录，以及 MSVC / Windows SDK，不依赖特定电脑的用户名路径；`npm run` 通过 `build-src/run-ps.mjs` 自动选择 `pwsh` 或 `powershell`（也可用 `BOUNDLSS_PWSH` 指定）。
@@ -166,8 +193,9 @@ npm test                 # 74 项自动化测试
 - **外观与主题**：基础默认外观为 **蜜桃（#FB923C）· 氛围浓度 50% · 对话框底色 100% · 用户气泡底色 100%**；背景调色器支持色盘实时取色、精选氛围切换并持久化背景，可独立微调画布、对话框与用户气泡颜色；「恢复默认」一键回到蜜桃基础默认（「素白」可切回纯白）。保留白色 UI 与黑色权限图标；已有本机外观设置不会被升级覆盖。
 - **布局设计**：侧栏底部把连接状态与色盘入口合并为统一暖白停靠条，去掉重复齿轮图标，服务商与模型名完整展示；新会话按钮、导航与工作区列表节奏收紧；首页主区整体光学校准上移，输入区改为两行紧凑布局（22px 圆角、更轻盈状态胶囊），顶栏与侧栏头对齐；安装器增加品牌副标题与更醒目的 148×44 主按钮，纵向留白居中。
 - **原生复制粘贴**：输入框右键仅剪切/复制/粘贴，消息气泡右键自动选中并仅显示复制；所有气泡与输入区支持原生文本选择。
+- **主流级回复与展示**：内置回答框架参考豆包 / DeepSeek Harness / ChatGPT / Claude / Cursor 等产品，默认结论先行、按任务自适应结构（快问快答、操作排查、对比选择、代码工程、写作、调研、方案计划），不再强制在正文输出“思考链/结论”模板；设置 → 生成与压缩可切换「自动 / 精简 / 标准 / 详细」回复风格。Markdown 支持嵌套列表、任务清单、提示块、对齐表格、安全图片、代码语言与文件名标签、本地语法高亮、流式未闭合代码块容错；思考与工具调用收进可折叠“执行过程”摘要，支持复制反馈、停止后继续生成、友好错误卡、自动升级通知卡；「回到底部」按钮居中悬浮在输入区上方，底色、描边与阴影跟随当前主题，带图标圆与入场动画。
 - **五档权限**：仅对话 / 仅可查看 / 工作区内修改 / 完全权限 / 自动审查，真实控制本地文件读写、编辑、删除、搜索与命令执行。
-- **会话与工作区**：白色“新会话”按钮（或 `Ctrl+K`）新建并打开空会话；多工作区、工作区指令、最多 40 个文本资料文件（单个 ≤ 200 KB）、历史会话搜索/重命名/归档/恢复/只读查看/删除；「设置 → 归档对话」独立标签页支持搜索归档记录并随时恢复回原工作区。
+- **会话与工作区**：白色“新会话”按钮（或 `Ctrl+K`）新建并打开空会话；多工作区、工作区指令、最多 40 个资料（文本单个 ≤ 200 KB；图片支持 PNG / JPG / JPEG / WebP / GIF / BMP / AVIF，原图 ≤ 6 MB、自动压缩后 ≤ 1 MB、工作区图片总量约 3 MB，列表带缩略图与预览）；工作区图片会随最近一条用户消息作为多模态输入发送，当前模型接口不支持图片时自动跳过图片并提示、改用纯文本继续；多个会话可同时独立生成，生成期间可自由切换设置 / 首页 / 其他会话并在侧栏看到运行中标记；历史会话搜索/重命名/归档/恢复/只读查看/删除；「设置 → 归档对话」独立标签页支持搜索归档记录并随时恢复回原工作区。
 - **GitHub 查询**：仓库搜索与分页、排序、详情与 README 摘要、Issue / PR、一键引用到对话；可选 GitHub Token（只发往 `api.github.com`）。
 - **子智能体**：手动派发或对话内 `spawn_subagent` / `spawn_subagents` 并行派发，独立上下文与工具权限，支持轨迹查看与结果引用。
 - **上下文自动压缩**：接近阈值自动把较早消息合并为累计摘要，也可手动压缩；完整对话仍保留在界面中。
@@ -188,7 +216,7 @@ v1.1 的重点是把“工具如何在平台里安全运行”做扎实，界面
 
 | 模块 | 职责 |
 | --- | --- |
-| `rust/src/tools.rs`（ToolHost） | 统一工具注册表 `catalog()`；11 个原生工具描述符（含 `browser` / `computer` / `diagnose` / `polyglot`）；外部工具注册与 `track` 生命周期（`begin / log / progress / artifact / finish / cancel / review`）；固定执行流水线 `validate → policy → autoReview 复核/approval → execute → envelope → audit`；`autoReview` 权限强制要求 `reviewed:true`，否则以 `AUTO_REVIEW_REQUIRED` 拒绝；`phase:"review"` 记录自动审查拒绝/失败；旧 `/api/fs/*`、`/api/exec` 通过 `legacy_execute` 继续走 ToolHost |
+| `rust/src/tools.rs`（ToolHost） | 统一工具注册表 `catalog()`；22 个原生工具描述符（v1.1 的 11 个 + v1.3 统一的 `skill` 技能中枢 + v1.4 知识层工具 + v1.5 的 `http_fetch / transcribe_audio / daily_brief`；旧 9 个技能/知识/设计工具名仅保留为后端兼容别名，不进入目录与模型工具表）；外部工具注册与 `track` 生命周期（`begin / log / progress / artifact / finish / cancel / review`）；固定执行流水线 `validate → policy → autoReview 复核/approval → execute → envelope → audit`；`autoReview` 权限强制要求 `reviewed:true`，否则以 `AUTO_REVIEW_REQUIRED` 拒绝；`phase:"review"` 记录自动审查拒绝/失败；旧 `/api/fs/*`、`/api/exec` 通过 `legacy_execute` 继续走 ToolHost |
 | `rust/src/policy.rs`（PermissionBroker） | 五档权限 × 工具来源/类别判定：`chat` 全部拒绝；`readOnly` 仅 read 与外部工具；`workspaceWrite` 追加工作区内 write；`fullAccess`（无需审核）/ `autoReview`（自动审查器复核）允许命令与全部工具；内置四项核心能力按动作再分层（浏览器只读动作允许 `readOnly`，交互/脚本需 `workspaceWrite`；电脑操作 `list_apps / list_windows / state / screenshot / close` 允许 `readOnly`，`activate / click / type / press / set_value / scroll / drag` 需 `workspaceWrite` 及以上；诊断静态 `baseline / verify` 允许 `readOnly`，带 `command` 需 `fullAccess / autoReview`；多语言 `detect / analyze / 静态 troubleshoot` 允许 `readOnly`，`run` 与带 `command/task` 的 `troubleshoot` 需 `fullAccess / autoReview`）；返回稳定错误码（`PERMISSION_DENIED`、`WORKSPACE_SCOPE_DENIED`、`UNKNOWN_MODE` 等） |
 | `rust/src/jobs.rs`（JobCenter） | 任务状态 `queued / running / waiting_approval / succeeded / failed / cancelled`；进度（0–100）、日志、产物、失败原因、取消标记、超时、审批挂起与恢复、已结束任务清理、`metrics`（运行中数量与最近完成任务）；审批/审核字段支持 `pending / approved / denied / auto（无需审核） / reviewed（已复核） / review_failed（审核失败） / review_required（未复核）` |
 | `rust/src/events.rs`（EventBus） | 内存环形事件队列（保留最近 600 条，单调递增 `seq`）；事件类型 `job.created / job.updated / job.progress / job.cancel_requested / job.finished / tools.updated`；`/api/events` 为 SSE 实时流（20 秒轮换连接，5 秒心跳） |
@@ -199,6 +227,7 @@ v1.1 的重点是把“工具如何在平台里安全运行”做扎实，界面
 | `rust/src/polyglot.rs`（多语言运行时与排障） | 零外部 crate 依赖：一次性索引 PATH + 并行探测 26 种运行时/包管理器/编译器版本；扫描项目（BFS 深度 6、最多 3200 文件，跳过 `node_modules/target/.git` 等）识别 10 种语言、框架、入口与依赖清单；生成五类推荐命令；复用受控 PowerShell 执行器运行并返回退出码/日志；14+ 条跨语言错误规则输出分类、证据与修复建议 |
 | `rust/src/converter.rs`（核心插件转换服务） | 由原 `plugins/plugin_convert.rs` 迁入核心架构：识别 CommonJS / ESM / DSH / 清单 v2 / 无清单脚本，改写模块/依赖、补齐垫片、生成清单并经同一套预检植入；对外只作为 `/api/framework/convert/analyze|run` 核心服务，`/api/plugins/convert/*` 已移除 |
 | `rust/src/framework.rs`（核心框架元数据） | 声明 `boundlss-core-rust` 3.1 的四项底层能力（`browser-operator` / `computer-operator` / `coding-diagnose-fix` / `polyglot-runtime`）、`coreServices`（`plugin-converter`）、对应原生工具、启停设置槽、动作与只读动作列表及内置方法论提示词；供 `/api/framework`、`/api/health`、OpenAPI 与工具目录复用 |
+| `rust/src/perf.rs`（常驻热核与性能） | 零依赖热路径：64 字节对齐 `MailboxSlot`（seq 8B + req_id 8B + opcode 2B + flags 2B + len 4B + 40B 负载，`const` 断言恰好 64B）、64 槽 SPSC 环、256 项预注册 opcode 热核表、`Local\boundlss.mailbox.v1` 共享内存（64B 头部 + 64B 消息槽，魔法/版本/长度校验、`WaitOnAddress` 阻塞唤醒、`WakeByAddressSingle` 通知）、启动阶段时间线（入口→单实例→信箱→MCP 预热→服务绑定→窗口创建→WebView 环境/控制器→导航/界面就绪）与 TSC/QPC 微基准（热核分发、两线程信箱乒乓、p50/p95/p99/p999）；`--background` 预热隐藏窗口并常驻托盘 |
 
 ### 统一 ToolDescriptor
 
@@ -206,7 +235,7 @@ v1.1 的重点是把“工具如何在平台里安全运行”做扎实，界面
 
 `id`、`source`（`native / github / plugin / subagent / builtin / mcp`）、`inputSchema`、`outputSchema`、`sideEffect`（`read / write / delete / execute / network / system` 等）、`timeout`（毫秒）、`cancellable`、`parallelSafe`、`requiredPermission`（`read / write / command / browser / computer / diagnose`）、`renderer`；另附 `title`、`description`、`class` 用于运行中心展示。MCP 工具描述符带来源侧完整 `inputSchema`。
 
-11 个原生工具：
+22 个原生工具（下表为 v1.1 原有的 11 个；v1.3 新增统一的 `skill` 技能中枢，覆盖 `auto` 自动选技能并加载正文、`list`、`read`、`search`、`doctor`、`hig`、`web`、`contrast`、`tokens`、`a11y`，旧 9 个工具名仅作兼容别名；v1.4 新增知识层工具 `memory / session_search / plan_canvas / cron / document_convert / solver / writing_voice_stats`；v1.5 新增 `http_fetch / transcribe_audio / daily_brief`）：
 
 | 工具 | 标题 | 类别 / 所需权限 | 副作用 | 超时 | 可取消 | 并行安全 | 渲染器 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -273,7 +302,12 @@ v1.2.1 把平台最关键的执行能力从“插件/提示词”提升为**编�
 
 - **设置 → MCP 服务**：v1.2.1 把「MCP 双向桥」管理面板从插件页彻底移除，迁入设置弹窗独立标签页（仅本地桌面版显示，打开标签时自动拉取 `/api/mcp/list`）。可添加 stdio MCP 服务（名称 / 命令 / 参数 / 工作目录 / 超时）、全部重连、单个重连、行内二次确认移除；显示连接状态、工具数、最近错误与已暴露工具 chip。连接失败保留配置并显示原因，不拖垮主界面；配置独立保存、即时生效。
 - **设置 → 归档对话（豆包 / DeepSeek Harness 同款）**：侧栏每条会话悬停即可一键归档，归档后从工作区会话列表收起但不删除任何消息；归档入口位于设置弹窗独立标签页并带数量角标，支持标题 / 工作区 / 消息内容搜索，每条展示最后一条消息预览、条数与归档时间。点击「查看」关闭设置并以只读方式打开完整历史（顶部归档提示条含「返回归档」与恢复按钮，底部恢复栏，禁止发送 / 重新生成 / 重命名），可随时「恢复」回原工作区继续对话，或二次确认永久删除并返回设置归档页。归档状态写入本地快照与 JSON 备份，旧备份自动兼容为未归档，已归档会话不会在重启时被自动打开。
-- **设计原则**：连接配置（MCP）与数据管理（归档）归「设置」；第三方扩展归「插件页」；执行能力与底层框架归「Rust 内核 / 运行中心」。
+- **回答框架与回复体验升级**：`agent.js` 用自适应「回答框架」取代旧版强制 `**思考链**/**结论**` 模板，并在设置 → 生成与压缩提供回复风格（自动 / 精简 / 标准 / 详细）；`markdown.js` + `syntax.js` 新增嵌套列表、任务清单、callout 提示块、单列/多列对齐表格、转义表格单元格、安全远程图片（失败回退链接）、双反引号行内代码、代码标题/语言标签与本地语法高亮；`ui.js` / `events.js` 新增执行过程折叠摘要、紧凑工具卡、复制成功反馈、停止后原消息续写、错误分类提示与操作、自动升级通知卡、回到底部按钮；所有历史消息与流式消息共用同一渲染管线。
+- **体验精修：回到底部融入主题、工作区图片资料与后台多会话并发**：
+  - **回到底部**：`renderChatView()` 新增 `.chat-stage` 包裹滚动区与按钮，按钮改为 `left:50%` 居中悬浮、30px 胶囊高度，使用 `color-mix` 混合主题输入区底色/描边、主题阴影 tint 与 `backdrop-filter`，内部新增 `.scroll-bottom-ic` 图标圆与「回到底部」文案，带 `scroll-bottom-enter` 入场动画；消息区底部预留 32px 避免遮挡最后一条消息。
+  - **工作区图片资料**：`events.js` 的 `addFilesToWorkspace()` 区分图片与文本，按 6 MB 原图上限、约 3 MB 工作区图片总量、最多 40 个资料校验；大于 320 KB 的图片用 canvas 最长边 1280 自动压缩（WebP 0.82 优先，必要时回退 JPEG 0.82，压缩后 ≤ 1 MB），以带 `dataUrl / width / height / mime / storedBytes` 的 `kind:"image"` 记录保存；`ui.js` 渲染 42px 缩略图、资料元信息与可展开图片预览；`agent.js` 经 `workspaceImageFiles()` / `attachWorkspaceImagesToMessages()` 把最近 4 张工作区图片附加到最后一条用户消息（`image_url` 多模态 part），图片不再拼入系统提示词，`computeContextState()` 每张图片计 850 tokens；`api.js` 的 `streamChat()` 遇到接口返回图片不支持类 400 错误时，自动剥离图片 part 并附加「当前模型接口不支持图片输入，已跳过工作区图片内容，仅使用文字继续」重试一次，`runTurn()` 捕获 `imagesDropped` 并 toast 提示。
+  - **后台并发生成**：`state.js` 的 `generating` 新增 `bySession` 映射与 `beginGeneration / updateGeneration / finishGeneration / getGenerationForSession / isGeneratingSession / anyGenerating / activeGenerationSessionIds / resetGeneratingState`，保留兼容聚合字段；`runTurn()` 按会话独立运行、阶段计时与流式渲染仅在当前会话可见时刷新，后台会话继续累积内容；`events.js` 移除设置、首页、新建会话、打开其他会话、运行快捷任务/技能等全局拦截，仅保留当前会话发送/重新生成/压缩/权限切换的会话级限制，删除/归档运行中会话及工作区时给出针对性提示；`ui.js` 的侧栏会话行用 `.session-running` 旋转指示器与 `.is-running` 高亮，聊天输入区仅在本会话生成时显示停止按钮；`platform-local.js` 以 `anyGenerating()` 决定持久化与 `resetGeneratingState()` 水合。
+- **设计原则**：连接配置（MCP）与数据管理（归档）归「设置」；第三方扩展归「插件页」；执行能力、底层框架与回答质量归「Rust 内核 / 运行中心 / 内置助手」。
 
 ### 固定执行链路与标准结果封套
 
@@ -309,7 +343,7 @@ v1.2.1 把平台最关键的执行能力从“插件/提示词”提升为**编�
 - **刷新恢复**：真实启动 `--server-only` 实例，创建长命令任务后重新查询列表与详情可接回运行中任务、日志与产物。
 - **取消时效**：`/api/jobs/cancel` 响应快于 500 ms，执行器 1 秒内感知并终止进程树（实测 API 约 16 ms、执行器约 10 ms 轮询）。
 - **审计导出**：`/api/audit/export` 返回 `application/x-ndjson` 与 `Content-Disposition: attachment; filename="boundlss-tool-audit.jsonl"`，每条记录字段完整。
-- 自动化测试：全套测试通过（含 `kernel.test.mjs` 内核子验收、autoReview 联动、内置无头浏览器全链路、原生电脑操作与诊断基线验收、`v12.test.mjs` 的 MCP 双向桥 / 检查点回滚 / OpenAPI 健康巡检与 `/api/framework`，以及运行中心、插件插槽、设置内 MCP 管理 UI 与归档对话全流程 UI 集成测试）。
+- 自动化测试：全套 106 项测试通过（含 `kernel.test.mjs` 内核子验收、autoReview 联动、内置无头浏览器全链路、原生电脑操作与诊断基线验收、`v12.test.mjs` 的 MCP 双向桥 / 检查点回滚 / OpenAPI 健康巡检与 `/api/framework`、`v13.test.mjs` 的证据式写入门禁 / 技能通道 / 离线知识包 / 预检信任边界 / 统一技能中枢单插件验收、`v15.test.mjs` 的 DSH 0.4 兼容 RPC / 长期记忆冻结与会话检索 / Plan Canvas 批注与 verdict / cron 零模型调用预检 / 技能体检归档恢复 / 评测比较与激活回滚 / `http_fetch` / `daily_brief` / `transcribe_audio` / 本地能力包与前端交互验收、核心逻辑层的工作区图片多模态上下文与纯文本回退、多会话独立生成状态，以及界面层的图片上传/预览/持久化、后台生成中导航并并发启动第二会话、回到底部结构断言、运行中心、插件插槽、设置内 MCP 管理 UI、归档对话与「+ → 计划/目标」运行时绑定全流程 UI 集成测试）。
 
 ## v1.2.0 基础能力：MCP 双向桥、工作区检查点与 OpenAPI（v1.2.1 沿用）
 
@@ -332,14 +366,17 @@ v1.2.1 把平台最关键的执行能力从“插件/提示词”提升为**编�
 - `GET /api/openapi.json`（无需本机标记）：返回 OpenAPI 3.1.0 文档，覆盖 `health / openapi / framework / tools / jobs / audit / checkpoints / mcp / events / proxy / fs / exec / plugins` 全部主要路径，含 `LocalMarker`（`X-Boundlss-Local`）安全方案与 `x-boundlss` 能力扩展（`toolHost:"v2"`、`checkpoints`、`mcpClient`、`mcpServer`、`plugins:"2.0"`、`computerOperator`、`codingDiagnoseFix`、`polyglotRuntime`、`pluginConverterCore`、`framework:"boundlss-core-rust"`、`frameworkCapabilities`）。
 - `GET /api/framework`：`{ ok:true, engine:"boundlss-core-rust", version:"3.1", native:true, capabilityCount:4, capabilities:[{ id, name, tool, setting, engine:"rust", native:true, module, actions, readOnlyActions, summary, prompt }], coreServices:[{ id:"plugin-converter", role:"core-service", alwaysOn:true, module:"converter.rs", version, formats, endpoints, usedBy, summary }] }`，声明四项底层能力及内置方法论提示词，以及核心插件转换服务。
 - `POST /api/framework/convert/analyze` / `POST /api/framework/convert/run`：核心插件转换服务的分析与转换植入接口（原 `/api/plugins/convert/*` 已移除）。
-- `GET /api/health`：`{ ok:true, app:"boundlss", edition:"无界", version:"1.2.1", proxy:"https-only", toolHost:"v2", time, capabilities:{ toolKernel, checkpoints, mcpClient, mcpServer, openapi, plugins:"2.0", headlessBrowser, computerOperator, codingDiagnoseFix, polyglotRuntime, pluginConverterCore, sse, audit }, framework:{ engine, version, native, capabilities, coreServices, tools }, endpoints:{ openapi, framework, mcpRpc, events, checkpoints }, permissionModes:[...], toolSources:[...,"mcp"] }`；未知 `/api/*` 返回 JSON 404。
+- `GET /api/health`：`{ ok:true, app:"boundlss", edition:"无界", version:"1.5.0", proxy:"https-only", toolHost:"v2", time, capabilities:{ toolKernel, checkpoints, mcpClient, mcpServer, openapi, plugins:"2.0", headlessBrowser, computerOperator, codingDiagnoseFix, polyglotRuntime, pluginConverterCore, skillChannel, skillPacks, designTools, doctor, sse, audit, hotCore, microMailbox, startupTrace }, framework:{ engine, version, native, capabilities, coreServices, tools }, endpoints:{ openapi, framework, mcpRpc, events, checkpoints }, permissionModes:[...], toolSources:[...,"mcp"] }`；未知 `/api/*` 返回 JSON 404。v1.4/v1.5 的本地知识层与可选能力包状态通过 `GET /api/capabilities/status` 查询（健康接口保持原字段不变，避免破坏旧客户端）。
 
 ## 系统托盘与后台运行
 
 - **关闭即隐藏到托盘**：点标题栏关闭按钮、按 `Alt+F4` 或关闭任务栏预览窗格时，主窗口隐藏到系统托盘而不是退出。隐藏期间不销毁 WebView、不挂起内核，正在进行的对话、子智能体、插件任务与本地服务继续运行（`/api/health` 可访问）。
 - **托盘菜单**：在任务栏通知区域右键 boundlss 图标，菜单为“打开 boundlss”与“退出 boundlss”；左键单击或双击托盘图标直接显示窗口。
 - **任务联动（v1.1）**：托盘提示实时显示运行中任务数量（如 `boundlss · 后台运行中 · 2 个任务运行中`）；任务完成、失败或取消时弹出系统托盘气泡通知（带状态与工具名）；后台任务结束后计数自动回落。
-- **再次启动唤醒**：窗口隐藏在托盘时，再次双击桌面快捷方式不会启动第二份程序，而是通知已有实例把窗口显示并置前。
+- **再次启动唤醒**：窗口隐藏在托盘时，再次双击桌面快捷方式不会启动第二份程序，而是通知已有实例把窗口显示并置前。v1.3.0 优先通过 64 字节共享内存信箱（`Local\boundlss.mailbox.v1`）写入唤醒 opcode 并经 `WaitOnAddress` 唤醒常驻实例，失败时才回退窗口枚举；`boundlss.exe --background`（或 `--tray`）启动时窗口保持隐藏、WebView2 后台预加载并常驻托盘，首次双击即可瞬间显示已预热窗口，不再新建 WebView2。
+- **启动性能面板**：设置 → 关于 → 「热核与启动性能」可查看进程内各阶段耗时（入口、单实例、热核信箱、MCP 预热、服务绑定、窗口创建、WebView 环境/控制器、页面加载、界面就绪），并一键运行微基准查看热核 opcode 分发与 64B 信箱往返的 p50/p99；同样的数据可通过 `GET /api/perf/report`、`POST /api/perf/bench` 获取。启动时间线自动写入 `%LOCALAPPDATA%\boundlss\logs\startup-trace.json`。
+- **本机实测（2026-12-30，TSC 约 3.11 GHz，20000 次采样含 rdtsc 计时开销约 26 ns）**：热核 opcode 分发 p50 ≈ 13.5 ns / p99 ≈ 35.7 ns / mean ≈ 19.9 ns；64B 槽位两线程 SPSC 往返 p50 ≈ 255.6 ns / p99 ≈ 480 ns / mean ≈ 279.1 ns，两项均明显低于 1000 ns / 5000 ns 与 5000 ns / 20000 ns 的目标线；二次启动经共享内存信箱写入 `OP_WAKE_UI` 后约 0.1–0.3 s 退出（实测 83–288 ms），常驻实例 `wakeCount`/`lastWakeSeq` 递增并确认 `ackSeq`，全程只有 1 个 boundlss 进程。启动时间线可定位 `ShowWindow` 等待（当前 Win11 环境约 0.63 s，与桌面窗口管理器相关）以及 WebView2 控制器/导航阶段，便于后续继续优化冷启动。
+- **后台预热启动示例**：`boundlss.exe --background`（或 `--tray`）启动后不立即弹窗，而是隐藏预热 WebView2 并常驻托盘；之后双击桌面快捷方式或再次运行 `boundlss.exe` 会直接唤醒该窗口，无需重新创建进程与 WebView2。
 - **资源管理器重启自愈**：监听 `TaskbarCreated` 消息，Explorer 重启后自动重新挂载托盘图标。
 - **退出路径**：仅托盘菜单“退出 boundlss”、安装/自检 `--smoke-test` 等显式退出路径会真正结束进程；启动失败时也会强制退出，避免程序躲在托盘里无法操作。
 - **最小化优化**：最小化时隐藏 WebView 控制器、设置 `ICoreWebView2_19::MemoryUsageTargetLevel=LOW` 并 `TrySuspend`；恢复时 `Resume` 并恢复正常内存档位。仅最小化走挂起逻辑，隐藏到托盘不挂起，保证后台任务继续运行。
@@ -395,7 +432,7 @@ boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但�
 | `shell` | `ctx.shell.exec / run`（经 ToolHost `run_command` 与五档权限/自动审查链路） |
 
 - **未声明就不能用**：运行时用 `CAPABILITY_DENIED: 插件 <id> 未声明能力 <name>，无法…` 拒绝；`contributes` 未声明的具体工具/命令/槽位抛 `CONTRIBUTE_DENIED`；只读插槽注册 `onAction` 抛 `SLOT_READONLY`；交互插槽缺少 `onAction/run` 抛 `SLOT_INTERACTIVE`。
-- **未知能力**：`capabilities` 只接受上表 10 项；写入未知项在预检阶段报 `UNKNOWN_CAPABILITY` 并列出可用能力。`engines.boundlss` 不满足当前运行时 `1.2.1` 时报 `RUNTIME_UNSUPPORTED`。
+- **未知能力**：`capabilities` 只接受上表 10 项；写入未知项在预检阶段报 `UNKNOWN_CAPABILITY` 并列出可用能力。`engines.boundlss` 不满足当前运行时 `1.5.0` 时报 `RUNTIME_UNSUPPORTED`。
 - **旧版清单（兼容模式）**：没有 `manifestVersion: 2` 的旧版插件（含 DSH 兼容包）自动进入 `legacy-dsh` / `legacy-native` 兼容模式，按平台兼容能力集 `tools / prompts / hooks / storage / fs.read / fs.write / http.fetch` 授权，无需重写；但无法使用 UI 插槽、命令、结果渲染器和能力门控。
 
 ### UI 插槽：右侧面板、设置页、输入区动作、结果渲染器
@@ -416,6 +453,7 @@ boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但�
 
 - **安装**：`POST /api/plugins/install { source, replace? }` → 预检 → 复制进临时目录 `.staging-<id>-<pid>`（最多 2400 文件 / 80 MB，跳过 `.git` 与符号链接）→ 原子重命名到 `<plugins>/<id>` → 前端激活并按清单/能力门控注册。未通过预检的插件不会被植入。
 - **升级**：`POST /api/plugins/upgrade { source }`（新版本目录，清单 id 必须对应已安装插件）→ 先把当前版本备份到 `<plugins>/.history/<id>/<backupId>` → 替换目录 → 前端激活新版本。**激活失败自动调用 `/api/plugins/rollback` 恢复旧版本并提示回滚原因**，当前插件保持旧版本可用。
+- **不兼容才提示的 AI 自动升级**：插件卡片不再无条件显示手动升级按钮；只有检测到版本/运行时约束不兼容、兼容扫描失败、预检阻断（缺能力/缺入口/非法清单等）或插件加载错误时，才显示「发送到工作区升级」。点击后调用 `POST /api/plugins/upgrade-workspace { id }` 把插件复制到 `<数据根>/plugin-upgrade-workspaces/<id>` 暂存工作区，自动创建「插件 AI 升级 · 插件名」工作区与会话（代码模式 + 工作区内修改权限）；已连接模型时立即发送升级提示词，由 AI 读取源码并写出修复后的原生清单 v2 插件；若尚未连接模型，则把升级任务放进工作区输入框，连接后发送即可。AI 本轮结束后前端自动复跑预检，通过且插件 ID 未变才调用升级接口备份并安装，激活失败仍自动回滚；预检失败保留旧版，可在同一会话继续让 AI 修正后重试。
 - **回滚**：`POST /api/plugins/rollback { id, backupId? }`；不传 `backupId` 默认选最近备份。每次回滚前先备份当前版本并删除被恢复的那份记录，因此可以在历史版本之间反复来回回滚；没有历史备份时返回“没有可回滚的历史版本…”。插件卡片展示「回滚 (N)」按钮与历史版本列表。
 - **禁用隔离**：停用/移除会按顺序清理插件定时器（`ctx.setTimeout / setInterval`）、`ctx.effect` 清理函数、工具注册、提示词段、钩子、命令、四类 UI 插槽与结果渲染器；重新启用会重新 `import()` 入口并恢复全部注册。停用插件不会影响其他插件与主界面。
 - **配置热更新**：插件 `Config.toUI()` 生成表单字段，保存后写入 `pluginPrefs` 并热重载该插件；插件禁用后仍保留配置表单缓存，方便再次启用。
@@ -426,7 +464,7 @@ boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但�
 
 | 入口 | id | 演示内容 |
 | --- | --- | --- |
-| 文本工具（DSH 兼容样例） | `boundlss-text-kit` | `text_inspect`、`timestamp_convert` 两个工具与 `maxPreview` / `addPrompt` 配置项 |
+| 文本工具（原生清单 v2 示例） | `boundlss-text-kit` | `capabilities: tools, prompts`；`text_inspect`、`timestamp_convert` 两个工具、提示词段与 `maxPreview` / `addPrompt` Config 表单，不依赖 DSH 垫片 |
 | HTTPS 查询 | `boundlss-https-query` | `capabilities: tools, http.fetch, ui.slot, storage`；`https_query` 工具经 `ctx.http.fetch` 发 HTTPS GET；右侧交互面板与设置页交互卡片 |
 | 工作区报告生成 | `boundlss-workspace-report` | `capabilities: tools, prompts, hooks, commands, ui.slot, storage`；`workspace_report` 工具、提示词段、`tools/post-execute` 钩子、`/report` 命令、右侧只读面板、设置页交互卡片、输入区动作、结果渲染器全套插槽 |
 | 插件模板 | `boundlss-starter-plugin` | 一键生成 `plugin.json / index.js / icon.svg / README.md` 四文件骨架，默认声明 `tools, prompts, hooks, commands, ui.slot, storage` 与完整 `contributes`，可直接改造成自己的插件 |
@@ -465,9 +503,12 @@ boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但�
 | **v1.0.0** | 🎓 最老学习版 | Rust 原生桌面壳 + WebView2 + 内嵌前端 + 本地 HTTP + HTTPS-only 代理 + 单文件自解压安装器 | `desktop.rs`、`webview.rs`、`server.rs`、`proxy.rs`、`sfx.rs` |
 | **v1.1.0** | 🎓 学习版 | ToolHost 六段执行链路、五档权限 + 自动审查 + 审计、JobCenter / EventBus / SSE、运行中心 | `tools.rs`、`policy.rs`、`jobs.rs`、`events.rs`、`audit.rs`、`run-center.js` |
 | **v1.2.0** | 🎓 学习版 | 插件平台 2.0（清单 v2 / 能力与贡献点门控 / UI 插槽 / 生命周期）、MCP 双向桥、工作区检查点回滚、OpenAPI 3.1 | `plugins.rs`、`mcp.rs`、`checkpoints.rs`、`openapi.rs`、`plugins.js` |
-| **v1.2.1** | 🚀 当前最新版 | 底层框架化（`framework.rs` 3.1）、四大原生能力、多语言运行时 `polyglot.rs`、插件转换器核心服务化、设置中心归位 | `framework.rs`、`polyglot.rs`、`converter.rs`、`server.rs`、`ui.js`、`state.js` |
+| **v1.5.0** | 🚀 当前最新版 | DSH 0.4 旧插件兼容桥（版本豁免/兼容更新）、长期记忆冻结快照、本地会话检索、Plan Canvas 批注与 verdict、分层 cron 预检、技能库体检归档恢复、评测比较与激活回滚、可选本地能力包（MinerU / whisper.cpp / solver / 文风统计 / 每日简报 + `http_fetch`） | `rust/src/dsh.rs`、`rust/src/knowledge.rs`、`rust/src/eval.rs`、`rust/src/capabilities.rs`、`src/knowledge.js`、`src/permissions.js`、`test/v15.test.mjs` |
+| **v1.4.0** | 🎓 学习版（并入 v1.5） | 本地知识层：长期记忆快照、会话检索、Plan Canvas、cron 触发器、技能归档 ledger 与评测审计 | `rust/src/knowledge.rs`、`rust/src/eval.rs`、`src/knowledge.js` |
+| **v1.3.0** | 🎓 学习版 | 真 `SKILL.md` 技能通道、预检/信任边界、统一错误封套与 doctor、证据式写入门禁、离线 Apple HIG/modern-web/demolab/ECC 知识包、单个 `skill` 技能中枢插件（自动路由自动调用）、技能管理并入技能中枢卡片 | `skills.rs`、`packs.rs`、`design.rs`、`src/evidence-gate.js`、`src/agent.js`、`src/ui.js` |
+| **v1.2.1** | 🎓 学习版 | 底层框架化（`framework.rs` 3.1）、四大原生能力、多语言运行时 `polyglot.rs`、插件转换器核心服务化、设置中心归位、体验精修（多会话后台并发 / 工作区图片多模态 / 主题化回到底部） | `framework.rs`、`polyglot.rs`、`converter.rs`、`server.rs`、`state.js`、`agent.js`、`api.js`、`events.js`、`ui.js`、`styles.css` |
 
-**推荐阅读顺序**：先跑通当前版构建与 74 项测试 → 亲手用一遍五档权限、运行中心、设置里的 MCP 与归档、`polyglot` 分析一个 Python/Java 项目 → 按 v1.0.0 → v1.1.0 → v1.2.0 → v1.2.1 看每个阶段解决了什么工程问题 → 对照源码地图与练习自测。
+**推荐阅读顺序**：先跑通当前版构建与 106 项测试（10 个测试文件）→ 亲手用一遍插件页技能中枢 `skill(action="auto")`、技能管理卡片、`/apple-design`、`skill(action="doctor")`、设计 lint 与证据写入门禁，再到首页/对话左下角 `+` 选择「计划」或「目标」体验运行时绑定、内嵌计划卡片与解绑 chip，以及后台长期记忆冻结快照、Plan Canvas 批注回推、cron 预检与能力包状态 → 再按五档权限、运行中心、设置里的 MCP 与归档、`polyglot` 分析一个 Python/Java 项目、工作区图片上传与多会话后台生成 → 按 v1.0.0 → v1.1.0 → v1.2.0 → v1.2.1 → v1.3.0 → v1.4.0 → v1.5.0 看每个阶段解决了什么工程问题 → 对照源码地图与练习自测。
 
 **开发思路主线**：
 
@@ -476,7 +517,7 @@ boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但�
 3. **可回滚是强一致承诺**：检查点超过 600 文件 / 32 MB 宁可标记不完整并拒绝回滚，也不恢复一半。
 4. **平台基础设施下沉底层，第三方扩展走插件**：浏览器 / 电脑 / 诊断 / 多语言 / 转换器进入 Rust 核心框架，插件平台专注第三方业务工具、提示词与 UI 扩展。
 5. **信息架构按用户心智归位**：连接配置（MCP）与数据管理（归档）放「设置」，扩展放「插件页」，任务与执行证据放「运行中心」。
-6. **测试即契约**：8 个测试文件、74 个测试点覆盖权限矩阵、真实 Edge headless、电脑操作、诊断基线、多语言运行时、MCP、检查点、插件生命周期与 UI 集成；改完 Rust/前端/README 必须重建桌面版与 SFX 保证字节一致。
+6. **测试即契约**：10 个测试文件、106 个测试点覆盖权限矩阵、真实 Edge headless、电脑操作、诊断基线、多语言运行时、MCP、检查点、插件生命周期、真技能通道与离线知识包、统一技能中枢、证据式写入门禁、长期记忆/Plan Canvas/cron/评测审计、DSH 兼容 RPC、可选本地能力包、工作区图片多模态与回退、多会话后台并发、「+ → 计划/目标」运行时绑定与 UI 集成；改完 Rust/前端/README 必须重建桌面版与 SFX 保证字节一致。
 
 **学习版 Release 入口**：[v1.2.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.2.0) · [v1.1.0 学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.1.0) · [v1.0.0 最老学习版](https://github.com/289000bithubewwe/boundless/releases/tag/v1.0.0) · [learning-edition 源码分支](https://github.com/289000bithubewwe/boundless/tree/learning-edition)
 
@@ -489,7 +530,7 @@ boundlss 的插件系统参考 DeepSeek Harness / Cordis 的插件形态，但�
 **一套界面，两种封装**：`build-src/src/` 下的前端源码同时构建为桌面版（`build-src/desktop/web/app.js`，内嵌进 `boundlss.exe`）与豆包工作台版（`harness-lite-workbench/`，运行在宿主沙箱中）。桌面版是核心交付形态：
 
 - **Win32 桌面壳 `desktop.rs`**：无边框主窗口、`WM_NCCALCSIZE` / `WM_NCHITTEST`、DWM 白色标题栏与无边框客户区、窗口状态消息桥、系统托盘与后台运行（任务数提示 + 完成气泡）、单实例互斥量、WebView2 初始化调度、`--smoke-test` / `--server-only` / `--port` 自检参数。
-- **工具内核（v1.1）**：`tools.rs`（ToolHost 注册表、11 个原生描述符、外部工具 `track` 生命周期、固定执行流水线与结果封套）、`policy.rs`（PermissionBroker 五档权限判定）、`jobs.rs`（JobCenter 任务状态/日志/进度/产物/取消/审批/指标）、`events.rs`（EventBus 环形队列与 SSE）、`audit.rs`（JSONL 审计写入/读取/导出）；**Rust 核心框架 3.1** 由 `framework.rs` 统一声明，`browser.rs` 驱动系统 Edge / Chrome headless，`computer.rs` 以 Win32 API 操作桌面窗口，`diagnose.rs` 采集故障基线与复验指纹，`polyglot.rs` 提供多语言运行时探测、项目分析、受控运行与排障。
+- **工具内核（v1.1）**：`tools.rs`（ToolHost 注册表、22 个原生描述符、外部工具 `track` 生命周期、固定执行流水线与统一结果封套）、`policy.rs`（PermissionBroker 五档权限判定）、`jobs.rs`（JobCenter 任务状态/日志/进度/产物/取消/审批/指标）、`events.rs`（EventBus 环形队列与 SSE）、`audit.rs`（JSONL 审计写入/读取/导出）；**Rust 核心框架 3.1** 由 `framework.rs` 统一声明，`browser.rs` 驱动系统 Edge / Chrome headless，`computer.rs` 以 Win32 API 操作桌面窗口，`diagnose.rs` 采集故障基线与复验指纹，`polyglot.rs` 提供多语言运行时探测、项目分析、受控运行与排障；**本地知识层** 由 `knowledge.rs`（记忆/会话检索/计划画布/cron/技能体检归档）、`eval.rs`（SHA-256 指纹与 append-only 评测审计）、`dsh.rs`（DSH 0.4 兼容 RPC）与 `capabilities.rs`（文档转换/语音/求解器/文风/每日简报与受控 `http_fetch`）组成。
 - **WebView2 宿主 `webview.rs`**：手写最小 COM FFI 加载系统 WebView2 Runtime，创建环境与控制器，设置 1:1 选项（状态栏关、DevTools 关、默认右键菜单开、缩放控件关、内置错误页关、浏览器快捷键关），支持 `ContextMenuRequested` 菜单裁剪、WebMessage 通信、`TrySuspend` 与内存档位。
 - **本地 HTTP 服务 `server.rs`**：仅绑定 `127.0.0.1:47913`（占用时尝试 `47914–47920`），通过 `include_bytes!` 提供内嵌前端资源、`/api/health`、`/api/proxy`、五档权限文件接口 `/api/fs/*`、PowerShell 执行 `/api/exec`（均经 `legacy_execute` 进入 ToolHost）、插件接口 `/api/plugins/*`、`/plugin-runtime/<shim>.js` 垫片，以及 v1.1 工具内核接口 `/api/tools/*`、`/api/jobs/*`、`/api/events` SSE、`/api/events/poll`、`/api/audit/*`。
 - **HTTPS 代理 `proxy.rs`**：WinHTTP 仅允许 `https://`，读取系统 WinINET/WinHTTP 代理（含 VPN），白名单转发请求头、4 MB 请求体上限、30 秒超时、流式写回（SSE 不聚合），不关闭 TLS 证书校验。
@@ -572,11 +613,11 @@ boundlss/
 │  ├─ pack-sfx.mjs                     打包 boundlss-desktop → sfx_payload.bin（BLSF）
 │  ├─ make-icon.ps1                    从原始图裁切并生成 1536 母版 / icon.png / app.ico
 │  ├─ rust/                            Rust 工程（无第三方 crate）
-│  │  ├─ Cargo.toml                    version 1.2.1；release: opt-level=2 + LTO + codegen-units=1 + panic=abort + strip
+│  │  ├─ Cargo.toml                    version 1.5.0；release: opt-level=2 + LTO + codegen-units=1 + panic=abort + strip
 │  │  ├─ build.rs                      链接 app.res（图标 + manifest）
 │  │  ├─ app.rc                        原生资源定义（使用相对路径）
 │  │  └─ src/
-│  │     ├─ lib.rs                     模块导出与版本号（1.2.1）
+│  │     ├─ lib.rs                     模块导出与版本号（1.5.0）
 │  │     ├─ win.rs                     Win32 / GDI / COM / ShellLink / WinHTTP / Job Object 手写 FFI
 │  │     ├─ json.rs                    手写 JSON 解析/序列化
 │  │     ├─ tools.rs                   v1.1 ToolHost：工具描述符、注册表、外部工具跟踪、执行链路与结果封套
@@ -647,11 +688,15 @@ boundlss/
 | `GET /`、`GET /index.html` | 返回内嵌工作台页面 |
 | `GET /app.js`、`GET /app.css` | 返回内嵌脚本与样式 |
 | `GET /favicon.ico` | 204 空响应 |
-| `GET /api/health` | `{ ok: true, app: "boundlss", edition: "无界", version: "1.2.1", proxy: "https-only", toolHost: "v2", time, capabilities, endpoints, permissionModes, toolSources }`（无需本机头） |
+| `GET /api/health` | `{ ok: true, app: "boundlss", edition: "无界", version: "1.5.0", proxy: "https-only", toolHost: "v2", time, capabilities, endpoints, permissionModes, toolSources }`（无需本机头） |
 | `GET /api/openapi.json` | OpenAPI 3.1.0 文档（全部主要 `/api/*` 路径、`LocalMarker` 安全方案、`x-boundlss` 扩展；无需本机头） |
+| `GET /api/perf/report` | 热核与启动报告：启动阶段时间线、64B 信箱状态、热核处理器数量、共享内存唤醒计数与最近一次微基准结果（需本地头） |
+| `POST /api/perf/bench` | 热核与信箱微基准：可选 `{iterations, warmup}`（iterations 1000–200000），返回 TSC/QPC 采样 p50/p95/p99/p999、计时开销与目标达标标记（需本地头） |
 | `GET /api/framework` | 核心框架元数据：`engine:"boundlss-core-rust"`、`version:"3.1"`、四项能力（`browser-operator / computer-operator / coding-diagnose-fix / polyglot-runtime`）的工具、设置槽、模块、动作、只读动作、摘要与内置方法论提示词，以及 `coreServices`（`plugin-converter`）（需本地头） |
 | `POST /api/framework/convert/analyze`、`/api/framework/convert/run` | 核心插件转换服务：分析转换计划 / 转换并预检植入（需本地头）；旧 `/api/plugins/convert/*` 已移除 |
-| `GET /api/tools/catalog` | 工具目录：版本、`pipeline` 六段链路、11 个原生工具描述符（含 `browser` / `computer` / `diagnose` / `polyglot`）、`framework` 能力快照、外部工具、五档权限能力与工具来源（需本地头） |
+| `GET /api/tools/catalog` | 工具目录：版本、`pipeline` 六段链路、22 个原生工具描述符（v1.3 统一 `skill` 技能中枢、v1.4 知识层工具 `memory / session_search / plan_canvas / cron / document_convert / solver / writing_voice_stats`、v1.5 的 `http_fetch / transcribe_audio / daily_brief`）、`framework` 能力快照、外部工具、五档权限能力与工具来源（需本地头） |
+| `GET/POST /api/memory/*`、`/api/plans/*`、`/api/cron/*`、`/api/eval/*`、`/api/capabilities/status` | v1.4/v1.5 本地知识层与可选能力包：记忆列表/写入/审核/归档/冻结快照、本地会话同步与检索、技能体检/归档/恢复/ledger、计划画布 CRUD/批注/verdict/pending/archive、cron 预检/创建/更新/删除/run-now/claim/result、评测指纹/记录/比较/激活/证据/列表、能力包状态（需本地头） |
+| `POST /api/plugins/dsh/rpc`（及 `/api/plugins/dsh/list`） | DSH 0.4 旧插件兼容桥：`listBundles / listVersionExemptions / setVersionExemption / listVersions / updateBundle`，返回 `{ ok, value }` 或 `{ ok:false, error:{ code, message } }`（需本地头与同源 POST） |
 | `POST /api/tools/execute` | 通过 ToolHost 固定链路执行原生工具；`mode`、`workspaceRoot`、`args`、`approvalMode`、`requireApproval`、`sessionId`、`reviewed`（`autoReview` 权限必须为 `true`，否则 `AUTO_REVIEW_REQUIRED`）；返回标准结果封套（审批挂起为 HTTP 202） |
 | `POST /api/tools/register` | 注册外部工具描述符（`github/plugin/subagent/builtin`，拒绝 `native` 与非法名） |
 | `POST /api/tools/track` | 外部工具任务生命周期：`phase: begin / log / progress / artifact / finish / cancel / review`；`begin` 在 `autoReview` 下需 `reviewed:true`；`review` 记录自动审查拒绝/失败（`AUTO_REVIEW_DENIED` / `AUTO_REVIEW_FAILED`） |
@@ -675,7 +720,7 @@ boundlss/
 | `GET /plugin-runtime/<shim>.js` | 8 个内嵌 DSH / Node 兼容垫片（由前端动态 importmap 映射） |
 | `POST /api/plugins/list\|install\|remove\|scan-dsh` | 插件列表、植入（`source`/`replace`，预检失败会拒绝并返回「缺什么 / 为什么不能装」）、移除、扫描本机 DSH 插件（需本地头与同源校验） |
 | `POST /api/plugins/preflight` | 清单 v2 预检：返回插件信息 + 嵌套 `preflight:{ ok, installable, summary, missing[], problems[], errorCount, warningCount }`；不修改插件目录 |
-| `POST /api/plugins/upgrade`、`POST /api/plugins/rollback` | 升级（按新目录清单 id 定位已安装插件，先备份 `.history`，激活失败由前端自动回滚）；回滚（`id` + 可选 `backupId`，回滚前先备份当前版本，可反复回退） |
+| `POST /api/plugins/upgrade`、`POST /api/plugins/upgrade-workspace`、`POST /api/plugins/rollback` | 升级（按新目录清单 id 定位已安装插件，先备份 `.history`，激活失败由前端自动回滚）；准备 AI 升级暂存工作区（复制已安装插件到 `plugin-upgrade-workspaces/<id>`，供工作区 AI 修改）；回滚（`id` + 可选 `backupId`，回滚前先备份当前版本，可反复回退） |
 | `POST /api/plugins/examples`、`POST /api/plugins/install-example`、`POST /api/plugins/install-template` | 列出 3 个官方示例、一键植入指定示例（`id`）、从模板创建四文件插件骨架（`id` / `title` 可选） |
 | `POST /api/plugins/sandbox/fs` | 插件沙箱文件操作（`op` + `path`/`from`/`to`/`data` 等；仅限 `<数据根>\plugin-sandbox` 内） |
 
@@ -706,16 +751,20 @@ boundlss.exe --port <port>                   指定本地服务端口启动桌�
 
 测试覆盖（`npm test`，`--test-concurrency=1`）：
 
-1. **核心逻辑（core）**：状态清理与备份、Markdown 安全、SSE 流式解析、工具调用、GitHub、子智能体、上下文压缩、权限与工作区上下文。
-2. **桌面 UI（ui-local，jsdom）**：加载真实 `build-src/desktop/web/index.html` 与 `app.js`，走通设置、模型连接、流式对话、技能/快捷任务/工作区/文件上传、GitHub 搜索与引用、手动压缩与摘要注入、子智能体派发与引用、备份导出/回退/导入、停止生成与重新生成、持久化与重置。
+1. **核心逻辑（core）**：状态清理与备份、Markdown 安全、SSE 流式解析、工具调用、GitHub、子智能体、上下文压缩、权限与工作区上下文、工作区图片多模态上下文与不支持图片接口的纯文本回退、多会话独立生成状态。
+2. **桌面 UI（ui-local，jsdom）**：加载真实 `build-src/desktop/web/index.html` 与 `app.js`，走通设置、模型连接、流式对话、技能/快捷任务/工作区/文本与图片文件上传（缩略图/预览/持久化/不支持类型拦截）、GitHub 搜索与引用、手动压缩与摘要注入、子智能体派发与引用、备份导出/回退/导入、停止生成与重新生成、持久化与重置；新增后台生成中打开设置/返回首页/新建会话并并发启动第二个会话、侧栏运行标记、切回后台会话继续流式与停止、无阻断提示，以及回到底部按钮位于 `.chat-stage` 的结构断言。
 3. **豆包工作台版（ui-workbench，jsdom）**：宿主 `postMessage` 握手与 RPC 冒烟测试。
 4. **桌面壳与本地服务（desktop）**：验证 Rust exe / SFX 均为 x64 PE32+ GUI 子系统（无控制台）、源码与体积约束；真实启动进程内 HTTP 服务校验静态资源/404/405/413/HTTPS-only/4 MB 上限/真实 GitHub API 代理（经系统 VPN 代理）；真实启动 WebView2 桌面窗口冒烟（`--smoke-test`）；校验 Rust 绑定、右键菜单过滤、内存/挂起优化、单实例、最小化/还原、最大/还原；校验系统托盘源码（`Shell_NotifyIconW`、打开/退出菜单、`TaskbarCreated`、关闭隐藏到托盘、二次启动唤醒）；默认启动实测关闭窗口后进程存活且窗口隐藏、`/api/health` 继续可用、二次启动唤醒隐藏窗口、托盘“退出”命令干净结束进程；SFX `--extract-only` 字节一致解压、幂等跳过、覆盖替换、非法目标失败与 GUI 安装器窗口打开/关闭；校验桌面快捷方式与默认启动端口 `47913`。
 5. **静态校验（static）**：工作台清单/CSP/图标/禁用 API；桌面内嵌前端无外链/内联脚本、CSS 无 `url()`/`@import`；Rust 源码安全不变量（HTTPS-only、4 MB 上限、TLS 校验未关闭、右键过滤、文件夹选择、无 `cmd.exe`/外部浏览器）；旧 C# 源码与托管 DLL 已移除。
 6. **插件平台 2.0（plugins，7 项）**：真实启动 `--server-only` 临时实例，校验清单 v2 预检（能力/贡献点/未知能力/不支持钩子/运行时版本/空贡献提示与「缺什么·为什么不能装」摘要）、安装/升级/回滚与 `.history` 历史副本、3 个官方示例与模板四文件生成；保留本地头守卫、重复植入/覆盖/移除、DSH 扫描过滤噪声、沙箱读写/重命名/mkdtemp 与越界拒绝、静态插件与 8 个垫片资源、`defineTool` 参数归一化、schemastery 配置、path/crypto 垫片一致性；在 esbuild + Node 中加载 `plugins.js` 验证 `CAPABILITY_DENIED / CONTRIBUTE_DENIED / SLOT_READONLY / SLOT_INTERACTIVE`、工具/提示词/钩子/命令、四类 UI 插槽的只读/交互视图与 `setData / setDraft / toast`、配置热重载、启停/重载/移除清理与权限门控；jsdom 中走通插件页 v2 卡片与能力 chip、右栏/Slash 命令跳转、设置页交互卡片保存、输入区动作点击写入草稿、工具结果自定义渲染、预检嵌套结果解包与安装拦截、官方示例与模板按钮热插入、启停、移除确认与事件接线。
-7. **工具内核（kernel，v1.1 新增）**：真实 `--server-only` 实例，验证本地头/Origin 守卫；`/api/tools/catalog` 版本与 11 个原生描述符字段；五档权限 ×（7 原生 + 4 外部）= 55 格矩阵；内置无头浏览器全链路验收（真实启动系统 Edge headless：`chat` 拒绝、`readOnly` 快照与只读动作、`readOnly` 拒绝点击/输入、`workspaceWrite` 点击/输入/选择/脚本、截图 PNG 与任务产物、`target="_blank"` 新标签页附着、`wait` 选择器、`autoReview` 未复核拒绝与复核放行、`close` 释放）；原生电脑操作验收（`list_windows` 真实枚举可见窗口、`state` 控件树、`screenshot` PNG 与 image 产物、`chat`/`readOnly` 交互动作拒绝、`close` 不清窗口）；诊断基线验收（静态指纹与 JSON 证据、`workspaceWrite` 拒绝命令、`autoReview` 未复核拦截、`fullAccess` 通过/失败/超时分类、`verify` 指纹比对）；原生多语言运行时验收（`detect` 运行时清单与版本、`analyze` JS/Python 项目主语言/框架/入口/推荐命令、`run` 显式命令与 `task=test` 自动解析、失败退出码与排障提示、`troubleshoot` 静态与运行失败分类、权限门控与 JobCenter 日志）；`autoReview` 联动（缺失 `reviewed` 返回 `AUTO_REVIEW_REQUIRED` 且不落盘、自动审查放行记为 `reviewed`、拒绝/失败以 `phase:"review"` 记录失败任务与审计、`fullAccess` 记为无需审核）；`INVALID_ARGS / UNKNOWN_TOOL / UNKNOWN_MODE / WORKSPACE_SCOPE_DENIED` 与审批链路（202 → 批准/拒绝 → 封套/日志/产物/审计）；外部工具注册与 `track` 生命周期；长命令任务刷新恢复、`/api/jobs/cancel` 时效（API < 500 ms、执行器 1 秒内感知、Job Object 杀掉进程树、事件完整）；SSE 流与 `Last-Event-ID` 重连不重放；审计 tail/export（NDJSON 字段完整、各类结果均有记录、产物打开仅限任务产物）；旧 `/api/fs/*`、`/api/exec` 兼容并写入 `sessionId:"legacy"` 审计。运行中心 UI 集成测试在 `ui-local.test.mjs`（含审核标记与审计「审核」列断言）。
+7. **工具内核（kernel，v1.1 新增）**：真实 `--server-only` 实例，验证本地头/Origin 守卫；`/api/tools/catalog` 版本与 22 个原生描述符字段；五档权限 ×（7 原生 + 4 外部）= 55 格矩阵；内置无头浏览器全链路验收（真实启动系统 Edge headless：`chat` 拒绝、`readOnly` 快照与只读动作、`readOnly` 拒绝点击/输入、`workspaceWrite` 点击/输入/选择/脚本、截图 PNG 与任务产物、`target="_blank"` 新标签页附着、`wait` 选择器、`autoReview` 未复核拒绝与复核放行、`close` 释放）；原生电脑操作验收（`list_windows` 真实枚举可见窗口、`state` 控件树、`screenshot` PNG 与 image 产物、`chat`/`readOnly` 交互动作拒绝、`close` 不清窗口）；诊断基线验收（静态指纹与 JSON 证据、`workspaceWrite` 拒绝命令、`autoReview` 未复核拦截、`fullAccess` 通过/失败/超时分类、`verify` 指纹比对）；原生多语言运行时验收（`detect` 运行时清单与版本、`analyze` JS/Python 项目主语言/框架/入口/推荐命令、`run` 显式命令与 `task=test` 自动解析、失败退出码与排障提示、`troubleshoot` 静态与运行失败分类、权限门控与 JobCenter 日志）；`autoReview` 联动（缺失 `reviewed` 返回 `AUTO_REVIEW_REQUIRED` 且不落盘、自动审查放行记为 `reviewed`、拒绝/失败以 `phase:"review"` 记录失败任务与审计、`fullAccess` 记为无需审核）；`INVALID_ARGS / UNKNOWN_TOOL / UNKNOWN_MODE / WORKSPACE_SCOPE_DENIED` 与审批链路（202 → 批准/拒绝 → 封套/日志/产物/审计）；外部工具注册与 `track` 生命周期；长命令任务刷新恢复、`/api/jobs/cancel` 时效（API < 500 ms、执行器 1 秒内感知、Job Object 杀掉进程树、事件完整）；SSE 流与 `Last-Event-ID` 重连不重放；审计 tail/export（NDJSON 字段完整、各类结果均有记录、产物打开仅限任务产物）；旧 `/api/fs/*`、`/api/exec` 兼容并写入 `sessionId:"legacy"` 审计。运行中心 UI 集成测试在 `ui-local.test.mjs`（含审核标记与审计「审核」列断言）。
 8. **v1.2 新能力（v12.test.mjs，6 个测试点）**：独立 `BOUNDLSS_DATA_DIR` 启动 `--server-only` 实例，验证 `/api/health` 的「无界」品牌字段、核心框架摘要与能力清单、`/api/framework` 四项能力与 `coreServices` 元数据、`/api/openapi.json` 的 3.1 结构与关键路径（含 `/api/framework/convert/*` 与 `x-boundlss.frameworkCapabilities`）、未知 `/api/*` JSON 404；检查点在 `fs_edit` / `fs_write` 前自动快照、任务详情携带 `checkpoint`、一键回滚恢复原内容并删除新建文件、缺失任务返回 `CHECKPOINT_NOT_FOUND`、只读拒绝不落盘；MCP 客户端用真实 Node stdio 假服务完成 `initialize` 握手、`tools/list` 发现 `mcp.test-echo.echo`、描述符与 `inputSchema` 进入 ToolHost 目录、`/api/tools/execute` 经权限链执行并生成任务与审计、`chat` 档拒绝、`/api/mcp/rpc` 的 `initialize / tools/list / tools/call`（含提权与拒绝）、重连与移除后工具立即摘除、错误配置返回清晰错误码。
 
-本机基线（2026-12-28，Rust x64 / Windows 11）：**74 / 74 通过**（`node --test --test-concurrency=1`，共 50+ 个顶层测试 / 74 个测试点）。完整构建与测试说明见 [docs/BUILD_AND_TEST.md](docs/BUILD_AND_TEST.md)。
+9. **v1.3 新能力（v13.test.mjs，9 个测试点）**：前端验证证据式写入门禁（无证据拒绝、口头声明/不同路径/失败读取不算、同路径读取或父目录列举放行、豁免/关闭/只读类不受限、同目标连续 3 次后带 `gateWarning` 放行）、技能通道（`mergeSkillCatalog`、`/apple-design` 展开、旧参考资料在 ≥2 条后续助手消息后折叠）与统一技能中枢（仅暴露单个 `skill` 工具、旧 9 名不出现、系统提示词无固定技能目录、`enableSkills` 关闭后隐藏）；Rust 集成验证 health 版本 `1.3.0` 与技能/设计/doctor 能力标记、离线知识包文件数与 HIG 124 篇/modern-web 217 篇计数、`skill_list / skill_read / skill_search` 离线读取、`skill_doctor` 与错误码 `retryable`、9 个新工具经 ToolHost、纯 `SKILL.md` 包转换识别/预检/不执行脚本的安全安装、缺失引用阻断与内置同名技能阻止覆盖，以及 `skill(action="auto")` 选中 apple-design、`POST /api/skills/route` 选中 click-path-audit、未命中不加载正文、强制 `tdd` 的 `max_chars` 截断、`list=14`、`read/search/hig/web/contrast/tokens/a11y/doctor` 动作分发、非法参数 `INVALID_ARGS` 与旧 `skill_list` 兼容别名。
+
+10. **v1.4 / v1.5 新能力（v15.test.mjs，10 个子测试）**：DSH 0.4 兼容 RPC（`listBundles` 返回 `runtimeVersion` 与 `bundles`、版本豁免/版本列表、未知方法 `METHOD_NOT_FOUND`、兼容别名）；长期记忆写入后冻结快照不随会话中修改变化并附 `changedText` 变更注记、`refresh:true` 重新冻结、USER 级需显式确认、会话同步与中文关键词本地检索；技能库体检（失效引用 `BROKEN_PATH_WARN`）、归档移出 installed 目录并写 ledger、按名称恢复回 installed 目录；cron 缺配置任务创建即 `blocked_config`、`claim` 零模型调用（`llmCalls:0`）且首次通知、第二次不再通知、有效任务 `run-now` 后可被 claim；评测 SHA-256 指纹、6 组配对样本比较 `promoted:true`、样本不足不晋升、激活失败自动回滚且 `activeConfigId` 保持前一版本、append-only 计数；`http_fetch` 经本机 HTTP 服务验证 RSS 抓取/截断/`file://` 与带凭据 URL 拒绝/404 错误封套/`chat` 档拒绝；`daily_brief` 同批重复 URL 保留最高分、按分数排序并受 `maxItems` 截断、跨日 URL 去重、全部重复时 `written:false`、只读档拒绝；`transcribe_audio` 状态探测、错误扩展名与缺失文件错误码、只读档拒绝、使用测试编译的 fake whisper 可执行文件跑通真实成功路径并写出带正文的转写 Markdown；`capabilities/status` 中文模块名与就绪状态、不自动下载模型；前端测试验证对话框「+」菜单的计划/目标入口、选择后的模式提示与占位符、计划回复自动保存 Plan Canvas 并绑定会话、目标写入会话并注入系统提示词、内嵌计划卡片与绑定 chip/解绑、旧设置页「记忆与计划」标签与右侧计划检查器均已隐藏，且底层记忆冻结/会话检索/批注阻塞/verdict/版本冲突拒绝仍全部通过。
+
+本机基线（2027-01-01，Rust x64 / Windows 11）：**106 / 106 通过**（`node --test --test-concurrency=1`，10 个测试文件；`ui-local.test.mjs` 22 项，`v15.test.mjs` 11 项含子测试）。完整构建与测试说明见 [docs/BUILD_AND_TEST.md](docs/BUILD_AND_TEST.md)。
 
 ## 常见问题
 

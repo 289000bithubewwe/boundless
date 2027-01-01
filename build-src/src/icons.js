@@ -19,6 +19,7 @@ const P = {
   folder: '<path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.4c.7 0 1.3.3 1.8.8l1 1.2H18a2.5 2.5 0 0 1 2.5 2.5v6.8A2.5 2.5 0 0 1 18 18.8H6a2.5 2.5 0 0 1-2.5-2.5V7.5Z"/>',
   folderPlus: '<path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.4c.7 0 1.3.3 1.8.8l1 1.2H18a2.5 2.5 0 0 1 2.5 2.5v6.8A2.5 2.5 0 0 1 18 18.8H6a2.5 2.5 0 0 1-2.5-2.5V7.5Z"/><path d="M12 11v4M10 13h4"/>',
   file: '<path d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v4h4"/><path d="M8 12h7M8 16h5"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L6 20"/>',
   trash: '<path d="M4 7h16M9 7V4.8c0-.4.4-.8.8-.8h4.4c.4 0 .8.4.8.8V7M6.5 7l.8 12.1c.1.5.5.9 1 .9h7.4c.5 0 .9-.4 1-.9L17.5 7"/><path d="M10 11v5M14 11v5"/>',
   terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9.5 3 2.5-3 2.5M12.5 15H17"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4L16.5 3.5Z"/>',
@@ -53,6 +54,8 @@ const P = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
   archive: '<rect x="3" y="3.5" width="18" height="5" rx="1.6"/><path d="M5 8.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V8.5"/><path d="M9.5 13h5"/>',
   arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  arrowDown: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  play: '<path d="m8 5 11 7-11 7V5Z"/>',
   arrowUpRight: '<path d="M7 17 17 7M8 7h9v9"/>',
   cpu: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
   book: '<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/>',
@@ -66,6 +69,12 @@ const P = {
   sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   puzzle: '<path d="M9.5 4.5a2 2 0 1 1 4 0V6H17a1.5 1.5 0 0 1 1.5 1.5V11h1.5a2 2 0 1 1 0 4h-1.5v3.5A1.5 1.5 0 0 1 17 20h-3.5v-1.5a2 2 0 1 0-4 0V20H6a1.5 1.5 0 0 1-1.5-1.5V15H6a2 2 0 1 0 0-4H4.5V7.5A1.5 1.5 0 0 1 6 6h3.5V4.5Z"/>',
   quote: '<path d="M9 11H5.5A1.5 1.5 0 0 1 4 9.5v-2A1.5 1.5 0 0 1 5.5 6h2A1.5 1.5 0 0 1 9 7.5V9c0 3-1.5 5-4 6"/><path d="M19 11h-3.5A1.5 1.5 0 0 1 14 9.5v-2A1.5 1.5 0 0 1 15.5 6h2A1.5 1.5 0 0 1 19 7.5V9c0 3-1.5 5-4 6"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  users: '<circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M16 5.5a3 3 0 0 1 0 5.5M18 20a5.5 5.5 0 0 0-3-4.9"/>',
+  cursor: '<path d="m5 3 6.5 17 2.6-6.8L21 10.5 5 3Z"/>',
+  flask: '<path d="M9 3h6M10 3v6L4.5 19a2 2 0 0 0 1.8 2h11.4a2 2 0 0 0 1.8-2L14 9V3"/><path d="M7.5 15h9"/>',
+  minimize: '<path d="M5 12h14"/>',
+  bookOpen: '<path d="M12 6c-2-1.5-4.5-2-8-2v15c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2V4c-3.5 0-6 .5-8 2Z"/><path d="M12 6v15"/>',
 };
 
 export function icon(name, size = 18, cls = '') {

@@ -113,9 +113,20 @@ test('plugins server: install/install-example/remove/scan/sandbox fs/static asse
   r = await post('/api/plugins/list');
   let item = r.data.plugins.find((p) => p.id === 'boundlss-text-kit');
   assert.ok(item, 'example plugin listed');
-  assert.equal(item.kind, 'dsh');
+  assert.equal(item.kind, 'native');
+  assert.equal(item.manifestVersion, 2, 'text kit is upgraded to native manifest v2');
   assert.equal(item.compat.ok, true);
   assert.equal(item.icon, 'icon.svg');
+  assert.equal(item.preflight.ok, true);
+  assert.equal(item.preflight.warningCount, 0);
+  assert.equal(
+    item.preflight.summary,
+    '预检通过：清单与依赖完整，可直接植入',
+    'upgraded official example passes preflight cleanly',
+  );
+  assert.ok(fs.existsSync(path.join(dataDir, 'plugins', 'boundlss-text-kit', 'plugin.json')), 'native plugin.json written');
+  assert.ok(!fs.existsSync(path.join(dataDir, 'plugins', 'boundlss-text-kit', 'package.json')), 'legacy package.json removed');
+  assert.ok(!fs.existsSync(path.join(dataDir, 'plugins', 'boundlss-text-kit', 'cordis.patch.yml')), 'legacy cordis patch removed');
 
   // Static plugin files + runtime shims are served as JS with no-store.
   const jsRes = await fetch(`${base}/plugins/boundlss-text-kit/index.js`);
@@ -123,7 +134,9 @@ test('plugins server: install/install-example/remove/scan/sandbox fs/static asse
   assert.match(jsRes.headers.get('content-type') || '', /javascript/);
   assert.equal(jsRes.headers.get('cache-control'), 'no-store');
   const jsText = await jsRes.text();
-  assert.match(jsText, /defineTool/);
+  assert.match(jsText, /export function apply/);
+  assert.match(jsText, /text_inspect/);
+  assert.doesNotMatch(jsText, /@deepseek-ai\//, 'official text kit no longer depends on DSH shims');
   const svgRes = await fetch(`${base}/plugins/boundlss-text-kit/icon.svg`);
   assert.equal(svgRes.status, 200);
   assert.match(svgRes.headers.get('content-type') || '', /image\/svg\+xml/);
@@ -481,12 +494,36 @@ test('plugins platform v2 server: preflight, examples, template, lifecycle backu
   assert.equal(r.data.ok, false);
   assert.match(r.data.error, /没有可回滚的历史版本/);
 
+  // --- AI upgrade workspace: staging copy of an incompatible plugin, then normal preflight + upgrade.
+  r = await post('/api/plugins/upgrade-workspace', { id: 'no-such-plugin' });
+  assert.equal(r.data.ok, false);
+  assert.match(r.data.error, /尚未安装/);
+  r = await post('/api/plugins/upgrade-workspace', { id: 'fixture-life' });
+  assert.equal(r.data.ok, true, 'upgrade workspace prepared');
+  assert.equal(r.data.id, 'fixture-life');
+  const stageDir = path.join(dataDir, 'plugin-upgrade-workspaces', 'fixture-life');
+  assert.equal(r.data.workspaceFolder, stageDir, 'workspace folder points at staging copy');
+  assert.match(r.data.workspaceName, /插件 AI 升级 · 生命周期示例/);
+  assert.ok(fs.existsSync(path.join(stageDir, 'plugin.json')), 'staging copy has plugin.json');
+  assert.ok(fs.existsSync(path.join(stageDir, 'index.js')), 'staging copy has entry file');
+  assert.match(fs.readFileSync(path.join(stageDir, 'plugin.json'), 'utf8'), /1\.0\.0/);
+  assert.ok(r.data.preflight && typeof r.data.preflight === 'object', 'staging response includes preflight details');
+  // Simulate workspace AI rewriting the staging copy into a compatible new version.
+  writePlugin(stageDir, lifeManifest('2.5.0'), 'export const version = "2.5.0";\nexport function apply() {}\n');
+  r = await post('/api/plugins/preflight', { source: stageDir });
+  assert.equal(r.data.id, 'fixture-life', 'staging keeps plugin id');
+  assert.equal(r.data.preflight.installable, true, 'AI-updated staging passes preflight');
+  r = await post('/api/plugins/upgrade', { source: stageDir });
+  assert.equal(r.data.ok, true, 'AI-updated staging installs through normal upgrade');
+  assert.equal(r.data.version, '2.5.0');
+  assert.equal((await listItem('fixture-life')).version, '2.5.0');
+
   // --- Official examples: three ids, report/https are manifest v2 with full contributes.
   r = await post('/api/plugins/examples');
   assert.equal(r.data.ok, true);
   assert.deepEqual(r.data.examples.map((e) => e.id), ['boundlss-workspace-report', 'boundlss-https-query', 'boundlss-text-kit']);
   assert.ok(r.data.examples.every((e) => e.installed === false));
-  assert.equal(r.data.examples.find((e) => e.id === 'boundlss-text-kit').manifestVersion, 1, 'text kit stays a DSH-compatible example');
+  assert.equal(r.data.examples.find((e) => e.id === 'boundlss-text-kit').manifestVersion, 2, 'all official examples are manifest v2');
   assert.equal(r.data.examples.find((e) => e.id === 'boundlss-workspace-report').manifestVersion, 2);
 
   r = await post('/api/plugins/install-example', { id: 'boundlss-workspace-report' });
@@ -502,6 +539,40 @@ test('plugins platform v2 server: preflight, examples, template, lifecycle backu
   assert.equal(r.data.contributes.renderers[0].tool, 'workspace_report');
   assert.equal(r.data.contributes.commands[0].name, 'report');
 
+  // Installed official example panel: visual material cards with delete + upload host actions.
+  const reportEntry = path.join(dataDir, 'plugins', 'boundlss-workspace-report', 'index.js');
+  const reportMod = await import(`${pathToFileURL(reportEntry).href}?t=${Date.now()}`);
+  let reportPanel = null;
+  reportMod.apply({
+    host: {
+      currentWorkspace: () => ({
+        id: 'ws-demo',
+        name: '默认工作区',
+        description: '通用任务与日常问答',
+        folderPath: '',
+        files: [
+          { id: 'f-note', name: 'notes.md', size: 120, chars: 120, isImage: false, dataUrl: '' },
+          { id: 'f-pic', name: '截图.png', size: 2048, chars: 0, isImage: true, dataUrl: 'data:image/png;base64,AAAA' },
+        ],
+      }),
+      currentSession: () => ({ id: 's1', title: '测试会话', messageCount: 1 }),
+    },
+    storage: { get: (_key, fallback) => fallback, set() {} },
+    tools: { register() {} },
+    systemPrompt: { section() {} },
+    on() {},
+    commands: { register() {} },
+    ui: { panel: (def) => { reportPanel = def; }, settings() {}, inputAction() {}, renderer() {} },
+  });
+  assert.ok(reportPanel, 'report panel registered');
+  assert.equal(reportPanel.mode, 'readonly', 'report panel keeps readonly slot; file actions use host data-action');
+  const reportHtml = reportPanel.render();
+  assert.match(reportHtml, /data-action="remove-workspace-file" data-id="f-note"/);
+  assert.match(reportHtml, /data-action="remove-workspace-file" data-id="f-pic"/);
+  assert.match(reportHtml, /data-action="attach-workspace-file"/);
+  assert.match(reportHtml, /plugin-report-thumb"[^>]*src="data:image\/png;base64,AAAA"/);
+  assert.match(reportHtml, /上传文件或图片/);
+
   r = await post('/api/plugins/install-example', { id: 'boundlss-https-query' });
   assert.equal(r.data.ok, true);
   assert.equal(r.data.manifestVersion, 2);
@@ -515,6 +586,24 @@ test('plugins platform v2 server: preflight, examples, template, lifecycle backu
   r = await post('/api/plugins/install-example', { id: 'boundlss-text-kit' });
   assert.equal(r.data.ok, true);
   assert.equal(r.data.id, 'boundlss-text-kit');
+  assert.equal(r.data.manifestVersion, 2);
+  assert.equal(r.data.preflight.warningCount, 0);
+  // Existing legacy official example is upgraded in place when install-example is invoked.
+  const legacyTkDir = path.join(dataDir, 'plugins', 'boundlss-text-kit');
+  fs.rmSync(legacyTkDir, { recursive: true, force: true });
+  fs.mkdirSync(legacyTkDir, { recursive: true });
+  fs.writeFileSync(path.join(legacyTkDir, 'package.json'), JSON.stringify({ name: 'boundlss-text-kit', version: '1.1.0', main: './index.js', dsh: { bundle: { patch: 'cordis.patch.yml' } } }));
+  fs.writeFileSync(path.join(legacyTkDir, 'index.js'), 'export function apply() {}\n');
+  fs.writeFileSync(path.join(legacyTkDir, 'cordis.patch.yml'), '- id: boundlss-text-kit\n');
+  r = await post('/api/plugins/install-example', { id: 'boundlss-text-kit' });
+  assert.equal(r.data.ok, true);
+  assert.equal(r.data.updated, true, 'legacy installed example reported as upgraded');
+  assert.equal(r.data.manifestVersion, 2);
+  assert.equal((await listItem('boundlss-text-kit')).kind, 'native');
+  assert.ok(fs.existsSync(path.join(legacyTkDir, 'plugin.json')));
+  assert.ok(!fs.existsSync(path.join(legacyTkDir, 'package.json')), 'upgrade removes legacy package.json');
+  assert.ok(!fs.existsSync(path.join(legacyTkDir, 'cordis.patch.yml')), 'upgrade removes legacy patch file');
+
   r = await post('/api/plugins/install-example', { id: 'nope-plugin' });
   assert.equal(r.data.ok, false);
   assert.match(r.data.error, /未知示例插件/);
@@ -540,6 +629,38 @@ test('plugins platform v2 server: preflight, examples, template, lifecycle backu
   r = await post('/api/plugins/install-template', { id: 'fixture-template', title: '重复模板' });
   assert.equal(r.data.ok, false);
   assert.match(r.data.error, /已存在/);
+
+  // Generated example/template sources must be valid ESM JavaScript: raw Rust string literals
+  // must never leak a `pub(crate)` prefix into plugin code (surfaced as "Unexpected token 'const'").
+  for (const id of ['boundlss-workspace-report', 'boundlss-https-query', 'boundlss-text-kit', 'fixture-template']) {
+    const indexFile = path.join(dataDir, 'plugins', id, 'index.js');
+    const code = fs.readFileSync(indexFile, 'utf8');
+    assert.ok(!/\bpub\(crate\)\b/.test(code), `${id} index.js contains no Rust visibility marker`);
+    const checkFile = path.join(tmp, `${id}.check.mjs`);
+    fs.writeFileSync(checkFile, code);
+    const checked = spawnSync(process.execPath, ['--check', checkFile], { encoding: 'utf8' });
+    assert.equal(checked.status, 0, `${id} index.js parses as ESM: ${checked.stderr || checked.stdout || ''}`);
+  }
+
+  // Upgraded text kit is a pure native v2 plugin: Config form + tools execute without DSH shims.
+  const tkMod = await import(pathToFileURL(path.join(dataDir, 'plugins', 'boundlss-text-kit', 'index.js')).href);
+  const tkFields = tkMod.Config.toUI().fields.map((f) => f.key);
+  assert.deepEqual(tkFields, ['maxPreview', 'addPrompt']);
+  assert.deepEqual(tkMod.Config.resolve({ maxPreview: 10 }), { maxPreview: 180, addPrompt: true });
+  const tkTools = {};
+  const tkPrompts = [];
+  await tkMod.apply({
+    tools: { register(def) { tkTools[def.name] = def; } },
+    systemPrompt: { section(sec) { tkPrompts.push(sec.name); } },
+    logger: { info() {} },
+  }, tkMod.Config.resolve({ maxPreview: 32, addPrompt: true }));
+  assert.deepEqual(Object.keys(tkTools).sort(), ['text_inspect', 'timestamp_convert']);
+  assert.deepEqual(tkPrompts, ['boundlss-text-kit']);
+  const inspected = await tkTools.text_inspect.execute({ text: 'hello 世界\n第二行', preview: true });
+  assert.match(inspected, /字符 12 .*中文 5/);
+  assert.match(inspected, /hello 世界/);
+  const converted = await tkTools.timestamp_convert.execute({ value: '1700000000' });
+  assert.match(converted, /Unix 秒：1700000000/);
 
   // Template + examples can all live together in the same plugin slot.
   const all = await post('/api/plugins/list');
@@ -703,9 +824,9 @@ test('plugin runtime: activation, tools, prompt sections, hooks, config, enable/
     assert.deepEqual(good.configFields.map((f) => f.key), ['limit', 'notify']);
     assert.equal(bad.status, 'blocked');
     assert.match(bad.error, /node:child_process/);
-    assert.equal(mod.activePluginCount(), 4); // 1 active external plugin + 3 built-in Rust core capabilities
+    assert.equal(mod.activePluginCount(), 5); // 1 active external plugin + 4 built-in Rust core capabilities
     const stats = mod.pluginRuntimeStats();
-    assert.deepEqual({ installed: stats.installed, active: stats.active, tools: stats.tools, sections: stats.sections, hooks: stats.hooks }, { installed: 5, active: 4, tools: 4, sections: 4, hooks: 2 });
+    assert.deepEqual({ installed: stats.installed, active: stats.active, tools: stats.tools, sections: stats.sections, hooks: stats.hooks }, { installed: 6, active: 5, tools: 5, sections: 5, hooks: 2 });
 
     assert.ok(mod.isPluginTool('good_echo'));
     assert.equal(mod.pluginToolDefs().length, 1);
@@ -1095,7 +1216,7 @@ test('plugin runtime v2: capabilities gate, contributes, UI slots, commands, ren
 
   try {
     mod._runtime.runtime.local = true;
-    assert.equal(mod.PLUGIN_RUNTIME_VERSION, '1.2.1');
+    assert.equal(mod.PLUGIN_RUNTIME_VERSION, '1.5.0');
     assert.equal(mod.PLUGIN_SHIMS.length, 8, '8 DSH compatibility shims remain available');
     assert.deepEqual(mod.PLUGIN_SHIMS, ['@deepseek-ai/dsh-tools', '@deepseek-ai/schemastery', 'node:fs', 'node:path', 'node:os', 'node:crypto', 'node:url', 'node:perf_hooks']);
 
@@ -1490,8 +1611,8 @@ test('local UI: plugins slot page renders cards, config modal, toggle, install, 
   };
   await waitFor(() => doc.querySelector('#app-shell') || doc.querySelector('.boot-fatal'), 'app mount');
   assert.equal(doc.querySelector('.boot-fatal'), null, 'app boots without fatal error');
-  // Sidebar entry shows active plugin count after boot sync (2 external + 3 built-in Rust core capabilities).
-  await app.wait(() => (app.q('[data-action="go-view"][data-view="plugins"]')?.textContent || '').includes('5'), 'plugin nav count');
+  // Sidebar entry shows active plugin count after boot sync (2 external + 4 built-in modules: browser/computer/diagnose/skills).
+  await app.wait(() => (app.q('[data-action="go-view"][data-view="plugins"]')?.textContent || '').includes('6'), 'plugin nav count');
   app.click('[data-action="go-view"][data-view="plugins"]');
   await app.wait(() => app.q('.plugins-view') && app.qa('.plugin-card').length === 3, 'plugins view cards');
 
@@ -1511,10 +1632,10 @@ test('local UI: plugins slot page renders cards, config modal, toggle, install, 
   assert.equal(badCard.querySelector('.switch input').disabled, true, 'blocked plugin switch disabled');
   const nativeCard = app.q('.plugin-card[data-plugin-id="native-off"]');
   assert.ok(nativeCard.querySelector('[data-action="plugin-config-open"]'), 'config button appears for plugin with config schema');
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /6\s*已植入/);
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*运行中/);
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*工具/);
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /7\s*提示词\s*\/\s*钩子/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /7\s*已植入/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /6\s*运行中/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /6\s*工具/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /8\s*提示词\s*\/\s*钩子/);
   assert.match(app.q('.plugin-deck').textContent, /插件插槽/);
   assert.match(app.q('.plugin-deck').textContent, /boundlss\\plugins/);
   assert.equal(app.q('.native-plugin-card[data-native-plugin="converter"]'), null, 'converter card removed from plugin page');
@@ -1536,22 +1657,22 @@ test('local UI: plugins slot page renders cards, config modal, toggle, install, 
   assert.ok(builtinOff.classList.contains('is-off'), 'off style applied to built-in card');
   assert.equal(builtinOff.querySelector('input[data-change="builtin-plugin-toggle"]')?.checked, false);
   const offStats = app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' ');
-  assert.match(offStats, /6\s*已植入/);
-  assert.match(offStats, /4\s*运行中/);
-  assert.match(offStats, /4\s*工具/);
-  assert.match(offStats, /6\s*提示词\s*\/\s*钩子/);
-  assert.ok((app.q('[data-action="go-view"][data-view="plugins"]')?.textContent || '').includes('4'), 'sidebar active plugin badge follows built-in switch');
+  assert.match(offStats, /7\s*已植入/);
+  assert.match(offStats, /5\s*运行中/);
+  assert.match(offStats, /5\s*工具/);
+  assert.match(offStats, /7\s*提示词\s*\/\s*钩子/);
+  assert.ok((app.q('[data-action="go-view"][data-view="plugins"]')?.textContent || '').includes('5'), 'sidebar active plugin badge follows built-in switch');
   await app.wait(() => app.snapshot()?.settings?.enableBrowser === false, 'built-in switch persisted to settings');
   app.change('.native-plugin-card[data-native-plugin="browser"] input[data-change="builtin-plugin-toggle"]', true);
   await app.wait(() => /运行中/.test(app.q('.native-plugin-card[data-native-plugin="browser"]')?.textContent || ''), 'built-in browser switched back on');
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*运行中/);
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /7\s*提示词\s*\/\s*钩子/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /6\s*运行中/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /8\s*提示词\s*\/\s*钩子/);
   await app.wait(() => app.snapshot()?.settings?.enableBrowser === true, 'built-in switch re-enabled in settings');
 
   // Built-in Rust computer operator switch: independent card, hides native tool, persists setting.
   app.change('.native-plugin-card[data-native-plugin="computer"] input[data-change="builtin-plugin-toggle"]', false);
   await app.wait(() => /已停用/.test(app.q('.native-plugin-card[data-native-plugin="computer"]')?.textContent || ''), 'computer operator switched off');
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /4\s*运行中/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*运行中/);
   await app.wait(() => app.snapshot()?.settings?.enableComputer === false, 'computer switch persisted to settings');
   app.change('.native-plugin-card[data-native-plugin="computer"] input[data-change="builtin-plugin-toggle"]', true);
   await app.wait(() => /运行中/.test(app.q('.native-plugin-card[data-native-plugin="computer"]')?.textContent || ''), 'computer operator switched back on');
@@ -1560,12 +1681,26 @@ test('local UI: plugins slot page renders cards, config modal, toggle, install, 
   // Built-in diagnose/fix switch.
   app.change('.native-plugin-card[data-native-plugin="diagnose"] input[data-change="builtin-plugin-toggle"]', false);
   await app.wait(() => /已停用/.test(app.q('.native-plugin-card[data-native-plugin="diagnose"]')?.textContent || ''), 'diagnose switched off');
-  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /4\s*运行中/);
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*运行中/);
   await app.wait(() => app.snapshot()?.settings?.enableDiagnoseFix === false, 'diagnose switch persisted to settings');
   app.change('.native-plugin-card[data-native-plugin="diagnose"] input[data-change="builtin-plugin-toggle"]', true);
   await app.wait(() => /运行中/.test(app.q('.native-plugin-card[data-native-plugin="diagnose"]')?.textContent || ''), 'diagnose switched back on');
   await app.wait(() => app.snapshot()?.settings?.enableDiagnoseFix === true, 'diagnose switch re-enabled in settings');
+  assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /6\s*运行中/);
+
+  // Unified skill hub card: single auto-routing plugin, toggle hides tool/prompt and persists.
+  const skillsCard = app.q('.native-plugin-card[data-native-plugin="skills"]');
+  assert.ok(skillsCard, 'built-in skill hub card rendered');
+  assert.match(skillsCard.textContent, /技能中枢/);
+  assert.match(skillsCard.textContent, /自动路由/);
+  assert.match(skillsCard.textContent, /<code>skill<\/code>|skill/);
+  app.change('.native-plugin-card[data-native-plugin="skills"] input[data-change="builtin-plugin-toggle"]', false);
+  await app.wait(() => /已停用/.test(app.q('.native-plugin-card[data-native-plugin="skills"]')?.textContent || ''), 'skill hub switched off');
   assert.match(app.q('.plugin-deck-stats').textContent.replace(/\s+/g, ' '), /5\s*运行中/);
+  await app.wait(() => app.snapshot()?.settings?.enableSkills === false, 'skill hub switch persisted to settings');
+  app.change('.native-plugin-card[data-native-plugin="skills"] input[data-change="builtin-plugin-toggle"]', true);
+  await app.wait(() => /运行中/.test(app.q('.native-plugin-card[data-native-plugin="skills"]')?.textContent || ''), 'skill hub switched back on');
+  await app.wait(() => app.snapshot()?.settings?.enableSkills === true, 'skill hub switch re-enabled in settings');
 
   // Config modal: form fields from Config.toUI, save persists and hot reloads.
   app.click('.plugin-card[data-plugin-id="native-off"] [data-action="plugin-config-open"]');
@@ -1758,6 +1893,21 @@ test('local UI v2: plugin page v2 cards, settings/input/slash slots, preflight u
     if (s === '/api/plugins/list') {
       return jsonRes({ ok: true, dir: 'C:\\Users\\Demo\\AppData\\Local\\boundlss\\plugins', sandboxHome: 'C:\\Temp\\sandbox\\home', sandboxRoot: 'C:\\Temp\\sandbox', plugins: serverPlugins });
     }
+    if (s === '/api/plugins/upgrade-workspace') {
+      const target = serverPlugins.find((p) => p.id === body.id);
+      const folder = `C:\\Users\\Demo\\AppData\\Local\\boundlss\\plugin-upgrade-workspaces\\${body.id}`;
+      return jsonRes({
+        ok: true,
+        id: body.id,
+        name: target?.name || body.id,
+        version: target?.version || '0.1.0',
+        workspaceFolder: folder,
+        workspaceName: `插件 AI 升级 · ${target?.name || body.id}`,
+        runtimeVersion: '1.5.0',
+        preflight: target?.preflight,
+        compat: target?.compat,
+      });
+    }
     if (s === '/api/plugins/preflight') {
       const src = String(body.source || '');
       if (src.includes('bad-plugin')) {
@@ -1949,7 +2099,12 @@ test('local UI v2: plugin page v2 cards, settings/input/slash slots, preflight u
   assert.ok(app.q('.native-plugin-card .plugin-title-row .plugin-switch input[data-change="builtin-plugin-toggle"]'), 'built-in switch lives in title row');
   const reportFoot = app.q('.plugin-card[data-plugin-id="report-v2"] .plugin-card-foot');
   assert.ok(reportFoot, 'plugin action bar rendered as card footer');
-  assert.ok(reportFoot.querySelector('[data-action="plugin-upgrade-open"]'), 'upgrade action lives in card footer');
+  assert.equal(reportFoot.querySelector('[data-action="plugin-upgrade-open"]'), null, 'no unconditional manual upgrade action');
+  assert.equal(reportFoot.querySelector('[data-action="plugin-ai-upgrade"]'), null, 'compatible plugin shows no AI upgrade prompt');
+  const blockedFoot = app.q('.plugin-card[data-plugin-id="blocked-v2"] .plugin-card-foot');
+  assert.ok(blockedFoot, 'blocked plugin footer rendered');
+  assert.ok(blockedFoot.querySelector('[data-action="plugin-ai-upgrade"]'), 'incompatible plugin shows AI upgrade action');
+  assert.match(blockedFoot.querySelector('[data-action="plugin-ai-upgrade"]').textContent || '', /发送到工作区升级/);
   assert.match(app.q('.plugin-starter[data-id="boundlss-text-kit"] .plugin-starter-cta')?.textContent || '', /植入/);
   assert.equal(app.qa('.plugin-starters').length, 1, 'only one fused starter section');
 
@@ -2020,6 +2175,19 @@ test('local UI v2: plugin page v2 cards, settings/input/slash slots, preflight u
   assert.ok(importerCalls.some((c) => c.id === 'boundlss-starter-plugin'), 'template plugin imported');
   assert.ok(importerCalls.some((c) => c.id === 'boundlss-https-query'), 'example plugin imported');
   assert.ok(importerCalls.some((c) => c.id === 'report-v2'), 'v2 report plugin imported');
+
+  // 7) Incompatibility-only AI upgrade: clicking sends the plugin task to a dedicated workspace.
+  //    With no model connected yet, the generated upgrade prompt stays in the workspace composer.
+  app.click('.plugin-card[data-plugin-id="blocked-v2"] [data-action="plugin-ai-upgrade"]');
+  await app.wait(() => app.q('.view-chat') && (app.q('.crumb-ws')?.textContent || '').includes('插件 AI 升级 · 缺能力的插件'), 'AI upgrade workspace opened');
+  await app.wait(() => (app.q('#composer-input')?.value || '').includes('MISSING_CAPABILITY'), 'AI upgrade prompt written to workspace composer');
+  const upgradeDraft = app.q('#composer-input').value;
+  assert.match(upgradeDraft, /插件 ID（必须保持不变）：blocked-v2/);
+  assert.match(upgradeDraft, /capability prompts/);
+  assert.match(upgradeDraft, /plugin-upgrade-workspaces\\blocked-v2/);
+  assert.match(upgradeDraft, /manifestVersion 为 2/);
+  assert.equal(app.q('[data-overlay="plugin-install"]'), null, 'manual folder upgrade modal never opened');
+  assert.ok(fetchLog.some((f) => f.url === '/api/plugins/upgrade-workspace' && JSON.parse(f.body || '{}').id === 'blocked-v2'), 'workspace staging endpoint called');
 
   assert.deepEqual(errors, [], `no jsdom errors: ${errors.join('; ')} ${logs.join('; ')}`);
 });

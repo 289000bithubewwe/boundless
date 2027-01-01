@@ -223,7 +223,7 @@ impl Drop for Session {
 }
 
 fn open_session() -> Option<Session> {
-    let agent = wide("boundlss/1.2.1");
+    let agent = wide("boundlss/1.3.0");
     unsafe {
         // Prefer the user's explicit WinINET proxy when enabled; otherwise ask WinHTTP for auto-proxy.
         let handle = if let Some(proxy) = system_proxy_string() {

@@ -21,7 +21,7 @@ pub(crate) const MAX_SCAN_FILES: usize = 60;
 pub(crate) const MAX_HISTORY_PER_PLUGIN: usize = 5;
 
 /// 插件平台 2.0 运行时版本。清单 v2 的 `engines.boundlss` 会与此版本比对。
-pub const PLUGIN_RUNTIME_VERSION: &str = "1.2.1";
+pub const PLUGIN_RUNTIME_VERSION: &str = "1.5.0";
 
 pub(crate) const KNOWN_CAPABILITIES: &[&str] = &[
     "tools",
@@ -1271,9 +1271,22 @@ pub(crate) fn preflight_json(info: &V2Info) -> Json {
         .collect();
     let summary = if errors.is_empty() {
         if warnings.is_empty() {
-            "缺什么：无；为什么不能装：无，预检通过，清单与依赖完整，可直接植入".to_string()
+            "预检通过：清单与依赖完整，可直接植入".to_string()
         } else {
-            format!("缺什么：无；为什么不能装：无，预检通过（{} 条提醒），可直接植入", warnings.len())
+            let titles: Vec<&str> = warnings
+                .iter()
+                .map(|p| p.title.trim())
+                .filter(|t| !t.is_empty())
+                .collect();
+            if titles.is_empty() {
+                format!("预检通过：清单与依赖完整，可直接植入；另有 {} 条预检提示，不影响使用", warnings.len())
+            } else {
+                format!(
+                    "预检通过：清单与依赖完整，可直接植入；另有 {} 条预检提示：{}，不影响使用",
+                    warnings.len(),
+                    titles.join("、")
+                )
+            }
         }
     } else {
         let missing_text = errors
@@ -1761,6 +1774,7 @@ pub fn handle_api(path: &str, payload: &Json) -> Result<Json, String> {
         "/api/plugins/preflight" => preflight_plugin(payload),
         "/api/plugins/install" => install_plugin(payload),
         "/api/plugins/upgrade" => upgrade_plugin(payload),
+        "/api/plugins/upgrade-workspace" => prepare_upgrade_workspace(payload),
         "/api/plugins/rollback" => rollback_plugin(payload),
         "/api/plugins/remove" => remove_plugin(payload),
         "/api/plugins/examples" => list_examples(),
@@ -1768,6 +1782,7 @@ pub fn handle_api(path: &str, payload: &Json) -> Result<Json, String> {
         "/api/plugins/install-template" => install_template(payload),
         "/api/plugins/scan-dsh" => scan_dsh(payload),
         "/api/plugins/sandbox/fs" => sandbox_fs(payload),
+        p if p.starts_with("/api/plugins/dsh/") => return crate::dsh::handle_api(p, payload),
         _ => Err("插件接口不存在".to_string()),
     }
 }
@@ -1999,6 +2014,67 @@ pub(crate) fn install_plugin(payload: &Json) -> Result<Json, String> {
         }
     }
     Ok(value)
+}
+
+/// Creates a writable staging copy of an installed plugin for the workspace AI.
+/// The AI edits only this copy inside its workspace; once it finishes, the desktop
+/// client preflights the copy and calls `/api/plugins/upgrade` to install it with
+/// the normal backup + activation rollback protection.
+pub(crate) fn prepare_upgrade_workspace(payload: &Json) -> Result<Json, String> {
+    let id = field_str(payload, "id");
+    if !valid_id(&id) {
+        return Err("插件标识不合法".to_string());
+    }
+    let target = plugins_dir().join(&id);
+    if !target.is_dir() {
+        return Err(format!("插件「{}」尚未安装", id));
+    }
+    let (_, info) = inspect_plugin_dir(&target, Some(&id))
+        .ok_or_else(|| "插件清单无法读取".to_string())?;
+    let root = data_base().join("plugin-upgrade-workspaces").join(&id);
+    if root.exists() {
+        fs::remove_dir_all(&root).map_err(|e| format!("无法清理旧的升级工作区：{}", e))?;
+    }
+    fs::create_dir_all(&root).map_err(|e| format!("无法创建升级工作区：{}", e))?;
+    if let Err(e) = copy_plugin_tree(&target, &root) {
+        let _ = fs::remove_dir_all(&root);
+        return Err(format!("复制插件到升级工作区失败：{}", e));
+    }
+    let name = {
+        let n = info.str_field("name");
+        if n.is_empty() { id.clone() } else { n }
+    };
+    let version = {
+        let v = info.str_field("version");
+        if v.is_empty() { "0.0.0".to_string() } else { v }
+    };
+    let workspace_folder = root.to_string_lossy().to_string();
+    let workspace_name = format!("插件 AI 升级 · {}", name);
+    let mut items = vec![
+        ("ok", Json::Bool(true)),
+        ("id", jstr(id.clone())),
+        ("name", jstr(name.clone())),
+        ("version", jstr(version)),
+        ("workspaceFolder", jstr(workspace_folder)),
+        ("workspaceName", jstr(workspace_name)),
+        ("runtimeVersion", jstr(PLUGIN_RUNTIME_VERSION.to_string())),
+    ];
+    if let Some(v) = info.get("preflight") {
+        items.push(("preflight", v.clone()));
+    }
+    if let Some(v) = info.get("compat") {
+        items.push(("compat", v.clone()));
+    }
+    if let Some(v) = info.get("manifestVersion") {
+        items.push(("manifestVersion", v.clone()));
+    }
+    if let Some(v) = info.get("compatMode") {
+        items.push(("compatMode", v.clone()));
+    }
+    if let Some(v) = info.get("description") {
+        items.push(("description", v.clone()));
+    }
+    Ok(Json::obj(items))
 }
 
 pub(crate) fn upgrade_plugin(payload: &Json) -> Result<Json, String> {
@@ -2285,59 +2361,55 @@ pub(crate) fn scan_dsh(_payload: &Json) -> Result<Json, String> {
 
 pub(crate) const EXAMPLE_ID: &str = "boundlss-text-kit";
 pub(crate) const EXAMPLE_PACKAGE: &str = r##"{
-  "name": "boundlss-text-kit",
-  "version": "1.1.0",
-  "description": "boundlss 示例插件：文本统计与时间戳转换，演示 DSH 兼容工具、配置与提示词扩展。",
-  "private": true,
-  "type": "module",
-  "main": "./index.js",
+  "manifestVersion": 2,
+  "id": "boundlss-text-kit",
+  "name": "文本工具箱",
+  "version": "1.2.0",
+  "description": "官方示例：文本统计与时间戳转换，演示清单 v2 的工具、提示词与 Config 表单。",
   "icon": "icon.svg",
-  "exports": {
-    ".": "./index.js",
-    "./package.json": "./package.json"
-  },
-  "dsh": {
-    "bundle": {
-      "patch": "cordis.patch.yml"
-    }
-  },
-  "boundlss": {
-    "example": true,
-    "title": "文本工具箱"
+  "entry": "index.js",
+  "engines": { "boundlss": ">=1.2.0" },
+  "capabilities": ["tools", "prompts"],
+  "contributes": {
+    "tools": ["text_inspect", "timestamp_convert"],
+    "prompts": ["boundlss-text-kit"]
   }
 }
 "##;
-pub(crate) const EXAMPLE_INDEX: &str = r##"import { defineTool } from "@deepseek-ai/dsh-tools";
-import z from "@deepseek-ai/schemastery";
-
+pub(crate) const EXAMPLE_INDEX: &str = r##"// 官方示例：文本工具箱（清单 v2）
+// 演示 Config 表单、tools 能力门控、contributes 声明与提示词扩展。
 export const name = "boundlss-text-kit";
 
-export const Config = z.object({
-  maxPreview: z.number().default(180).description("文本预览最多显示的字符数"),
-  addPrompt: z.boolean().default(true).description("是否向系统提示词加入插件说明"),
-});
+export const Config = {
+  toUI() {
+    return {
+      type: "object",
+      fields: [
+        { key: "maxPreview", type: "number", default: 180, hasDefault: true, description: "文本预览最多显示的字符数（大于 20 生效）", required: false },
+        { key: "addPrompt", type: "boolean", default: true, hasDefault: true, description: "是否向系统提示词加入插件说明", required: false }
+      ]
+    };
+  },
+  resolve(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    const preview = Number(src.maxPreview);
+    return {
+      maxPreview: Number.isFinite(preview) && preview > 20 ? preview : 180,
+      addPrompt: src.addPrompt !== false
+    };
+  }
+};
 
 export function apply(ctx, config) {
   const cfg = config || {};
   const maxPreview = Number(cfg.maxPreview) > 20 ? Number(cfg.maxPreview) : 180;
 
-  ctx.tools.register(defineTool({
+  ctx.tools.register({
     name: "text_inspect",
     description: "统计一段文本的字符数、行数、英文词与中文字符数，可选择附带前若干字符的预览。",
     parameters: {
-      type: "object",
-      properties: {
-        text: { type: "string", description: "要统计的文本内容" },
-        preview: { type: "boolean", description: "是否附带文本预览" }
-      },
-      required: ["text"],
-      additionalProperties: false
-    },
-    output: {
-      schema: { type: "string" },
-      render(_args, value) {
-        return [{ type: "text", text: String(value) }];
-      }
+      text: { type: "string", description: "要统计的文本内容", required: true },
+      preview: { type: "boolean", description: "是否附带文本预览" }
     },
     async execute(args) {
       const text = String((args && args.text) || "");
@@ -2352,20 +2424,14 @@ export function apply(ctx, config) {
       }
       return out.join("\n");
     }
-  }));
+  });
 
-  ctx.tools.register(defineTool({
+  ctx.tools.register({
     name: "timestamp_convert",
     description: "在 Unix 时间戳（10 位秒或 13 位毫秒）与本地时间/ISO 时间之间互相转换。",
     parameters: {
-      type: "object",
-      properties: {
-        value: { type: "string", description: "Unix 时间戳（秒/毫秒）或可解析的日期字符串" }
-      },
-      required: ["value"],
-      additionalProperties: false
+      value: { type: "string", description: "Unix 时间戳（秒/毫秒）或可解析的日期字符串", required: true }
     },
-    output: { schema: { type: "string" } },
     async execute(args) {
       const raw = String((args && args.value) || "").trim();
       if (!raw) throw new Error("value 不能为空");
@@ -2382,7 +2448,7 @@ export function apply(ctx, config) {
         "Unix 毫秒：" + ms
       ].join("\n");
     }
-  }));
+  });
 
   if (cfg.addPrompt !== false) {
     ctx.systemPrompt.section({
@@ -2399,12 +2465,6 @@ export function apply(ctx, config) {
 }
 "##;
 pub(crate) const EXAMPLE_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#111111"/><path d="M20 21h24v5H20zm0 11h24v5H20zm0 11h15v5H20z" fill="#ffffff"/></svg>
-"##;
-pub(crate) const EXAMPLE_PATCH: &str = r##"- id: boundlss-text-kit
-  name: boundlss-text-kit
-  config:
-    maxPreview: 180
-    addPrompt: true
 "##;
 
 pub(crate) const HTTPS_EXAMPLE_ID: &str = "boundlss-https-query";
@@ -2431,7 +2491,7 @@ pub(crate) const HTTPS_EXAMPLE_PACKAGE: &str = r##"{
 "##;
 pub(crate) const HTTPS_EXAMPLE_INDEX: &str = r##"// 官方示例：HTTPS 查询（清单 v2）
 // 演示 http.fetch 能力门控、工具注册、右侧面板交互视图、设置页卡片。
-pub(crate) const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function apply(ctx) {
   ctx.tools.register({
@@ -2553,7 +2613,7 @@ pub(crate) const REPORT_EXAMPLE_PACKAGE: &str = r##"{
 "##;
 pub(crate) const REPORT_EXAMPLE_INDEX: &str = r##"// 官方示例：工作区报告（清单 v2）
 // 演示工具 / 提示词 / 钩子 / 右侧只读面板 / 设置页卡片 / 输入区动作 / 斜杠命令 / 结果渲染器。
-pub(crate) const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function apply(ctx) {
   const buildReport = () => {
@@ -2630,7 +2690,7 @@ export function apply(ctx) {
     }
   });
 
-  // 只读视图：右侧任务面板 Tab
+  // 只读视图：右侧任务面板 Tab（资料增删走宿主的原生操作，不经过插槽 onAction）
   ctx.ui.panel({
     id: 'report-panel',
     title: '工作区报告',
@@ -2638,10 +2698,31 @@ export function apply(ctx) {
     mode: 'readonly',
     order: 30,
     render() {
+      const fmtBytes = (n) => {
+        const v = Number(n) || 0;
+        return v >= 1048576 ? (v / 1048576).toFixed(1) + ' MB' : v >= 1024 ? Math.round(v / 1024) + ' KB' : v + ' B';
+      };
+      const uploadIcon = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>';
+      const trashIcon = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2m-8 0 1 12a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-12"/></svg>';
       const r = buildReport();
-      const rows = r.files.length
-        ? r.files.map((f) => '<li><span class="plugin-report-name">' + esc(f.name) + '</span><span>' + esc(f.chars) + ' 字符</span></li>').join('')
-        : '<li class="muted">工作区还没有资料</li>';
+      const ws = ctx.host.currentWorkspace();
+      const files = Array.isArray(ws.files) ? ws.files : [];
+      const rows = files.length
+        ? files.map((f) => {
+            const name = String(f.name || '未命名资料');
+            const isImage = !!f.isImage || /\.(png|jpe?g|webp|gif|bmp)$/i.test(name);
+            const ext = (name.indexOf('.') >= 0 ? name.split('.').pop() : 'FILE').slice(0, 4).toUpperCase();
+            const thumb = isImage && f.dataUrl
+              ? '<img class="plugin-report-thumb" src="' + esc(f.dataUrl) + '" alt="" loading="lazy" decoding="async">'
+              : '<span class="plugin-report-fileic">' + esc(isImage ? 'IMG' : ext) + '</span>';
+            const meta = isImage ? '图片 · ' + fmtBytes(f.size) : (Number(f.chars) || 0) + ' 字符';
+            return '<li class="plugin-report-row">'
+              + '<span class="plugin-report-file">' + thumb
+              + '<span class="plugin-report-filemeta"><span class="plugin-report-name">' + esc(name) + '</span>'
+              + '<span class="plugin-report-meta">' + esc(meta) + '</span></span></span>'
+              + '<button type="button" class="plugin-report-del" data-action="remove-workspace-file" data-id="' + esc(f.id || '') + '" title="移除资料" aria-label="移除资料 ' + esc(name) + '">' + trashIcon + '</button></li>';
+          }).join('')
+        : '<li class="plugin-report-empty">工作区还没有资料，点击下方按钮上传文件或图片</li>';
       return '<div class="plugin-slot-inner plugin-report-view">'
         + '<div class="plugin-report-head"><strong>' + esc(r.workspace.name) + '</strong><span class="plugin-slot-badge">只读视图</span></div>'
         + '<p class="plugin-slot-note">' + esc(r.workspace.description || '未填写工作区说明') + '</p>'
@@ -2650,7 +2731,12 @@ export function apply(ctx) {
         + '<div class="plugin-stat"><b>' + esc(r.totalChars) + '</b><span>总字符</span></div>'
         + '<div class="plugin-stat"><b>' + esc(r.messageCount) + '</b><span>会话消息</span></div>'
         + '</div>'
-        + '<div class="plugin-report-sub">资料清单</div><ul class="plugin-report-list">' + rows + '</ul>'
+        + '<div class="plugin-report-subrow"><span class="plugin-report-sub">资料清单</span><span class="plugin-report-count">' + esc(files.length) + ' 个</span></div>'
+        + '<ul class="plugin-report-list">' + rows + '</ul>'
+        + '<button type="button" class="plugin-report-upload" data-action="attach-workspace-file" title="上传文件或图片">'
+        + '<span class="plugin-report-upload-ic">' + uploadIcon + '</span>'
+        + '<span class="plugin-report-upload-text"><strong>上传文件或图片</strong><small>点击选择，或将文件拖到这里 · 支持文本与 PNG / JPG / WebP 图片</small></span>'
+        + '</button>'
         + '<div class="plugin-slot-meta">生成于 ' + esc(r.generatedAt) + '</div></div>';
     }
   });
@@ -2754,7 +2840,7 @@ pub(crate) const TEMPLATE_INDEX: &str = r##"// boundlss 插件模板（清单 v2
 // 3) 需要读写沙箱文件：声明 fs.read / fs.write，使用 ctx.fs（沙箱目录内）。
 // 4) 需要 HTTPS：声明 http.fetch，使用 ctx.http.fetch。需要命令：声明 shell，使用 ctx.shell.exec。
 // 5) 定时器请用 ctx.setInterval / ctx.setTimeout，停用或移除插件时平台会自动清理。
-pub(crate) const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function apply(ctx) {
   ctx.tools.register({
@@ -2871,10 +2957,12 @@ pub(crate) fn write_example_files(id: &str) -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|e| format!("无法创建示例插件目录：{}", e))?;
     match id {
         EXAMPLE_ID => {
-            fs::write(dir.join("package.json"), EXAMPLE_PACKAGE).map_err(|e| e.to_string())?;
+            // 内置示例统一为原生清单 v2；清理旧版 DSH 包布局，避免继续被识别为旧式插件。
+            let _ = fs::remove_file(dir.join("package.json"));
+            let _ = fs::remove_file(dir.join("cordis.patch.yml"));
+            fs::write(dir.join("plugin.json"), EXAMPLE_PACKAGE).map_err(|e| e.to_string())?;
             fs::write(dir.join("index.js"), EXAMPLE_INDEX).map_err(|e| e.to_string())?;
             fs::write(dir.join("icon.svg"), EXAMPLE_ICON).map_err(|e| e.to_string())?;
-            fs::write(dir.join("cordis.patch.yml"), EXAMPLE_PATCH).map_err(|e| e.to_string())?;
         }
         HTTPS_EXAMPLE_ID => {
             fs::write(dir.join("plugin.json"), HTTPS_EXAMPLE_PACKAGE).map_err(|e| e.to_string())?;
@@ -2900,7 +2988,7 @@ pub(crate) fn list_examples() -> Result<Json, String> {
             ("description", jstr(desc)),
             ("tag", jstr(tag)),
             ("installed", Json::Bool(installed(id))),
-            ("manifestVersion", Json::Num(if id == EXAMPLE_ID { 1.0 } else { 2.0 })),
+            ("manifestVersion", Json::Num(2.0)),
         ])
     };
     Ok(Json::obj(vec![
@@ -2921,11 +3009,29 @@ pub(crate) fn list_examples() -> Result<Json, String> {
             mk(
                 EXAMPLE_ID,
                 "文本工具箱",
-                "DSH 兼容风格示例：文本统计与时间戳转换，保留 Config 表单、提示词与 8 个兼容垫片。",
-                "DSH 兼容",
+                "原生清单 v2 示例：文本统计与时间戳转换，演示工具、提示词与 Config 表单。",
+                "清单 v2",
             ),
         ])),
     ]))
+}
+
+fn bundled_example_version(id: &str) -> &'static str {
+    match id {
+        EXAMPLE_ID => "1.2.0",
+        HTTPS_EXAMPLE_ID => "1.2.0",
+        REPORT_EXAMPLE_ID => "1.2.0",
+        _ => "",
+    }
+}
+
+fn example_needs_refresh(id: &str, dir: &Path) -> bool {
+    if !dir.is_dir() || !dir.join("plugin.json").is_file() {
+        return true;
+    }
+    manifest_for_dir(dir, Some(id))
+        .map(|(m, _)| m.kind != "native" || m.version != bundled_example_version(id))
+        .unwrap_or(true)
 }
 
 pub(crate) fn install_example(payload: &Json) -> Result<Json, String> {
@@ -2939,7 +3045,9 @@ pub(crate) fn install_example(payload: &Json) -> Result<Json, String> {
         return Err(format!("未知示例插件：{}", id));
     }
     let dir = plugins_dir().join(&id);
-    if !dir.exists() {
+    let existed = dir.is_dir();
+    let refreshed = !existed || example_needs_refresh(&id, &dir);
+    if refreshed {
         write_example_files(&id)?;
     }
     let (_, mut value) = inspect_plugin_dir(&dir, Some(&id))
@@ -2948,6 +3056,7 @@ pub(crate) fn install_example(payload: &Json) -> Result<Json, String> {
         items.push(("ok".to_string(), Json::Bool(true)));
         items.push(("installed".to_string(), Json::Bool(true)));
         items.push(("example".to_string(), Json::Bool(true)));
+        items.push(("updated".to_string(), Json::Bool(existed && refreshed)));
     }
     Ok(value)
 }
