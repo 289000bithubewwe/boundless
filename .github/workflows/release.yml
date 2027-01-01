@@ -44,7 +44,7 @@ jobs:
           }
           if (-not $meta.URL -or -not $meta.SHA256) { throw 'release-trigger.txt requires URL and SHA256' }
           $dest = Join-Path $env:RUNNER_TEMP 'boundlss-payload.tar.gz'
-          $curlArgs = @('-fL', '--retry', '3', '--retry-delay', '2', '--max-time', '180', '-o', $dest)
+          $curlArgs = @('-fL', '--retry', '3', '--retry-delay', '2', '--max-time', '600', '-o', $dest)
           if ($meta.METHOD -eq 'POST') { $curlArgs += @('-X', 'POST') }
           $curlArgs += $meta.URL
           & curl.exe @curlArgs
