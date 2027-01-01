@@ -1,14 +1,11 @@
 name: relfix
-
 on:
   push:
     paths:
       - '.github/workflows/relfix.yml'
   workflow_dispatch:
-
 permissions:
   contents: write
-
 jobs:
   fix:
     runs-on: ubuntu-latest
@@ -18,12 +15,5 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release view v1.5.0 --repo 289000bithubewwe/boundless --json body -q .body > body.md
-          python3 - <<'PY'
-from pathlib import Path
-p = Path('body.md')
-t = p.read_text(encoding='utf-8')
-t = t.replace('`boundlss-desktop/boundlss.exe`', '`boundlss.exe`')
-t = t.replace('SHA256 (boundlss-desktop/boundlss.exe)', 'SHA256 (boundlss.exe)')
-p.write_text(t, encoding='utf-8')
-PY
+          python3 -c "from pathlib import Path; p=Path('body.md'); t=p.read_text(encoding='utf-8'); t=t.replace('\u0060boundlss-desktop/boundlss.exe\u0060','\u0060boundlss.exe\u0060').replace('SHA256 (boundlss-desktop/boundlss.exe)','SHA256 (boundlss.exe)'); p.write_text(t, encoding='utf-8')"
           gh release edit v1.5.0 --repo 289000bithubewwe/boundless --notes-file body.md
