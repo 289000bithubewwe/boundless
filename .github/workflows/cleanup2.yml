@@ -1,0 +1,20 @@
+name: cleanup2
+
+on:
+  push:
+    paths:
+      - '.github/workflows/cleanup2.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fix tab escape in release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/cleanup2.py
