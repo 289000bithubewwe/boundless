@@ -90,7 +90,7 @@ $notes = @(
   '',
   '| 版本 | 定位 | 学习重点 |',
   '| --- | --- | --- |',
-  "| [v1.5.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.5.0) | 当前最新版 | 可沉淀知识层 + DSH 兼容桥 + 可选能力包；先读 `knowledge.rs`、`dsh.rs`、`capabilities.rs`、`test/v15.test.mjs` |",
+  "| [v1.5.0](https://github.com/289000bithubewwe/boundless/releases/tag/v1.5.0) | 当前最新版 | 可沉淀知识层 + DSH 兼容桥 + 可选能力包；先读 `knowledge.rs`、`dsh.rs`、`capabilities.rs`、test/v15.test.mjs |",
   "| [v1.4.0 学习版](https://github.com/289000bithubewwe/boundless-legacy) | 知识层转折 | 长期记忆冻结、会话检索、Plan Canvas、cron、技能体检、评测审计 |",
   "| [v1.3.0 学习版](https://github.com/289000bithubewwe/boundless-legacy) | 技能与设计质量 | 真 `SKILL.md` 通道、技能中枢单插件、离线知识包、证据式写入门禁、常驻热核 |",
   "| [v1.2.1 学习版]($v121Url) | Rust 核心框架 3.1 | 四大底层能力、多语言运行时、插件转换器核心服务化、设置中心归位 |",
