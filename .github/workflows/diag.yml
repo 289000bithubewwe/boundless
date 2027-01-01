@@ -7,36 +7,38 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: read
   contents: write
 
 jobs:
   diag:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Fetch logs
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Test download
+        shell: pwsh
         run: |
-          gh api repos/289000bithubewwe/boundless/actions/runs/53117579779/logs > /tmp/logs.zip
-          echo "gh_exit=$?"
-          ls -la /tmp/logs.zip
-          unzip -o /tmp/logs.zip -d /tmp/logs
-          echo "unzip_exit=$?"
-          {
-            echo '=== files'
-            find /tmp/logs -type f -print
-            for f in $(find /tmp/logs -type f); do
-              echo "==== $f"
-              tail -c 12000 "$f"
-              echo
-            done
-          } > .diag-log.txt
+          $dest = Join-Path $env:RUNNER_TEMP 'p.tar.gz'
+          $lines = @()
+          $lines += 'URL=https://temp.sh/XUvvh/boundless-v1.5.0-source.tar.gz'
+          $lines += ('curl_version=' + (curl.exe --version | Select-Object -First 1))
+          $out = & curl.exe -sS -L -X POST --max-time 300 -o $dest -w 'http=%{http_code} size=%{size_download} type=%{content_type}' 'https://temp.sh/XUvvh/boundless-v1.5.0-source.tar.gz' 2>&1
+          $code = $LASTEXITCODE
+          $lines += ('curl_exit=' + $code)
+          $lines += ('curl_out=' + ($out -join ' | '))
+          if (Test-Path -LiteralPath $dest) {
+            $lines += ('file_size=' + (Get-Item -LiteralPath $dest).Length)
+            $lines += ('sha256=' + (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLower())
+            $bytes = [System.IO.File]::ReadAllBytes($dest)
+            $lines += ('first4=' + [System.BitConverter]::ToString($bytes[0..3]))
+          } else {
+            $lines += 'file_missing=true'
+          }
+          $lines | Set-Content -LiteralPath '.debug.txt' -Encoding utf8
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add .diag-log.txt
-          git commit -m 'ci: diagnostics log'
+          git add .debug.txt
+          git commit -m 'ci: temp.sh download debug'
           git push origin HEAD:main
